@@ -1,0 +1,362 @@
+export type AuthProviderType = 'password' | 'google' | 'facebook' | 'quick' | 'guest';
+
+export type AppTab = 'learn' | 'sparring' | 'doctor' | 'profile';
+
+export type BoardThemeId = 'chesscom' | 'lichess' | 'ice';
+
+export type VoiceGender = 'female' | 'male';
+
+export type EloTier = 'beginner' | 'novice' | 'intermediate' | 'club' | 'advanced';
+
+export type BotSpeed = 'slow' | 'natural' | 'fast';
+
+export type MoveQuality =
+  | 'brilliant'
+  | 'great'
+  | 'best'
+  | 'book'
+  | 'good'
+  | 'inaccuracy'
+  | 'mistake'
+  | 'miss'
+  | 'blunder';
+
+export interface BoardMoveQualityBadge {
+  square: string;
+  quality: MoveQuality;
+  isCheckmate?: boolean;
+  winnerKingSquare?: string | null;
+  matedKingSquare?: string | null;
+}
+
+export type BoardArrowColor = 'orange' | 'green' | 'red' | 'blue' | 'teal';
+
+export interface BoardArrowAnnotation {
+  from: string;
+  to: string;
+  color?: BoardArrowColor;
+  /** True when arrow moves along Knight L-geometry (2 squares major axis -> 90° bend -> 1 square minor axis) */
+  isKnightL?: boolean;
+  opacity?: number;
+}
+
+export type TacticalMotif =
+  | 'checkmate'
+  | 'hanging_piece'
+  | 'fork'
+  | 'pin'
+  | 'center_control'
+  | 'king_safety'
+  | 'development'
+  | 'early_queen'
+  | 'promotion'
+  | 'material_gain'
+  | 'blunder_drop'
+  | 'positional';
+
+export interface EloSkillScores {
+  openingSafety: number; // 0..100
+  tactics: number;       // 0..100
+  endgame: number;       // 0..100
+}
+
+export type EloPillar = 'rulesSafety' | 'tactics' | 'opening' | 'strategy' | 'endgame';
+
+export type EloAnchorId = 'newcomer' | 'casual' | 'intermediate' | 'club';
+
+export interface EloPillarScores {
+  rulesSafety: number; // 0..100
+  tactics: number;     // 0..100
+  opening: number;     // 0..100
+  strategy: number;    // 0..100
+  endgame: number;     // 0..100
+}
+
+export interface EloQuestion {
+  id: string;
+  titleVi: string;
+  difficultyElo: number;
+  category: 'openingSafety' | 'tactics' | 'endgame';
+  pillar?: EloPillar;
+  /** 2PL discrimination slope `a` (default 1.0, higher e.g. 1.15 for multi-step calculation) */
+  discrimination?: number;
+  fen: string;
+  promptVi: string;
+  hintPieceVi?: string;
+  hintVi: string;
+  solutionUci: string[];
+  /** Optional 2-move calculation follow-up after opponent's reply */
+  opponentReplyUci?: string;
+  secondPromptVi?: string;
+  secondHintPieceVi?: string;
+  secondHintVi?: string;
+  secondSolutionUci?: string[];
+  explanationVi: string;
+  highlightSquares?: string[];
+}
+
+export interface EloAnswerRecord {
+  questionId: string;
+  difficultyElo: number;
+  category: EloQuestion['category'];
+  pillar?: EloPillar;
+  discrimination?: number;
+  isCorrect: boolean;
+  skipped: boolean;
+  /** Continuous psychometric credit S in [0, 1] accounting for tries & hints */
+  score?: number;
+  expectedScore?: number;
+  triesUsed?: number;
+  hintLevelUsed?: 0 | 1 | 2;
+  solveTimeMs?: number;
+  muAfter?: number;
+  rdAfter?: number;
+}
+
+export interface EloPlacementResult {
+  estimatedElo: number;
+  tier: EloTier;
+  tierLabelVi: string;
+  skillScores: EloSkillScores;
+  recommendedStageId: string;
+  unlockedStageIds: string[];
+  summaryVi: string;
+  /** Glicko-2 / Bayesian IRT Uncertainty & 5-Pillar Diagnostic Extensions */
+  ratingDeviation?: number;
+  confidenceInterval?: [number, number];
+  confidenceLabelVi?: string;
+  pillarScores?: EloPillarScores;
+  strongestPillar?: EloPillar;
+  weakestPillar?: EloPillar;
+  strengthNoteVi?: string;
+  blindSpotNoteVi?: string;
+  recommendedLessonId?: string;
+  recommendedBotElo?: number;
+  actionPlanVi?: string[];
+}
+
+export interface LessonStep {
+  id: string;
+  fen: string;
+  orientation: 'white' | 'black';
+  instructionVi: string;
+  coachMood: 'happy' | 'thinking' | 'warning' | 'celebrate';
+  expectedMovesUci: string[];
+  opponentReplyUci?: string;
+  /** Hint click 1: names the piece to use (e.g. "Hãy dùng Xe [g7]!") while highlighting its square */
+  hintPieceVi?: string;
+  /** Hint click 2: reveals the target move & tactical reason while drawing the move arrow */
+  hintVi: string;
+  successFeedbackVi: string;
+  wrongMoveFeedbackVi: string;
+  highlightSquares?: string[];
+  arrowUci?: string;
+}
+
+export interface Lesson {
+  id: string;
+  stageId: string;
+  order: number;
+  titleVi: string;
+  subtitleVi: string;
+  durationMinutes: number;
+  xpReward: number;
+  isFree: boolean;
+  sourceRef?: string;
+  conceptTags?: string[];
+  steps: LessonStep[];
+}
+
+export interface StageBossConfig {
+  id: string;
+  nameVi: string;
+  elo: number;
+  titleVi: string;
+  introSpeechVi: string;
+  victorySpeechVi: string;
+  xpReward: number;
+}
+
+export interface StageMetadata {
+  id: string;
+  order: number;
+  titleVi: string;
+  eloRangeLabel: string;
+  minElo: number;
+  maxElo: number;
+  badgeIcon: string;
+  descriptionVi: string;
+  accentColor: string;
+  sourceRef?: string;
+  conceptTags?: string[];
+  lessons: Lesson[];
+  boss: StageBossConfig;
+}
+
+export interface AnalyzedMove {
+  ply: number;
+  moveNumber: number;
+  side: 'w' | 'b';
+  san: string;
+  uci: string;
+  fenBefore: string;
+  fenAfter: string;
+  evalBeforeCp: number;
+  evalAfterCp: number;
+  cpLoss: number;
+  quality: MoveQuality;
+  bestMoveUci: string;
+  bestMoveSan: string;
+  motif: TacticalMotif;
+  coachSpeechVi: string;
+  highlightSquares: string[];
+  /** Chess.com V2 Win% & Multi-PV Diagnostics */
+  winPctBefore?: number;
+  winPctAfter?: number;
+  epLost?: number;
+  moveAccuracy?: number;
+  mateIn?: number | null;
+  secondBestMoveUci?: string | null;
+  secondBestWinPctPov?: number | null;
+  sacrificedPiece?: 'p' | 'n' | 'b' | 'r' | 'q' | null;
+  sacrificedSquare?: string | null;
+  netSacrificeCp?: number;
+  /** Chess.com-style tactical & positional pressure arrows + refutation arrows */
+  coachArrows?: BoardArrowAnnotation[];
+  /** Opponent's strongest immediate punishment UCI after an inaccuracy/mistake/blunder */
+  punishmentUci?: string | null;
+  /** Deeper tactical breakdown displayed & spoken when clicking "Giải thích" */
+  explainSpeechVi?: string;
+  /** Neutral third-person / player-named templates so switching perspective updates Coach text instantaneously without re-running engine */
+  coachSpeechActorVi?: string;
+}
+
+export type MoveQualityCounts = Record<MoveQuality, number>;
+
+export interface GameReviewReport {
+  id: string;
+  whiteName: string;
+  blackName: string;
+  whiteElo?: number;
+  blackElo?: number;
+  result: string;
+  whiteAccuracy: number;
+  blackAccuracy: number;
+  whiteEstimatedElo?: number;
+  blackEstimatedElo?: number;
+  whiteQualityCounts?: MoveQualityCounts;
+  blackQualityCounts?: MoveQualityCounts;
+  perspectiveSide?: 'w' | 'b';
+  initialFen?: string;
+  initialEvalCp?: number;
+  engineLabel?: string;
+  moves: AnalyzedMove[];
+  keyMomentPly: number | null;
+  summaryVi: string;
+}
+
+export interface ChessComGameSummary {
+  url: string;
+  pgn: string;
+  whiteUsername: string;
+  blackUsername: string;
+  whiteRating: number;
+  blackRating: number;
+  timeClass: string;
+  endTime: number;
+  resultLabel: string;
+  perspectiveSide?: 'w' | 'b';
+  source?: 'chesscom' | 'lichess' | 'pgn';
+}
+
+export interface ChessImportHints {
+  knownUsernames?: string[];
+}
+
+export interface ChessImportResult {
+  mode: 'single_game' | 'user_games';
+  source: 'chesscom' | 'lichess' | 'pgn';
+  username?: string;
+  matchedPlayerUsername?: string;
+  perspectiveSide: 'w' | 'b';
+  pgn: string;
+  games: ChessComGameSummary[];
+}
+
+export interface UserProfile {
+  id: string;
+  username?: string;
+  publicCode?: string;
+  bio?: string;
+  displayName: string;
+  provider: AuthProviderType;
+  avatarColor: string;
+  onboardingCompleted: boolean;
+  learnerTrack: 'zero' | 'tested' | null;
+  eloRating: number;
+  tier: EloTier;
+  xp: number;
+  streak: number;
+  isPro: boolean;
+  licenseKey: string | null;
+  voiceEnabled: boolean;
+  voiceVolume?: number;
+  voiceMuted?: boolean;
+  voiceGender?: VoiceGender;
+  voiceRate?: number;
+  recommendedStageId: string;
+  unlockedStageIds: string[];
+  completedLessonIds: string[];
+  completedBossStageIds?: string[];
+  lastSkillScores: EloSkillScores | null;
+  lastPillarScores?: EloPillarScores | null;
+  lastRatingDeviation?: number;
+  recentEloQuestionIds?: string[];
+  termsAcceptedAt?: string | null;
+  privacyAcceptedAt?: string | null;
+  consentVersion?: string | null;
+  createdAt: string;
+}
+
+export type MatchGameMode = 'sparring' | 'boss' | 'review';
+
+export type MatchOutcome = 'win' | 'loss' | 'draw';
+
+export interface MatchHistoryRecord {
+  id: string;
+  userId: string;
+  mode: MatchGameMode;
+  timeLabel: string;
+  whiteName: string;
+  blackName: string;
+  whiteElo?: number;
+  blackElo?: number;
+  playerSide: 'w' | 'b';
+  result: string;
+  outcome: MatchOutcome;
+  accuracy?: number | null;
+  movesCount: number;
+  pgn: string;
+  playedAt: string;
+}
+
+export interface FriendUserSummary {
+  id: string;
+  username: string;
+  publicCode: string;
+  displayName: string;
+  avatarColor: string;
+  eloRating: number;
+  tier: EloTier;
+  bio?: string;
+  isOnline?: boolean;
+  createdAt: string;
+  relationStatus?: 'none' | 'friends' | 'outgoing_pending' | 'incoming_pending' | 'self';
+  friendshipId?: number;
+}
+
+export interface FriendshipOverview {
+  friends: FriendUserSummary[];
+  incoming: FriendUserSummary[];
+  outgoing: FriendUserSummary[];
+}

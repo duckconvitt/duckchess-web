@@ -1,0 +1,1238 @@
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Chess, type PieceSymbol, type Square } from 'chess.js';
+import { Check, Crown, Sparkles } from 'lucide-react';
+import {
+  FILES,
+  getCompanionRookCastleMove,
+  getKingSquare,
+  getLegalTargetsFromSquare,
+  getPremoveTargetsFromSquare,
+  normalizeCastleTargetSquare,
+  normalizePremoveTargetSquare,
+  parseUciMove,
+  RANKS,
+} from '@/core/chess/boardUtils';
+import { isKnightJumpGeometry } from '@/core/coach/boardAnnotations';
+import { BOARD_THEMES } from '@/shared/constants';
+import type {
+  BoardArrowAnnotation,
+  BoardArrowColor,
+  BoardMoveQualityBadge,
+  BoardThemeId,
+} from '@/shared/types';
+import { useApp } from '@/state/AppContext';
+import { playMoveSound } from '@/utils/chessSounds';
+import { ChessPieceSvg } from './ChessPieces';
+import { MoveQualityIcon } from './MoveQualityIcon';
+
+export interface MoveRewardPopup {
+  square: string;
+  xpText: string;
+  labelVi: string;
+}
+
+export interface SolvedCelebration {
+  targetSquare: string;
+  xpGain?: number;
+  isCheckmate?: boolean;
+  winnerKingSquare?: string;
+  loserKingSquare?: string;
+  labelVi?: string;
+  badgeKind?: 'check' | 'brilliant' | 'mistake' | 'blunder';
+}
+
+export interface LevelCompleteBanner {
+  badgeNumber?: string;
+  titleVi: string;
+  subtitleVi?: string;
+  xpGain?: number;
+}
+
+interface InteractiveBoardProps {
+  fen: string;
+  orientation?: 'white' | 'black';
+  interactive?: boolean;
+  lastMoveUci?: string | null;
+  arrowUci?: string | null;
+  /** Multi-arrow Chess.com tactical/positional pressure & refutation annotations */
+  arrows?: BoardArrowAnnotation[];
+  /** Highlights the piece to move on Hint Click 1 before revealing the full arrow on Hint Click 2 */
+  hintPieceSquare?: string | null;
+  highlightedSquares?: string[];
+  stepFootprints?: string[];
+  themeOverride?: BoardThemeId;
+  moveRewardPopup?: MoveRewardPopup | null;
+  moveQualityBadge?: BoardMoveQualityBadge | null;
+  kingCrownColor?: 'w' | 'b' | null;
+  solvedCelebration?: SolvedCelebration | null;
+  levelCompleteBanner?: LevelCompleteBanner | null;
+  onAttemptMove?: (from: Square, to: Square, promotion?: PieceSymbol) => void;
+  allowPremove?: boolean;
+  playerColor?: 'w' | 'b';
+  onPremoveStateChange?: (premove: { from: Square; to: Square } | null) => void;
+  useViewportSizing?: boolean;
+  sizeClassName?: string;
+  className?: string;
+}
+
+const CONFETTI_PARTICLES = Array.from({ length: 18 }, (_, i) => {
+  const colors = ['#81B64C', '#F0B323', '#38BDF8', '#F472B6', '#FACC15', '#A78BFA'];
+  const leftPct = 6 + ((i * 5.2) % 88);
+  const delaySec = ((i * 0.13) % 1.4).toFixed(2);
+  const durationSec = (1.85 + (i % 4) * 0.28).toFixed(2);
+  const driftPx = (i % 2 === 0 ? 1 : -1) * (14 + (i % 5) * 9);
+  const isRect = i % 3 !== 0;
+  return {
+    id: i,
+    color: colors[i % colors.length],
+    leftPct,
+    delaySec,
+    durationSec,
+    driftPx,
+    width: isRect ? 8 : 6,
+    height: isRect ? 12 : 6,
+    rounded: isRect ? '2px' : '9999px',
+  };
+});
+
+function squareToGrid(sq: string, orientation: 'white' | 'black'): { col: number; row: number } {
+  const fileIdx = FILES.indexOf(sq[0] as (typeof FILES)[number]);
+  const rankIdx = RANKS.indexOf(sq[1] as (typeof RANKS)[number]);
+  if (orientation === 'white') {
+    return { col: fileIdx, row: rankIdx };
+  }
+  return { col: 7 - fileIdx, row: 7 - rankIdx };
+}
+
+function isValidSquareName(sq: string | undefined | null): sq is string {
+  if (!sq || sq.length !== 2) return false;
+  return (
+    FILES.includes(sq[0] as (typeof FILES)[number]) &&
+    RANKS.includes(sq[1] as (typeof RANKS)[number])
+  );
+}
+
+const ARROW_COLOR_HEX: Record<BoardArrowColor, string> = {
+  orange: '#FFA800',
+  green: '#81B64C',
+  red: '#FA412D',
+  blue: '#749BBF',
+  teal: '#26C2A3',
+};
+
+export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
+  fen,
+  orientation = 'white',
+  interactive = true,
+  lastMoveUci = null,
+  arrowUci = null,
+  arrows = [],
+  hintPieceSquare = null,
+  highlightedSquares = [],
+  stepFootprints,
+  themeOverride,
+  moveRewardPopup = null,
+  moveQualityBadge = null,
+  kingCrownColor = null,
+  solvedCelebration = null,
+  levelCompleteBanner = null,
+  onAttemptMove,
+  allowPremove = false,
+  playerColor,
+  onPremoveStateChange,
+  useViewportSizing = true,
+  sizeClassName,
+  className = '',
+}) => {
+  const { boardTheme } = useApp();
+  const theme = BOARD_THEMES[themeOverride ?? boardTheme];
+  const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
+  const [premoveSelectedSquare, setPremoveSelectedSquare] = useState<Square | null>(null);
+  const [queuedPremove, setQueuedPremove] = useState<{ from: Square; to: Square } | null>(null);
+  const [dragFrom, setDragFrom] = useState<Square | null>(null);
+  const [userArrows, setUserArrows] = useState<BoardArrowAnnotation[]>([]);
+  const [userMarkedSquares, setUserMarkedSquares] = useState<string[]>([]);
+  const rightDragFromRef = useRef<Square | null>(null);
+
+  const pieceRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const trailSvgRef = useRef<SVGSVGElement | null>(null);
+  const trailPolyRef = useRef<SVGPolygonElement | null>(null);
+  const trailCircleRef = useRef<SVGCircleElement | null>(null);
+  const trailGradRef = useRef<SVGLinearGradientElement | null>(null);
+  const trailGradIdRef = useRef<string>(`ct-trail-grad-${Math.random().toString(36).slice(2, 9)}`);
+  const lastAnimatedMoveRef = useRef<string | null>(null);
+  const premoveExecTimerRef = useRef<number | null>(null);
+  const onPremoveStateChangeRef = useRef(onPremoveStateChange);
+  onPremoveStateChangeRef.current = onPremoveStateChange;
+  const fenRef = useRef(fen);
+  fenRef.current = fen;
+  const interactiveRef = useRef(interactive);
+  interactiveRef.current = interactive;
+  const tryMoveRef = useRef<(from: Square, to: Square) => void>(() => {});
+
+  useEffect(() => {
+    return () => {
+      if (premoveExecTimerRef.current !== null) {
+        window.clearTimeout(premoveExecTimerRef.current);
+        premoveExecTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const chess = useMemo(() => {
+    try {
+      return new Chess(fen);
+    } catch {
+      return new Chess();
+    }
+  }, [fen]);
+
+  const resolvedPlayerColor: 'w' | 'b' = playerColor ?? (orientation === 'black' ? 'b' : 'w');
+  const isPlayerTurn = chess.turn() === resolvedPlayerColor;
+  const isGameOver = chess.isGameOver();
+  const canPremove = Boolean(allowPremove) && !isPlayerTurn && !isGameOver;
+
+  useEffect(() => {
+    onPremoveStateChangeRef.current?.(queuedPremove);
+  }, [queuedPremove]);
+
+  useEffect(() => {
+    if (isPlayerTurn || !allowPremove || isGameOver) {
+      setPremoveSelectedSquare(null);
+    }
+    if (!allowPremove || isGameOver) {
+      setQueuedPremove(null);
+    }
+    if (canPremove) {
+      setSelectedSquare(null);
+    }
+  }, [allowPremove, canPremove, isGameOver, isPlayerTurn]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setQueuedPremove(null);
+        setPremoveSelectedSquare(null);
+        setSelectedSquare(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  const { emptyTargets, captureTargets, castleRookTargets } = useMemo(() => {
+    if (!selectedSquare || !interactive || canPremove) {
+      return {
+        emptyTargets: new Set<string>(),
+        captureTargets: new Set<string>(),
+        castleRookTargets: new Set<string>(),
+      };
+    }
+    return getLegalTargetsFromSquare(chess, selectedSquare);
+  }, [canPremove, chess, interactive, selectedSquare]);
+
+  const premoveTargets = useMemo(
+    () =>
+      canPremove && premoveSelectedSquare
+        ? getPremoveTargetsFromSquare(fen, premoveSelectedSquare, resolvedPlayerColor)
+        : new Set<string>(),
+    [canPremove, fen, premoveSelectedSquare, resolvedPlayerColor],
+  );
+
+  const lastParsed = useMemo(() => (lastMoveUci ? parseUciMove(lastMoveUci) : null), [lastMoveUci]);
+  const arrowParsed = useMemo(() => (arrowUci ? parseUciMove(arrowUci) : null), [arrowUci]);
+  const checkedKingSq = useMemo(() => {
+    if (!chess.inCheck()) return null;
+    return getKingSquare(chess, chess.turn());
+  }, [chess]);
+
+  const crownedKingSq = useMemo(() => {
+    if (!kingCrownColor) return null;
+    return getKingSquare(chess, kingCrownColor);
+  }, [chess, kingCrownColor]);
+
+  // Pure GPU-compositor piece glide + soft landing cushion + imperative SVG motion trail (ZERO extra React re-renders!)
+  useLayoutEffect(() => {
+    if (!lastMoveUci || !lastParsed) {
+      lastAnimatedMoveRef.current = null;
+      return;
+    }
+    const animKey = `${fen}|${lastMoveUci}`;
+    if (lastAnimatedMoveRef.current === animKey) return;
+    lastAnimatedMoveRef.current = animKey;
+
+    const fromGrid = squareToGrid(lastParsed.from, orientation);
+    const toGrid = squareToGrid(lastParsed.to, orientation);
+    const dxPct = (fromGrid.col - toGrid.col) * 100;
+    const dyPct = (fromGrid.row - toGrid.row) * 100;
+
+    if (dxPct === 0 && dyPct === 0) return;
+
+    // 1. Imperatively update golden directional trail SVG & animate opacity on GPU (no setState / no 64-square re-render!)
+    const svgEl = trailSvgRef.current;
+    const polyEl = trailPolyRef.current;
+    const circleEl = trailCircleRef.current;
+    const gradEl = trailGradRef.current;
+    if (svgEl && polyEl && circleEl && gradEl) {
+      const x1 = fromGrid.col * 100 + 50;
+      const y1 = fromGrid.row * 100 + 50;
+      const x2 = toGrid.col * 100 + 50;
+      const y2 = toGrid.row * 100 + 50;
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const dist = Math.hypot(dx, dy);
+      if (dist >= 1) {
+        const px = -dy / dist;
+        const py = dx / dist;
+        const tailHalf = 7;
+        const headHalf = 22;
+        const pts = [
+          `${x1 + px * tailHalf},${y1 + py * tailHalf}`,
+          `${x2 + px * headHalf},${y2 + py * headHalf}`,
+          `${x2 - px * headHalf},${y2 - py * headHalf}`,
+          `${x1 - px * tailHalf},${y1 - py * tailHalf}`,
+        ].join(' ');
+
+        gradEl.setAttribute('x1', String(x1));
+        gradEl.setAttribute('y1', String(y1));
+        gradEl.setAttribute('x2', String(x2));
+        gradEl.setAttribute('y2', String(y2));
+        polyEl.setAttribute('points', pts);
+        circleEl.setAttribute('cx', String(x2));
+        circleEl.setAttribute('cy', String(y2));
+
+        if (typeof svgEl.getAnimations === 'function') {
+          svgEl.getAnimations().forEach((a) => a.cancel());
+        }
+        if (typeof svgEl.animate === 'function') {
+          svgEl.animate([{ opacity: 0.74 }, { opacity: 0 }], {
+            duration: 340,
+            easing: 'ease-out',
+            fill: 'forwards',
+          });
+        }
+      }
+    }
+
+    // 2. Unified transform-only GPU glide + soft landing cushion (no CSS filter keyframe repaint, cancels stacked animations!)
+    const el = pieceRefs.current[lastParsed.to];
+    if (el && typeof el.animate === 'function') {
+      if (typeof el.getAnimations === 'function') {
+        el.getAnimations().forEach((a) => a.cancel());
+      }
+      el.animate(
+        [
+          {
+            transform: `translate3d(${dxPct}%, ${dyPct}%, 0) scale3d(1.07, 1.07, 1)`,
+          },
+          {
+            transform: 'translate3d(0%, 0%, 0) scale3d(1.02, 1.02, 1)',
+            offset: 0.76,
+          },
+          {
+            transform: 'translate3d(0%, 0%, 0) scale3d(0.975, 0.975, 1)',
+            offset: 0.89,
+          },
+          {
+            transform: 'translate3d(0%, 0%, 0) scale3d(1, 1, 1)',
+          },
+        ],
+        {
+          duration: 280,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        },
+      );
+    }
+
+    // 3. Companion Rook simultaneous GPU glide during castling
+    const companion = getCompanionRookCastleMove(lastParsed.from, lastParsed.to);
+    if (companion && chess.get(lastParsed.to)?.type === 'k') {
+      const rookFromGrid = squareToGrid(companion.rookFrom, orientation);
+      const rookToGrid = squareToGrid(companion.rookTo, orientation);
+      const rookDxPct = (rookFromGrid.col - rookToGrid.col) * 100;
+      const rookDyPct = (rookFromGrid.row - rookToGrid.row) * 100;
+      const rookEl = pieceRefs.current[companion.rookTo];
+      if (rookEl && typeof rookEl.animate === 'function' && (rookDxPct !== 0 || rookDyPct !== 0)) {
+        if (typeof rookEl.getAnimations === 'function') {
+          rookEl.getAnimations().forEach((a) => a.cancel());
+        }
+        rookEl.animate(
+          [
+            {
+              transform: `translate3d(${rookDxPct}%, ${rookDyPct}%, 0) scale3d(1.05, 1.05, 1)`,
+            },
+            {
+              transform: 'translate3d(0%, 0%, 0) scale3d(0.98, 0.98, 1)',
+              offset: 0.86,
+            },
+            {
+              transform: 'translate3d(0%, 0%, 0) scale3d(1, 1, 1)',
+            },
+          ],
+          {
+            duration: 280,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          },
+        );
+      }
+    }
+  }, [chess, fen, lastMoveUci, lastParsed, orientation]);
+
+  const highlightSet = useMemo(() => new Set(highlightedSquares), [highlightedSquares]);
+
+  const footprintMap = useMemo(() => {
+    const map = new Map<string, number>();
+    if (stepFootprints && stepFootprints.length > 0) {
+      stepFootprints.forEach((sq, idx) => {
+        if (isValidSquareName(sq) && !map.has(sq)) {
+          map.set(sq, idx);
+        }
+      });
+    }
+    return map;
+  }, [stepFootprints]);
+
+  const stepFootprintsKey = useMemo(
+    () => (stepFootprints && stepFootprints.length > 0 ? stepFootprints.join(',') : ''),
+    [stepFootprints],
+  );
+
+  const orderedFiles = orientation === 'white' ? FILES : [...FILES].reverse();
+  const orderedRanks = orientation === 'white' ? RANKS : [...RANKS].reverse();
+
+  const tryMove = (from: Square, to: Square) => {
+    if (!onAttemptMove) return;
+    const movingPiece = chess.get(from);
+    const isPromotion =
+      movingPiece?.type === 'p' &&
+      ((movingPiece.color === 'w' && to[1] === '8') ||
+        (movingPiece.color === 'b' && to[1] === '1'));
+
+    const isCapture = Boolean(chess.get(to));
+    const clone = new Chess(chess.fen());
+    try {
+      const m = clone.move({ from, to, promotion: isPromotion ? 'q' : undefined });
+      if (m) {
+        if (clone.inCheck()) playMoveSound('check');
+        else if (m.flags.includes('k') || m.flags.includes('q')) playMoveSound('castle');
+        else if (isCapture || m.flags.includes('e')) playMoveSound('capture');
+        else playMoveSound('move');
+      }
+    } catch {
+      // Ignore audio check
+    }
+    onAttemptMove(from, to, isPromotion ? 'q' : undefined);
+  };
+  tryMoveRef.current = tryMove;
+
+  // Automatic premove execution when player's turn arrives
+  useEffect(() => {
+    if (!interactive || !isPlayerTurn || !queuedPremove) return;
+
+    const pm = queuedPremove;
+    const capturedFen = fen;
+    setQueuedPremove(null);
+    setPremoveSelectedSquare(null);
+
+    try {
+      const freshChess = new Chess(capturedFen);
+      const effectiveTo = normalizeCastleTargetSquare(freshChess, pm.from, pm.to);
+      const movingPiece = freshChess.get(pm.from);
+      if (!movingPiece || movingPiece.color !== freshChess.turn()) return;
+
+      const isPromo =
+        movingPiece.type === 'p' &&
+        ((movingPiece.color === 'w' && effectiveTo[1] === '8') ||
+          (movingPiece.color === 'b' && effectiveTo[1] === '1'));
+
+      const legalMove = freshChess.move({
+        from: pm.from,
+        to: effectiveTo,
+        promotion: isPromo ? 'q' : undefined,
+      });
+
+      if (legalMove) {
+        if (premoveExecTimerRef.current !== null) {
+          window.clearTimeout(premoveExecTimerRef.current);
+        }
+        premoveExecTimerRef.current = window.setTimeout(() => {
+          premoveExecTimerRef.current = null;
+          if (fenRef.current === capturedFen && interactiveRef.current) {
+            tryMoveRef.current(pm.from, effectiveTo);
+          }
+        }, 55);
+      }
+    } catch {
+      // Illegal premove in new position: silently cancel
+    }
+  }, [fen, interactive, isPlayerTurn, queuedPremove]);
+
+  useEffect(() => {
+    setUserArrows([]);
+    setUserMarkedSquares([]);
+    rightDragFromRef.current = null;
+  }, [fen]);
+
+  const handleSquareClick = (sq: Square) => {
+    if (userArrows.length > 0 || userMarkedSquares.length > 0) {
+      setUserArrows([]);
+      setUserMarkedSquares([]);
+    }
+    const piece = chess.get(sq);
+
+    if (canPremove) {
+      if (premoveSelectedSquare) {
+        if (premoveSelectedSquare === sq) {
+          setPremoveSelectedSquare(null);
+          return;
+        }
+        if (premoveTargets.has(sq)) {
+          const effectiveTo = normalizePremoveTargetSquare(
+            fen,
+            resolvedPlayerColor,
+            premoveSelectedSquare,
+            sq,
+          );
+          setQueuedPremove({ from: premoveSelectedSquare, to: effectiveTo });
+          setPremoveSelectedSquare(null);
+          playMoveSound('move');
+          return;
+        }
+        if (piece && piece.color === resolvedPlayerColor) {
+          setPremoveSelectedSquare(sq);
+          setQueuedPremove(null);
+          return;
+        }
+        setPremoveSelectedSquare(null);
+        setQueuedPremove(null);
+        return;
+      }
+
+      if (piece && piece.color === resolvedPlayerColor) {
+        setPremoveSelectedSquare(sq);
+        setQueuedPremove(null);
+      } else {
+        setQueuedPremove(null);
+      }
+      return;
+    }
+
+    if (!interactive) return;
+    if (selectedSquare) {
+      if (selectedSquare === sq) {
+        setSelectedSquare(null);
+        return;
+      }
+      if (emptyTargets.has(sq) || captureTargets.has(sq) || castleRookTargets.has(sq)) {
+        const effectiveTo = normalizeCastleTargetSquare(chess, selectedSquare, sq);
+        tryMove(selectedSquare, effectiveTo);
+        setSelectedSquare(null);
+        return;
+      }
+    }
+    if (piece && piece.color === chess.turn()) {
+      setSelectedSquare(sq);
+    } else {
+      setSelectedSquare(null);
+    }
+  };
+
+  // Persistent zero-re-render golden directional motion trail SVG beam (imperatively driven via Web Animations)
+  const renderMotionTrailOverlay = () => {
+    const gradId = trailGradIdRef.current;
+    return (
+      <svg
+        ref={trailSvgRef}
+        viewBox="0 0 800 800"
+        style={{ opacity: 0 }}
+        className="pointer-events-none absolute inset-0 z-[15] h-full w-full will-change-[opacity]"
+      >
+        <defs>
+          <linearGradient
+            ref={trailGradRef}
+            id={gradId}
+            gradientUnits="userSpaceOnUse"
+            x1="0"
+            y1="0"
+            x2="100"
+            y2="100"
+          >
+            <stop offset="0%" stopColor="#FFE27A" stopOpacity="0.06" />
+            <stop offset="65%" stopColor="#F5C542" stopOpacity="0.62" />
+            <stop offset="100%" stopColor="#FFF0A8" stopOpacity="0.88" />
+          </linearGradient>
+        </defs>
+        <polygon ref={trailPolyRef} points="0,0 0,0 0,0" fill={`url(#${gradId})`} />
+        <circle ref={trailCircleRef} cx="-100" cy="-100" r="28" fill="rgba(255, 226, 122, 0.34)" />
+      </svg>
+    );
+  };
+
+  // Chess.com multi-arrow overlay supporting both 90° L-shaped Knight arrows and straight rays
+  const renderArrowOverlay = () => {
+    const combined: BoardArrowAnnotation[] = [...arrows];
+    if (arrowParsed && isValidSquareName(arrowParsed.from) && isValidSquareName(arrowParsed.to)) {
+      const legacyExists = combined.some(
+        (a) => a.from === arrowParsed.from && a.to === arrowParsed.to,
+      );
+      if (!legacyExists) {
+        combined.push({
+          from: arrowParsed.from,
+          to: arrowParsed.to,
+          color: 'orange',
+          isKnightL: isKnightJumpGeometry(arrowParsed.from, arrowParsed.to),
+        });
+      }
+    }
+    for (const ua of userArrows) {
+      if (!combined.some((a) => a.from === ua.from && a.to === ua.to)) {
+        combined.push(ua);
+      }
+    }
+
+    if (combined.length === 0) return null;
+
+    const renderSingleArrow = (arrow: BoardArrowAnnotation, idx: number) => {
+      if (!isValidSquareName(arrow.from) || !isValidSquareName(arrow.to)) return null;
+      if (arrow.from === arrow.to) return null;
+
+      const start = squareToGrid(arrow.from, orientation);
+      const end = squareToGrid(arrow.to, orientation);
+      const sx = start.col * 100 + 50;
+      const sy = start.row * 100 + 50;
+      const x2 = end.col * 100 + 50;
+      const y2 = end.row * 100 + 50;
+
+      const dCol = end.col - start.col;
+      const dRow = end.row - start.row;
+      const fillHex = ARROW_COLOR_HEX[arrow.color ?? 'orange'] ?? '#FFA800';
+      const opacity = arrow.opacity ?? 0.8;
+      const isKnightL =
+        (arrow.isKnightL ?? isKnightJumpGeometry(arrow.from, arrow.to)) &&
+        Math.abs(dCol) * Math.abs(dRow) === 2;
+
+      if (isKnightL) {
+        // Chess.com L-arrow rule: travel 2 squares along major axis first, then turn 90° onto 1-square axis
+        const ex = Math.abs(dRow) === 2 ? sx : x2;
+        const ey = Math.abs(dRow) === 2 ? y2 : sy;
+
+        const u1x = (ex - sx) / 200;
+        const u1y = (ey - sy) / 200;
+        const u2x = (x2 - ex) / 100;
+        const u2y = (y2 - ey) / 100;
+
+        const startOffset = 26;
+        const tipOffset = 4;
+        const x1 = sx + u1x * startOffset;
+        const y1 = sy + u1y * startOffset;
+        const tx = x2 - u2x * tipOffset;
+        const ty = y2 - u2y * tipOffset;
+
+        const s = 10.5;
+        const headHalf = 26.5;
+        const headLen = 37;
+        const bx = tx - u2x * headLen;
+        const by = ty - u2y * headLen;
+
+        const lPolygonPoints = [
+          `${(x1 + s * u2x).toFixed(2)},${(y1 + s * u2y).toFixed(2)}`,
+          `${(ex - s * u1x + s * u2x).toFixed(2)},${(ey - s * u1y + s * u2y).toFixed(2)}`,
+          `${(bx - s * u1x).toFixed(2)},${(by - s * u1y).toFixed(2)}`,
+          `${(bx - headHalf * u1x).toFixed(2)},${(by - headHalf * u1y).toFixed(2)}`,
+          `${tx.toFixed(2)},${ty.toFixed(2)}`,
+          `${(bx + headHalf * u1x).toFixed(2)},${(by + headHalf * u1y).toFixed(2)}`,
+          `${(bx + s * u1x).toFixed(2)},${(by + s * u1y).toFixed(2)}`,
+          `${(ex + s * u1x - s * u2x).toFixed(2)},${(ey + s * u1y - s * u2y).toFixed(2)}`,
+          `${(x1 - s * u2x).toFixed(2)},${(y1 - s * u2y).toFixed(2)}`,
+        ].join(' ');
+
+        return (
+          <g key={`arr-l-${arrow.from}-${arrow.to}-${idx}`} opacity={opacity}>
+            <polygon points={lPolygonPoints} fill={fillHex} />
+          </g>
+        );
+      }
+
+      const dx = x2 - sx;
+      const dy = y2 - sy;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 1) return null;
+
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const px = -uy;
+      const py = ux;
+
+      const startOffset = Math.min(24, dist * 0.24);
+      const tipOffset = 4;
+      const x1 = sx + ux * startOffset;
+      const y1 = sy + uy * startOffset;
+      const tx = x2 - ux * tipOffset;
+      const ty = y2 - uy * tipOffset;
+
+      const shaftHalf = 10.5;
+      const headHalf = 26.5;
+      const headLen = Math.min(40, Math.max(24, dist * 0.42));
+
+      const bx = tx - ux * headLen;
+      const by = ty - uy * headLen;
+
+      const polygonPoints = [
+        `${(x1 + px * shaftHalf).toFixed(2)},${(y1 + py * shaftHalf).toFixed(2)}`,
+        `${(bx + px * shaftHalf).toFixed(2)},${(by + py * shaftHalf).toFixed(2)}`,
+        `${(bx + px * headHalf).toFixed(2)},${(by + py * headHalf).toFixed(2)}`,
+        `${tx.toFixed(2)},${ty.toFixed(2)}`,
+        `${(bx - px * headHalf).toFixed(2)},${(by - py * headHalf).toFixed(2)}`,
+        `${(bx - px * shaftHalf).toFixed(2)},${(by - py * shaftHalf).toFixed(2)}`,
+        `${(x1 - px * shaftHalf).toFixed(2)},${(y1 - py * shaftHalf).toFixed(2)}`,
+      ].join(' ');
+
+      return (
+        <g key={`arr-s-${arrow.from}-${arrow.to}-${idx}`} opacity={opacity}>
+          <polygon points={polygonPoints} fill={fillHex} />
+        </g>
+      );
+    };
+
+    return (
+      <svg
+        viewBox="0 0 800 800"
+        className="pointer-events-none absolute inset-0 z-20 h-full w-full"
+      >
+        {combined.map((arrow, idx) => renderSingleArrow(arrow, idx))}
+      </svg>
+    );
+  };
+
+  // Board-level Chess.com multi-beat solved overlays (floating top pill, flying +XP coin, checkmate king badges)
+  const renderSolvedCelebrationOverlay = () => {
+    if (!solvedCelebration) return null;
+
+    const targetPos = isValidSquareName(solvedCelebration.targetSquare)
+      ? squareToGrid(solvedCelebration.targetSquare, orientation)
+      : null;
+
+    const winnerPos =
+      solvedCelebration.isCheckmate && isValidSquareName(solvedCelebration.winnerKingSquare)
+        ? squareToGrid(solvedCelebration.winnerKingSquare, orientation)
+        : null;
+
+    const loserPos =
+      solvedCelebration.isCheckmate && isValidSquareName(solvedCelebration.loserKingSquare)
+        ? squareToGrid(solvedCelebration.loserKingSquare, orientation)
+        : null;
+
+    const celebrationKey = `${solvedCelebration.targetSquare}-${solvedCelebration.xpGain ?? 0}-${solvedCelebration.labelVi ?? ''}-${solvedCelebration.badgeKind ?? 'check'}`;
+    const kind = solvedCelebration.badgeKind ?? 'check';
+    const pillTone =
+      kind === 'brilliant'
+        ? 'border-[#1BACA6] bg-[#102C2B]/95 text-[#A5FBF6] shadow-[0_6px_22px_rgba(0,0,0,0.55),0_0_22px_rgba(27,172,166,0.6)]'
+        : kind === 'blunder'
+          ? 'border-[#FA412D]/90 bg-[#2E1411]/95 text-[#FFD2CC] shadow-[0_6px_22px_rgba(0,0,0,0.55),0_0_18px_rgba(250,65,45,0.45)]'
+          : kind === 'mistake'
+            ? 'border-[#FFA459]/90 bg-[#2E2012]/95 text-[#FFE4C9] shadow-[0_6px_22px_rgba(0,0,0,0.55),0_0_18px_rgba(255,164,89,0.4)]'
+            : 'border-[#81B64C]/85 bg-[#1B2B17]/95 text-[#E2FBC4] shadow-[0_6px_22px_rgba(0,0,0,0.55),0_0_20px_rgba(129,182,76,0.5)]';
+    const iconBg =
+      kind === 'brilliant'
+        ? 'bg-[#1BACA6]'
+        : kind === 'blunder'
+          ? 'bg-[#FA412D]'
+          : kind === 'mistake'
+            ? 'bg-[#E58F2A]'
+            : 'bg-[#81B64C]';
+
+    return (
+      <div
+        key={celebrationKey}
+        className="pointer-events-none absolute inset-0 z-30 overflow-hidden"
+      >
+        {/* Top floating status pill */}
+        <div className="absolute left-1/2 top-3 -translate-x-1/2">
+          <div className={`animate-ct-badge-pop inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs sm:text-sm font-extrabold ${pillTone}`}>
+            <span className={`flex h-4 min-w-4 px-0.5 items-center justify-center rounded-full text-[10px] font-black text-white ${iconBg}`}>
+              {kind === 'brilliant' ? (
+                '!!'
+              ) : kind === 'blunder' ? (
+                '??'
+              ) : kind === 'mistake' ? (
+                '?'
+              ) : (
+                <Check className="h-3 w-3" strokeWidth={3.2} />
+              )}
+            </span>
+            <span>{solvedCelebration.labelVi ?? 'Chuẩn xác!'}</span>
+          </div>
+        </div>
+
+        {/* Golden #F0B323 coin (+XP) popping at targetSquare after 420ms and flying up-right */}
+        {targetPos && typeof solvedCelebration.xpGain === 'number' && solvedCelebration.xpGain > 0 && (
+          <div
+            className="animate-ct-coin-pop-fly absolute z-40 flex items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#FFF3C4] bg-gradient-to-br from-[#FFE07D] via-[#F0B323] to-[#C8870A] px-2.5 py-0.5 font-mono text-xs sm:text-sm font-black text-[#2A1B00] shadow-[0_0_18px_rgba(240,179,35,0.85)]"
+            style={{
+              left: `${Math.min(88, Math.max(12, (targetPos.col + 0.5) * 12.5))}%`,
+              top: `${Math.min(88, Math.max(12, (targetPos.row + 0.35) * 12.5))}%`,
+              animationDelay: '420ms',
+            }}
+          >
+            <Sparkles className="h-3.5 w-3.5 text-[#5A3900]" />
+            <span>+{solvedCelebration.xpGain}</span>
+          </div>
+        )}
+
+        {/* Checkmate: Winner King golden badge */}
+        {winnerPos && (
+          <div
+            className="absolute z-40 -translate-x-1/2 -translate-y-1/2"
+            style={{
+              left: `${Math.min(84, Math.max(16, (winnerPos.col + 0.5) * 12.5))}%`,
+              top: `${Math.max(7, winnerPos.row * 12.5 + 1.5)}%`,
+            }}
+          >
+            <div className="animate-ct-badge-pop inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#FFF2B2] bg-gradient-to-r from-[#F0B323] to-[#D9910B] px-2.5 py-0.5 text-[11px] font-extrabold text-[#231700] shadow-[0_4px_14px_rgba(0,0,0,0.55)]">
+              <Crown className="h-3 w-3 text-[#231700]" />
+              <span>Chiến thắng</span>
+            </div>
+          </div>
+        )}
+
+        {/* Checkmate: Loser King crimson badge */}
+        {loserPos && (
+          <div
+            className="absolute z-40 -translate-x-1/2 -translate-y-1/2"
+            style={{
+              left: `${Math.min(84, Math.max(16, (loserPos.col + 0.5) * 12.5))}%`,
+              top: `${Math.max(7, loserPos.row * 12.5 + 1.5)}%`,
+            }}
+          >
+            <div
+              className="animate-ct-badge-pop inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#FCA5A5] bg-[#DC2626] px-2.5 py-0.5 text-[11px] font-extrabold text-white shadow-[0_4px_14px_rgba(0,0,0,0.6)]"
+              style={{ animationDelay: '120ms' }}
+            >
+              <span>Chiếu hết!</span>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // Resolve board container sizing class (full viewport sizing by default; honors explicit non-legacy sizeClassName or useViewportSizing={false})
+  const isLegacyCap = !sizeClassName || /max-w-\[56[04]px\]/.test(sizeClassName);
+  const resolvedSizeClass =
+    useViewportSizing !== false && isLegacyCap
+      ? 'chess-board-box'
+      : sizeClassName ?? 'w-full max-w-[560px]';
+
+  return (
+    <div
+      onContextMenu={(e) => {
+        e.preventDefault();
+        if (queuedPremove || premoveSelectedSquare || selectedSquare) {
+          setQueuedPremove(null);
+          setPremoveSelectedSquare(null);
+          setSelectedSquare(null);
+          rightDragFromRef.current = null;
+        }
+      }}
+      className={`relative aspect-square select-none overflow-hidden rounded-[4px] shadow-[0_10px_28px_rgba(0,0,0,0.48)] ${resolvedSizeClass} ${className}`}
+    >
+      <div className="grid h-full w-full grid-cols-8 grid-rows-8">
+        {orderedRanks.map((rank, rIdx) =>
+          orderedFiles.map((file, fIdx) => {
+            const sq = `${file}${rank}` as Square;
+            const fileOriginalIdx = FILES.indexOf(file);
+            const rankOriginalIdx = Number(rank);
+            const isLight = (fileOriginalIdx + rankOriginalIdx) % 2 === 1;
+            const piece = chess.get(sq);
+            const isSelected = selectedSquare === sq;
+            const isPremoveSelected = canPremove && premoveSelectedSquare === sq;
+            const isPremoveQueuedSq = queuedPremove?.from === sq || queuedPremove?.to === sq;
+            const isLast = lastParsed?.from === sq || lastParsed?.to === sq;
+            const isHighlighted = highlightSet.has(sq);
+            const isHintPieceSq = hintPieceSquare === sq;
+            const footprintIdx = footprintMap.get(sq);
+            const isEmptyTarget = emptyTargets.has(sq);
+            const isCaptureTarget = captureTargets.has(sq);
+            const isCastleRookTarget = castleRookTargets.has(sq);
+            const isPremoveTarget = canPremove && premoveTargets.has(sq);
+            const isKingChecked = checkedKingSq === sq;
+            const isCrownedKing = crownedKingSq === sq;
+            const isSolvedTarget = solvedCelebration?.targetSquare === sq;
+            const showRewardHere = moveRewardPopup?.square === sq;
+
+            const isUserMarked = userMarkedSquares.includes(sq);
+            const badgePosClass = `${rIdx === 0 ? 'top-0.5' : '-top-1.5'} ${fIdx === 7 ? 'right-0.5' : '-right-1.5'}`;
+
+            let bgHex = isLight ? theme.lightHex : theme.darkHex;
+            if (isLast) {
+              bgHex = isLight ? theme.lastLightHex : theme.lastDarkHex;
+            }
+            if (isSelected) {
+              bgHex = theme.selectedHex;
+            }
+            if (isPremoveSelected) {
+              bgHex = isLight ? '#F49A8E' : '#DE6E63';
+            }
+            if (isPremoveQueuedSq) {
+              bgHex = isLight ? '#F2796B' : '#D95448';
+            }
+            if (isUserMarked) {
+              bgHex = isLight ? '#EB786B' : '#D85547';
+            }
+
+            return (
+              <div
+                key={sq}
+                role="button"
+                tabIndex={0}
+                aria-label={`Ô ${sq}`}
+                data-premove={isPremoveQueuedSq ? 'true' : undefined}
+                style={{ backgroundColor: bgHex }}
+                onClick={() => handleSquareClick(sq)}
+                onMouseDown={(e) => {
+                  if (e.button === 2) {
+                    if (queuedPremove || premoveSelectedSquare || selectedSquare) {
+                      rightDragFromRef.current = null;
+                      return;
+                    }
+                    rightDragFromRef.current = sq;
+                  }
+                }}
+                onMouseUp={(e) => {
+                  if (e.button === 2 && rightDragFromRef.current) {
+                    const fromSq = rightDragFromRef.current;
+                    rightDragFromRef.current = null;
+                    if (fromSq === sq) {
+                      setUserMarkedSquares((prev) =>
+                        prev.includes(sq) ? prev.filter((s) => s !== sq) : [...prev, sq],
+                      );
+                    } else {
+                      setUserArrows((prev) => {
+                        const exists = prev.some((a) => a.from === fromSq && a.to === sq);
+                        if (exists) {
+                          return prev.filter((a) => !(a.from === fromSq && a.to === sq));
+                        }
+                        return [
+                          ...prev,
+                          {
+                            from: fromSq,
+                            to: sq,
+                            color: 'orange',
+                            isKnightL: isKnightJumpGeometry(fromSq, sq),
+                          },
+                        ];
+                      });
+                    }
+                  }
+                }}
+                onDragOver={(e) => {
+                  if (interactive || canPremove) e.preventDefault();
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (canPremove && dragFrom && dragFrom !== sq) {
+                    const targets = getPremoveTargetsFromSquare(fen, dragFrom, resolvedPlayerColor);
+                    if (targets.has(sq)) {
+                      const effectiveTo = normalizePremoveTargetSquare(
+                        fen,
+                        resolvedPlayerColor,
+                        dragFrom,
+                        sq,
+                      );
+                      setQueuedPremove({ from: dragFrom, to: effectiveTo });
+                      playMoveSound('move');
+                    }
+                    setDragFrom(null);
+                    setPremoveSelectedSquare(null);
+                    return;
+                  }
+                  if (!interactive || !dragFrom || dragFrom === sq) {
+                    setDragFrom(null);
+                    return;
+                  }
+                  const targets = getLegalTargetsFromSquare(chess, dragFrom);
+                  if (
+                    targets.emptyTargets.has(sq) ||
+                    targets.captureTargets.has(sq) ||
+                    targets.castleRookTargets.has(sq)
+                  ) {
+                    const effectiveTo = normalizeCastleTargetSquare(chess, dragFrom, sq);
+                    tryMove(dragFrom, effectiveTo);
+                  }
+                  setDragFrom(null);
+                  setSelectedSquare(null);
+                }}
+                className={`relative flex items-center justify-center transition-colors duration-75 ${
+                  interactive || canPremove ? 'cursor-pointer' : 'cursor-default'
+                }`}
+              >
+                {isKingChecked && (
+                  <div
+                    className="pointer-events-none absolute inset-0"
+                    style={{
+                      background:
+                        'radial-gradient(circle, rgba(255,0,0,0.88) 0%, rgba(220,0,0,0.48) 45%, transparent 72%)',
+                    }}
+                  />
+                )}
+
+                {isHighlighted && (
+                  <div className="pointer-events-none absolute inset-0.5 z-10 border-[3px] border-[#FFAA00] bg-[#FFAA00]/25" />
+                )}
+
+                {/* Hint Step 1: Vibrant pulsing focus ring highlighting the exact piece to move */}
+                {isHintPieceSq && (
+                  <div className="pointer-events-none absolute inset-0.5 z-[11] rounded-[4px] border-[3.5px] border-[#38BDF8] bg-[#38BDF8]/22 shadow-[inset_0_0_16px_rgba(56,189,248,0.55),0_0_12px_rgba(56,189,248,0.45)] animate-pulse" />
+                )}
+
+                {/* Sequential stepping footprint wave + numbered step dot */}
+                {footprintIdx !== undefined && (
+                  <div
+                    key={`${stepFootprintsKey}-${sq}`}
+                    className="pointer-events-none absolute inset-0 z-[12] flex items-center justify-center"
+                  >
+                    <div
+                      className="animate-ct-footprint-step absolute inset-1 rounded-[4px] border-2 border-[#F0B323] bg-gradient-to-br from-[#F0B323]/40 to-[#81B64C]/45 shadow-[inset_0_0_12px_rgba(240,179,35,0.55)]"
+                      style={{ animationDelay: `${footprintIdx * 75}ms` }}
+                    />
+                    <span
+                      className="animate-ct-badge-pop relative z-10 flex h-5 w-5 items-center justify-center rounded-full border border-[#FFF3C4]/80 bg-[#1B2B17]/85 font-mono text-[10px] font-black text-[#F5C563] shadow-sm"
+                      style={{ animationDelay: `${footprintIdx * 75}ms` }}
+                    >
+                      {footprintIdx + 1}
+                    </span>
+                  </div>
+                )}
+
+                {/* Solved target square emerald highlight ring */}
+                {isSolvedTarget && (
+                  <div className="pointer-events-none absolute inset-0.5 z-[14] rounded-[3px] border-[3px] border-[#81B64C] bg-[#81B64C]/25 shadow-[inset_0_0_16px_rgba(129,182,76,0.45)]" />
+                )}
+
+                {fIdx === 0 && (
+                  <span
+                    className="chess-board-coord pointer-events-none absolute left-1.5 top-1 select-none"
+                    style={{ color: isLight ? theme.darkHex : theme.lightHex }}
+                  >
+                    {rank}
+                  </span>
+                )}
+                {rIdx === 7 && (
+                  <span
+                    className="chess-board-coord pointer-events-none absolute bottom-1 right-1.5 select-none"
+                    style={{ color: isLight ? theme.darkHex : theme.lightHex }}
+                  >
+                    {file}
+                  </span>
+                )}
+
+                {piece && (
+                  <div
+                    ref={(el) => {
+                      pieceRefs.current[sq] = el;
+                    }}
+                    draggable={
+                      (interactive && piece.color === chess.turn()) ||
+                      (canPremove && piece.color === resolvedPlayerColor)
+                    }
+                    onDragStart={() => {
+                      if (canPremove && piece.color === resolvedPlayerColor) {
+                        setDragFrom(sq);
+                        setPremoveSelectedSquare(sq);
+                        setQueuedPremove(null);
+                        return;
+                      }
+                      if (interactive && piece.color === chess.turn()) {
+                        setDragFrom(sq);
+                        setSelectedSquare(sq);
+                      }
+                    }}
+                    onDragEnd={() => {
+                      setDragFrom(null);
+                    }}
+                    className="relative z-10 flex h-full w-full items-center justify-center will-change-transform"
+                  >
+                    <ChessPieceSvg color={piece.color} type={piece.type} />
+                  </div>
+                )}
+
+                {/* Bouncy circular move-quality / solved badge anchored top-right of targetSquare */}
+                {isSolvedTarget && (
+                  <div
+                    className={`animate-ct-badge-pop pointer-events-none absolute ${badgePosClass} z-30 flex items-center justify-center drop-shadow-[0_3px_6px_rgba(0,0,0,0.45)]`}
+                  >
+                    <MoveQualityIcon
+                      quality={
+                        solvedCelebration?.badgeKind === 'brilliant'
+                          ? 'brilliant'
+                          : solvedCelebration?.badgeKind === 'blunder'
+                            ? 'blunder'
+                            : solvedCelebration?.badgeKind === 'mistake'
+                              ? 'mistake'
+                              : 'good'
+                      }
+                      className="h-[22px] w-[22px] sm:h-[26px] sm:w-[26px]"
+                    />
+                  </div>
+                )}
+
+                {/* Authentic Chess.com Game Review On-Board Move Quality Badge */}
+                {moveQualityBadge && moveQualityBadge.square === sq && !isSolvedTarget && (
+                  <div
+                    key={`mq-${moveQualityBadge.square}-${moveQualityBadge.quality}-${lastMoveUci ?? ''}`}
+                    className={`pointer-events-none absolute ${badgePosClass} z-30 flex items-center justify-center drop-shadow-[0_3px_6px_rgba(0,0,0,0.48)] animate-ct-badge-pop`}
+                  >
+                    <MoveQualityIcon
+                      quality={moveQualityBadge.quality}
+                      className="h-[22px] w-[22px] sm:h-[26px] sm:w-[26px]"
+                    />
+                  </div>
+                )}
+
+                {/* Checkmate Mated King Crimson '#' Badge */}
+                {moveQualityBadge?.isCheckmate &&
+                  moveQualityBadge.matedKingSquare === sq &&
+                  !isSolvedTarget && (
+                    <div
+                      key={`mate-loser-${sq}-${lastMoveUci ?? ''}`}
+                      className={`pointer-events-none absolute ${badgePosClass} z-30 flex items-center justify-center drop-shadow-[0_3px_6px_rgba(0,0,0,0.48)] animate-ct-badge-pop`}
+                    >
+                      <MoveQualityIcon
+                        quality="checkmate"
+                        className="h-[22px] w-[22px] sm:h-[26px] sm:w-[26px]"
+                      />
+                    </div>
+                  )}
+
+                {/* Checkmate Winner King Golden Crown Badge */}
+                {moveQualityBadge?.isCheckmate &&
+                  moveQualityBadge.winnerKingSquare === sq &&
+                  moveQualityBadge.square !== sq &&
+                  !isSolvedTarget && (
+                    <div
+                      key={`mate-winner-${sq}-${lastMoveUci ?? ''}`}
+                      className={`pointer-events-none absolute ${badgePosClass} z-30 flex items-center justify-center drop-shadow-[0_3px_6px_rgba(0,0,0,0.48)] animate-ct-badge-pop`}
+                    >
+                      <MoveQualityIcon
+                        quality="winner"
+                        className="h-[22px] w-[22px] sm:h-[26px] sm:w-[26px]"
+                      />
+                    </div>
+                  )}
+
+                {/* King Crown Victory Badge (preserved backward-compatible prop) */}
+                {isCrownedKing &&
+                  !isSolvedTarget &&
+                  !(moveQualityBadge?.isCheckmate && moveQualityBadge.winnerKingSquare === sq) && (
+                    <div
+                      className={`animate-ct-badge-pop pointer-events-none absolute ${badgePosClass} z-30 flex items-center justify-center drop-shadow-[0_3px_6px_rgba(0,0,0,0.45)]`}
+                    >
+                      <MoveQualityIcon
+                        quality="winner"
+                        className="h-[22px] w-[22px] sm:h-[26px] sm:w-[26px]"
+                      />
+                    </div>
+                  )}
+
+                {/* +XP Floating Popup (preserved backward-compatible prop) */}
+                {showRewardHere && moveRewardPopup && (
+                  <div className="animate-float-xp pointer-events-none absolute left-1/2 top-0 z-40 flex flex-col items-center whitespace-nowrap">
+                    <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-extrabold text-[#262421] shadow-md">
+                      {moveRewardPopup.labelVi}
+                    </span>
+                    <span className="mt-0.5 font-mono text-sm font-black text-[#FFF7CC] drop-shadow-[0_2px_3px_rgba(0,0,0,0.85)]">
+                      {moveRewardPopup.xpText}
+                    </span>
+                  </div>
+                )}
+
+                {isEmptyTarget && (
+                  <div className="pointer-events-none absolute z-20 h-[30%] w-[30%] rounded-full bg-black/[0.16]" />
+                )}
+                {isCaptureTarget && (
+                  <div className="pointer-events-none absolute z-20 h-[86%] w-[86%] rounded-full border-[5px] border-black/[0.16]" />
+                )}
+                {isCastleRookTarget && (
+                  <div className="pointer-events-none absolute z-20 h-[86%] w-[86%] rounded-full border-[5px] border-black/[0.22] ring-2 ring-[#81B64C]/60" />
+                )}
+                {isPremoveTarget && (
+                  <div className="pointer-events-none absolute z-20 h-[30%] w-[30%] rounded-full bg-[#EB4436]/35" />
+                )}
+              </div>
+            );
+          }),
+        )}
+      </div>
+
+      {queuedPremove && (
+        <div className="pointer-events-none absolute bottom-2 left-2 z-[25] rounded-full border border-[#F2796B]/70 bg-[#3B1210]/92 px-2.5 py-1 text-[11px] font-bold text-[#FFD8D3] shadow-[0_4px_14px_rgba(0,0,0,0.55)] backdrop-blur-[2px]">
+          ⚡ Nước đặt trước: {queuedPremove.from} → {queuedPremove.to} · Chuột phải / Esc hủy
+        </div>
+      )}
+
+      {renderMotionTrailOverlay()}
+      {renderArrowOverlay()}
+      {renderSolvedCelebrationOverlay()}
+
+      {/* Center Celebration Overlay ("You Completed Level X!") + 18 CSS confetti particles */}
+      {levelCompleteBanner && (
+        <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center overflow-hidden bg-black/55 backdrop-blur-[2px]">
+          {/* 18 lightweight CSS confetti particles */}
+          <div className="pointer-events-none absolute inset-0 overflow-hidden">
+            {CONFETTI_PARTICLES.map((p) => (
+              <span
+                key={p.id}
+                className="animate-ct-confetti-fall absolute top-0"
+                style={
+                  {
+                    left: `${p.leftPct}%`,
+                    width: `${p.width}px`,
+                    height: `${p.height}px`,
+                    backgroundColor: p.color,
+                    borderRadius: p.rounded,
+                    animationDelay: `${p.delaySec}s`,
+                    animationDuration: `${p.durationSec}s`,
+                    '--confetti-drift': `${p.driftPx}px`,
+                  } as React.CSSProperties
+                }
+              />
+            ))}
+          </div>
+
+          <div className="animate-ct-badge-pop relative z-10 flex flex-col items-center px-6 text-center">
+            <div className="relative flex h-20 w-20 items-center justify-center rounded-2xl border-4 border-[#F5C563] bg-gradient-to-br from-[#B87D3B] to-[#7D4F1E] shadow-[0_8px_0_#4E2F0E,0_14px_28px_rgba(0,0,0,0.65)] rotate-3">
+              {levelCompleteBanner.badgeNumber ? (
+                <span className="font-mono text-3xl font-black text-white drop-shadow">
+                  {levelCompleteBanner.badgeNumber}
+                </span>
+              ) : (
+                <Crown className="h-10 w-10 text-[#FFF3C4] drop-shadow" />
+              )}
+              <span className="absolute -right-2 -top-2 h-3 w-3 rounded-full bg-[#F5C563]" />
+              <span className="absolute -bottom-1 -left-2 h-2.5 w-2.5 rounded-full bg-[#81B64C]" />
+            </div>
+
+            <h3 className="mt-4 text-xl sm:text-2xl font-extrabold text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
+              {levelCompleteBanner.titleVi}
+            </h3>
+
+            {levelCompleteBanner.subtitleVi && (
+              <p className="mt-1 max-w-[320px] text-xs sm:text-sm font-semibold text-[#E8E6E1] drop-shadow">
+                {levelCompleteBanner.subtitleVi}
+              </p>
+            )}
+
+            {typeof levelCompleteBanner.xpGain === 'number' && levelCompleteBanner.xpGain > 0 && (
+              <div className="mt-3 inline-flex items-center gap-1.5 rounded-full border-2 border-[#FFF3C4] bg-gradient-to-r from-[#FFE07D] via-[#F0B323] to-[#D9910B] px-3.5 py-1 font-mono text-sm font-black text-[#2A1B00] shadow-[0_4px_16px_rgba(240,179,35,0.55)]">
+                <Sparkles className="h-4 w-4 text-[#5A3900]" />
+                <span>+{levelCompleteBanner.xpGain} XP</span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

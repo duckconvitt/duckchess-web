@@ -1,0 +1,45 @@
+{
+  "name": "duckchess-web",
+  "version": "1.0.0",
+  "description": "DuckChess — Nền tảng Học Cờ Vua Tương Tác, Đấu Bot & Phân Tích Ván Đấu AI (Stockfish 19 NNUE + Cloudflare Workers/D1)",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://duckchess.chesstutor.workers.dev",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/duckconvitt/duckchess-web.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "start": "node server.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "preview": "vite preview",
+    "cf:d1:create": "npx wrangler d1 create duckchess-db",
+    "cf:d1:migrate:local": "npx wrangler d1 migrations apply duckchess-db --local",
+    "cf:d1:migrate:remote": "npx wrangler d1 migrations apply duckchess-db --remote",
+    "cf:dev": "npm run build && npx wrangler dev",
+    "cf:deploy": "npm run build && npx wrangler deploy"
+  },
+  "dependencies": {
+    "chess.js": "^1.0.0-beta.8",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.2",
+    "@types/react-dom": "^19.0.2",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.0",
+    "vitest": "^2.1.8"
+  }
+}

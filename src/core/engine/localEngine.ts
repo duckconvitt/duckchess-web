@@ -1,0 +1,640 @@
+import { Chess, type Move, type PieceSymbol } from 'chess.js';
+import { moveToUci, PIECE_VALUE_CP } from '../chess/boardUtils';
+
+// Piece-square tables from White's perspective (rank 8 at index 0 -> rank 1 at index 7)
+const PAWN_PST = [
+  [0, 0, 0, 0, 0, 0, 0, 0],
+  [50, 50, 50, 50, 50, 50, 50, 50],
+  [10, 10, 20, 30, 30, 20, 10, 10],
+  [5, 5, 10, 27, 27, 10, 5, 5],
+  [0, 0, 0, 24, 24, 0, 0, 0],
+  [5, -5, -10, 0, 0, -10, -5, 5],
+  [5, 10, 10, -22, -22, 10, 10, 5],
+  [0, 0, 0, 0, 0, 0, 0, 0],
+];
+
+const KNIGHT_PST = [
+  [-50, -30, -30, -30, -30, -30, -30, -50],
+  [-40, -20, 0, 0, 0, 0, -20, -40],
+  [-30, 0, 10, 15, 15, 10, 0, -30],
+  [-30, 5, 15, 20, 20, 15, 5, -30],
+  [-30, 0, 15, 20, 20, 15, 0, -30],
+  [-30, 5, 10, 15, 15, 10, 5, -30],
+  [-40, -20, 0, 5, 5, 0, -20, -40],
+  [-50, -30, -30, -30, -30, -30, -30, -50],
+];
+
+const BISHOP_PST = [
+  [-25, -25, -25, -15, -15, -25, -25, -25],
+  [-10, 0, 0, 0, 0, 0, 0, -10],
+  [-10, 0, 5, 10, 10, 5, 0, -10],
+  [-10, 15, 5, 10, 10, 5, 15, -10],
+  [-10, 0, 15, 12, 12, 15, 0, -10],
+  [-10, 10, 10, 12, 12, 10, 10, -10],
+  [-10, 5, 0, 0, 0, 0, 5, -10],
+  [-25, -25, -25, -15, -15, -25, -25, -25],
+];
+
+const ROOK_PST = [
+  [0, 0, 0, 0, 0, 0, 0, 0],
+  [5, 10, 10, 10, 10, 10, 10, 5],
+  [-5, 0, 0, 0, 0, 0, 0, -5],
+  [-5, 0, 0, 0, 0, 0, 0, -5],
+  [-5, 0, 0, 0, 0, 0, 0, -5],
+  [-5, 0, 0, 0, 0, 0, 0, -5],
+  [-5, 0, 0, 0, 0, 0, 0, -5],
+  [0, 0, 0, 5, 5, 0, 0, 0],
+];
+
+const QUEEN_PST = [
+  [-20, -10, -10, -5, -5, -10, -10, -20],
+  [-10, 0, 0, 0, 0, 0, 0, -10],
+  [-10, 0, 5, 5, 5, 5, 0, -10],
+  [-5, 0, 5, 5, 5, 5, 0, -5],
+  [0, 0, 5, 5, 5, 5, 0, -5],
+  [-10, 5, 5, 5, 5, 5, 0, -10],
+  [-10, 0, 5, 0, 0, 0, 0, -10],
+  [-20, -10, -10, -5, -5, -10, -10, -20],
+];
+
+const KING_PST = [
+  [-30, -40, -40, -50, -50, -40, -40, -30],
+  [-30, -40, -40, -50, -50, -40, -40, -30],
+  [-30, -40, -40, -50, -50, -40, -40, -30],
+  [-30, -40, -40, -50, -50, -40, -40, -30],
+  [-20, -30, -30, -40, -40, -30, -30, -20],
+  [-10, -20, -20, -20, -20, -20, -20, -10],
+  [20, 20, 0, 0, 0, 0, 20, 20],
+  [20, 30, 10, 0, 0, 10, 30, 20],
+];
+
+const PST_BY_PIECE: Record<PieceSymbol, number[][]> = {
+  p: PAWN_PST,
+  n: KNIGHT_PST,
+  b: BISHOP_PST,
+  r: ROOK_PST,
+  q: QUEEN_PST,
+  k: KING_PST,
+};
+
+// Transposition-aware ECO Opening Book (keyed by `board_fen + turn`, covering major openings & gambits)
+const ECO_OPENING_LINES: ReadonlyArray<ReadonlyArray<string>> = [
+  // Open Games (1. e4 e5) — Italian, Two Knights, Evans, Ruy Lopez, Scotch, Four Knights, Vienna, King's Gambit, Petrov, Philidor, Stafford, Ponziani
+  ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'f8c5', 'c2c3', 'g8f6', 'd2d4', 'e5d4', 'c3d4', 'c5b4'],
+  ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'f8c5', 'd2d3', 'g8f6', 'e1g1', 'd7d6', 'c2c3', 'a7a6'],
+  ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'f8c5', 'b2b4', 'c5b4', 'c2c3', 'b4a5', 'd2d4'],
+  ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'g8f6', 'd2d3', 'f8c5', 'c2c3', 'd7d6'],
+  ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'g8f6', 'f3g5', 'd7d5', 'e4d5', 'b8a5', 'c4b5', 'c7c6'],
+  ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5', 'a7a6', 'b5a4', 'g8f6', 'e1g1', 'f8e7', 'f1e1', 'b7b5', 'a4b3', 'd7d6'],
+  ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5', 'g8f6', 'e1g1', 'f6e4', 'd2d4', 'f8e7'],
+  ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5', 'd7d6', 'd2d4', 'c8d7', 'b1c3', 'g8f6'],
+  ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5', 'a7a6', 'b5c6', 'd7c6', 'e1g1'],
+  ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'd2d4', 'e5d4', 'f3d4', 'f8c5', 'c1e3', 'd8f6', 'c2c3'],
+  ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'd2d4', 'e5d4', 'f3d4', 'g8f6', 'd4c6', 'b7c6', 'e4e5'],
+  ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'b1c3', 'g8f6', 'f1b5', 'f8b4', 'e1g1', 'e8g8'],
+  ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'c2c3', 'g8f6', 'd2d4', 'f6e4'],
+  ['e2e4', 'e7e5', 'b1c3', 'g8f6', 'f1c4', 'f6e4', 'd1h5', 'e4d6', 'c4b3'],
+  ['e2e4', 'e7e5', 'b1c3', 'g8f6', 'f2f4', 'd7d5', 'f4e5', 'f6e4'],
+  ['e2e4', 'e7e5', 'f2f4', 'e5f4', 'g1f3', 'g7g5', 'h2h4'],
+  ['e2e4', 'e7e5', 'f2f4', 'f8c5', 'g1f3', 'd7d6'],
+  ['e2e4', 'e7e5', 'g1f3', 'g8f6', 'f3e5', 'd7d6', 'e5f3', 'f6e4', 'd2d4', 'd6d5'],
+  ['e2e4', 'e7e5', 'g1f3', 'g8f6', 'f3e5', 'b8c6', 'e5c6', 'd7c6'],
+  ['e2e4', 'e7e5', 'g1f3', 'd7d6', 'd2d4', 'e5d4', 'f3d4', 'g8f6', 'b1c3'],
+  // Sicilian Defense (1. e4 c5 & 1. d4 c5 transpositions — Open, Najdorf, Dragon, Alapin, Smith-Morra, Closed, Grand Prix)
+  ['e2e4', 'c7c5', 'g1f3', 'd7d6', 'd2d4', 'c5d4', 'f3d4', 'g8f6', 'b1c3', 'a7a6', 'c1e3', 'e7e5'],
+  ['e2e4', 'c7c5', 'g1f3', 'd7d6', 'd2d4', 'c5d4', 'f3d4', 'g8f6', 'b1c3', 'g7g6', 'c1e3', 'f8g7', 'f2f3', 'e8g8'],
+  ['e2e4', 'c7c5', 'g1f3', 'b8c6', 'd2d4', 'c5d4', 'f3d4', 'g8f6', 'b1c3', 'e7e5'],
+  ['e2e4', 'c7c5', 'g1f3', 'b8c6', 'd2d4', 'c5d4', 'f3d4', 'g7g6', 'b1c3', 'f8g7'],
+  ['e2e4', 'c7c5', 'g1f3', 'e7e6', 'd2d4', 'c5d4', 'f3d4', 'a7a6', 'b1c3'],
+  ['e2e4', 'c7c5', 'c2c3', 'g8f6', 'e4e5', 'f6d5', 'd2d4', 'c5d4'],
+  ['e2e4', 'c7c5', 'c2c3', 'd7d5', 'e4d5', 'd8d5', 'd2d4', 'g8f6'],
+  ['e2e4', 'c7c5', 'd2d4', 'c5d4', 'c2c3', 'd4c3', 'b1c3', 'b8c6', 'g1f3', 'd7d6', 'f1c4'],
+  ['e2e4', 'c7c5', 'd2d4', 'c5d4', 'g1f3', 'b8c6', 'f3d4'],
+  ['d2d4', 'c7c5', 'e2e4', 'c5d4', 'g1f3'],
+  ['d2d4', 'c7c5', 'd4d5', 'g8f6', 'b1c3', 'e7e6'],
+  ['e2e4', 'c7c5', 'b1c3', 'b8c6', 'f2f4', 'g7g6', 'g1f3', 'f8g7'],
+  // French, Caro-Kann, Scandinavian, Pirc, Modern, Alekhine
+  ['e2e4', 'e7e6', 'd2d4', 'd7d5', 'b1c3', 'g8f6', 'c1g5', 'f8e7'],
+  ['e2e4', 'e7e6', 'd2d4', 'd7d5', 'b1c3', 'f8b4', 'e4e5', 'c7c5'],
+  ['e2e4', 'e7e6', 'd2d4', 'd7d5', 'e4e5', 'c7c5', 'c2c3', 'b8c6', 'g1f3'],
+  ['e2e4', 'e7e6', 'd2d4', 'd7d5', 'e4d5', 'e6d5', 'g1f3', 'g8f6'],
+  ['e2e4', 'c7c6', 'd2d4', 'd7d5', 'b1c3', 'd5e4', 'c3e4', 'c8f5', 'e4g3', 'f5g6'],
+  ['e2e4', 'c7c6', 'd2d4', 'd7d5', 'e4e5', 'c8f5', 'g1f3', 'e7e6'],
+  ['e2e4', 'c7c6', 'd2d4', 'd7d5', 'e4d5', 'c6d5', 'f1d3', 'b8c6', 'c2c3'],
+  ['e2e4', 'd7d5', 'e4d5', 'd8d5', 'b1c3', 'd5a5', 'd2d4', 'g8f6', 'g1f3'],
+  ['e2e4', 'd7d5', 'e4d5', 'g8f6', 'd2d4', 'f6d5', 'g1f3'],
+  ['e2e4', 'd7d6', 'd2d4', 'g8f6', 'b1c3', 'g7g6', 'g1f3', 'f8g7'],
+  ['e2e4', 'g7g6', 'd2d4', 'f8g7', 'b1c3', 'd7d6'],
+  ['e2e4', 'g8f6', 'e4e5', 'f6d5', 'd2d4', 'd7d6', 'g1f3'],
+  // Closed & Indian Games (1. d4) — QGD, QGA, Slav, London, Jobava, Catalan, KID, Nimzo, Grünfeld, Dutch
+  ['d2d4', 'd7d5', 'c2c4', 'e7e6', 'b1c3', 'g8f6', 'c1g5', 'f8e7', 'e2e3', 'e8g8', 'g1f3'],
+  ['d2d4', 'd7d5', 'c2c4', 'c7c6', 'g1f3', 'g8f6', 'b1c3', 'd5c4', 'a2a4', 'c8f5'],
+  ['d2d4', 'd7d5', 'c2c4', 'd5c4', 'g1f3', 'g8f6', 'e2e3', 'e7e6', 'f1c4', 'c7c5'],
+  ['d2d4', 'd7d5', 'c1f4', 'g8f6', 'e2e3', 'e7e6', 'g1f3', 'f8d6', 'f4g3'],
+  ['d2d4', 'd7d5', 'c1f4', 'c7c5', 'e2e3', 'b8c6', 'c2c3', 'g8f6'],
+  ['d2d4', 'g8f6', 'c1f4', 'g7g6', 'e2e3', 'f8g7', 'g1f3', 'e8g8'],
+  ['d2d4', 'g8f6', 'c1f4', 'e7e6', 'e2e3', 'd7d5', 'g1f3', 'c7c5'],
+  ['d2d4', 'g8f6', 'b1c3', 'd7d5', 'c1f4', 'c7c6', 'e2e3'],
+  ['d2d4', 'g8f6', 'c2c4', 'e7e6', 'b1c3', 'f8b4', 'e2e3', 'e8g8', 'f1d3', 'd7d5'],
+  ['d2d4', 'g8f6', 'c2c4', 'e7e6', 'g1f3', 'b7b6', 'g2g3', 'c8b7', 'f1g2'],
+  ['d2d4', 'g8f6', 'c2c4', 'e7e6', 'g2g3', 'd7d5', 'f1g2', 'f8e7', 'g1f3', 'e8g8'],
+  ['d2d4', 'g8f6', 'c2c4', 'g7g6', 'b1c3', 'f8g7', 'e2e4', 'd7d6', 'g1f3', 'e8g8', 'f1e2', 'e7e5'],
+  ['d2d4', 'g8f6', 'c2c4', 'g7g6', 'b1c3', 'd7d5', 'c4d5', 'f6d5', 'e2e4', 'd5c3', 'b2c3', 'f8g7'],
+  ['d2d4', 'f7f5', 'c2c4', 'g8f6', 'g2g3', 'e7e6', 'f1g2'],
+  ['d2d4', 'g8f6', 'c2c4', 'e7e5', 'd4e5', 'f6g4'],
+  // Flank Openings (1. c4, 1. Nf3, 1. b3)
+  ['c2c4', 'e7e5', 'b1c3', 'g8f6', 'g2g3', 'd7d5', 'c4d5', 'f6d5', 'f1g2'],
+  ['c2c4', 'c7c5', 'b1c3', 'b8c6', 'g2g3', 'g7g6', 'f1g2', 'f8g7'],
+  ['c2c4', 'g8f6', 'b1c3', 'e7e6', 'g1f3', 'd7d5', 'd2d4'],
+  ['g1f3', 'd7d5', 'c2c4', 'e7e6', 'g2g3', 'g8f6', 'f1g2'],
+  ['g1f3', 'g8f6', 'g2g3', 'g7g6', 'f1g2', 'f8g7', 'e1g1', 'e8g8'],
+  ['b2b3', 'e7e5', 'c1b2', 'b8c6', 'e2e3', 'g8f6'],
+];
+
+function normalizeFenKey(fen: string): string {
+  const parts = fen.split(' ');
+  return parts.slice(0, 2).join(' ');
+}
+
+const COMPILED_OPENING_BOOK: Map<string, Set<string>> = (() => {
+  const map = new Map<string, Set<string>>();
+  for (const line of ECO_OPENING_LINES) {
+    const board = new Chess();
+    for (const uci of line) {
+      const key = normalizeFenKey(board.fen());
+      const from = uci.slice(0, 2);
+      const to = uci.slice(2, 4);
+      let moved: Move | null = null;
+      try {
+        moved = board.move({ from, to });
+      } catch {
+        break;
+      }
+      if (!moved) break;
+      let set = map.get(key);
+      if (!set) {
+        set = new Set<string>();
+        map.set(key, set);
+      }
+      set.add(uci);
+    }
+  }
+  return map;
+})();
+
+export function isBookPosition(fen: string): boolean {
+  return COMPILED_OPENING_BOOK.has(normalizeFenKey(fen));
+}
+
+export function isBookMove(fen: string, uci: string): boolean {
+  const cleanUci = uci.trim().toLowerCase();
+  const moves = COMPILED_OPENING_BOOK.get(normalizeFenKey(fen));
+  return moves ? moves.has(cleanUci) : false;
+}
+
+/**
+ * Static evaluation in centipawns from White's perspective (+ = White better).
+ */
+export function evaluateBoardWhiteCp(chess: Chess): number {
+  if (chess.isCheckmate()) {
+    return chess.turn() === 'w' ? -90000 : 90000;
+  }
+  if (chess.isDraw() || chess.isStalemate() || chess.isThreefoldRepetition()) {
+    return 0;
+  }
+
+  let total = 0;
+  const board = chess.board();
+  for (let r = 0; r < 8; r += 1) {
+    for (let c = 0; c < 8; c += 1) {
+      const piece = board[r][c];
+      if (!piece) continue;
+      const base = PIECE_VALUE_CP[piece.type];
+      const pstRow = piece.color === 'w' ? r : 7 - r;
+      const pstBonus = PST_BY_PIECE[piece.type][pstRow][c];
+      const val = base + pstBonus;
+      total += piece.color === 'w' ? val : -val;
+    }
+  }
+  return total;
+}
+
+function scoreMoveOrder(move: Move): number {
+  let score = 0;
+  if (move.captured) {
+    score += 10 * PIECE_VALUE_CP[move.captured] - PIECE_VALUE_CP[move.piece];
+  }
+  if (move.promotion) {
+    score += PIECE_VALUE_CP[move.promotion];
+  }
+  if (move.san.includes('+')) {
+    score += 45;
+  }
+  return score;
+}
+
+function orderMoves(moves: Move[]): Move[] {
+  return [...moves].sort((a, b) => scoreMoveOrder(b) - scoreMoveOrder(a));
+}
+
+function quiescence(
+  chess: Chess,
+  alpha: number,
+  beta: number,
+  maximizing: boolean,
+  depthLeft: number,
+  focusSq?: string,
+): number {
+  const standPat = evaluateBoardWhiteCp(chess);
+  if (depthLeft <= 0) return standPat;
+
+  if (maximizing) {
+    if (standPat >= beta) return beta;
+    if (standPat > alpha) alpha = standPat;
+    const captures = orderMoves(
+      chess.moves({ verbose: true }).filter((m) => {
+        if (!m.captured && !m.promotion) return false;
+        if (depthLeft <= 2 && focusSq && m.to !== focusSq && !m.promotion) {
+          return false;
+        }
+        return true;
+      }),
+    );
+    for (const move of captures) {
+      const capVal = move.captured ? PIECE_VALUE_CP[move.captured] : 0;
+      const swing = capVal + (move.promotion ? PIECE_VALUE_CP[move.promotion] : 0) + 180;
+      if (standPat + swing < alpha) continue;
+      chess.move(move);
+      if (
+        !move.promotion &&
+        move.to !== focusSq &&
+        capVal + 60 < PIECE_VALUE_CP[move.piece] &&
+        chess.isAttacked(move.to, chess.turn())
+      ) {
+        chess.undo();
+        continue;
+      }
+      const score = quiescence(chess, alpha, beta, false, depthLeft - 1, move.to);
+      chess.undo();
+      if (score >= beta) return beta;
+      if (score > alpha) alpha = score;
+    }
+    return alpha;
+  }
+
+  if (standPat <= alpha) return alpha;
+  if (standPat < beta) beta = standPat;
+  const captures = orderMoves(
+    chess.moves({ verbose: true }).filter((m) => {
+      if (!m.captured && !m.promotion) return false;
+      if (depthLeft <= 2 && focusSq && m.to !== focusSq && !m.promotion) {
+        return false;
+      }
+      return true;
+    }),
+  );
+  for (const move of captures) {
+    const capVal = move.captured ? PIECE_VALUE_CP[move.captured] : 0;
+    const swing = capVal + (move.promotion ? PIECE_VALUE_CP[move.promotion] : 0) + 180;
+    if (standPat - swing > beta) continue;
+    chess.move(move);
+    if (
+      !move.promotion &&
+      move.to !== focusSq &&
+      capVal + 60 < PIECE_VALUE_CP[move.piece] &&
+      chess.isAttacked(move.to, chess.turn())
+    ) {
+      chess.undo();
+      continue;
+    }
+    const score = quiescence(chess, alpha, beta, true, depthLeft - 1, move.to);
+    chess.undo();
+    if (score <= alpha) return alpha;
+    if (score < beta) beta = score;
+  }
+  return beta;
+}
+
+function alphabeta(
+  chess: Chess,
+  depth: number,
+  alpha: number,
+  beta: number,
+  maximizing: boolean,
+): number {
+  if (chess.isGameOver()) {
+    return evaluateBoardWhiteCp(chess);
+  }
+  if (depth <= 0) {
+    return quiescence(chess, alpha, beta, maximizing, 4);
+  }
+
+  const moves = orderMoves(chess.moves({ verbose: true }));
+  if (maximizing) {
+    let best = -Infinity;
+    for (const move of moves) {
+      chess.move(move);
+      const val = alphabeta(chess, depth - 1, alpha, beta, false);
+      chess.undo();
+      if (val > best) best = val;
+      if (val > alpha) alpha = val;
+      if (beta <= alpha) break;
+    }
+    return best;
+  }
+
+  let best = Infinity;
+  for (const move of moves) {
+    chess.move(move);
+    const val = alphabeta(chess, depth - 1, alpha, beta, true);
+    chess.undo();
+    if (val < best) best = val;
+    if (val < beta) beta = val;
+    if (beta <= alpha) break;
+  }
+  return best;
+}
+
+export interface EngineCandidate {
+  uci: string;
+  san: string;
+  scoreWhiteCp: number;
+}
+
+export function rankMoves(fen: string, depth = 2): EngineCandidate[] {
+  const chess = new Chess(fen);
+  const sideToMove = chess.turn();
+  const moves = orderMoves(chess.moves({ verbose: true }));
+  const maximizingAfter = sideToMove === 'b'; // after white moves, black minimizes; after black moves, white maximizes
+  const candidates: EngineCandidate[] = [];
+
+  // Carry a root pruning margin (190cp) so clearly inferior root moves fail-fast on the 1st reply
+  // (5x-8x faster in open middlegames) while keeping exact scores for the best moves & Elo pools!
+  const ROOT_MARGIN_CP = 190;
+  let bestWhiteSoFar = sideToMove === 'w' ? -Infinity : Infinity;
+
+  for (const move of moves) {
+    const rootAlpha =
+      sideToMove === 'w' && Number.isFinite(bestWhiteSoFar)
+        ? bestWhiteSoFar - ROOT_MARGIN_CP
+        : -Infinity;
+    const rootBeta =
+      sideToMove === 'b' && Number.isFinite(bestWhiteSoFar)
+        ? bestWhiteSoFar + ROOT_MARGIN_CP
+        : Infinity;
+
+    chess.move(move);
+    const scoreWhiteCp = alphabeta(
+      chess,
+      Math.max(0, depth - 1),
+      rootAlpha,
+      rootBeta,
+      maximizingAfter,
+    );
+    chess.undo();
+
+    if (sideToMove === 'w' && scoreWhiteCp > bestWhiteSoFar) {
+      bestWhiteSoFar = scoreWhiteCp;
+    } else if (sideToMove === 'b' && scoreWhiteCp < bestWhiteSoFar) {
+      bestWhiteSoFar = scoreWhiteCp;
+    }
+
+    candidates.push({
+      uci: moveToUci(move),
+      san: move.san,
+      scoreWhiteCp,
+    });
+  }
+
+  candidates.sort((a, b) =>
+    sideToMove === 'w' ? b.scoreWhiteCp - a.scoreWhiteCp : a.scoreWhiteCp - b.scoreWhiteCp,
+  );
+  return candidates;
+}
+
+/**
+ * Evaluates a single already-applied move at exact 2-ply depth (1 opponent reply + quiescence)
+ * so blunders pruned by `rankMoves`'s root margin still report exact cpLoss (<5ms).
+ */
+export function evaluateAfterMove2PlyExact(chessAfterMove: Chess): number {
+  return alphabeta(
+    chessAfterMove,
+    1,
+    -Infinity,
+    Infinity,
+    chessAfterMove.turn() === 'w',
+  );
+}
+
+const BALANCED_EVAL_CACHE_MAX = 400;
+const balancedEvalCache = new Map<string, number>();
+
+export function evaluatePositionCp(fen: string, depth = 2): number {
+  const chess = new Chess(fen);
+  return alphabeta(chess, depth, -Infinity, Infinity, chess.turn() === 'w');
+}
+
+function tacticalAlphabeta(
+  chess: Chess,
+  depth: number,
+  alpha: number,
+  beta: number,
+  maximizing: boolean,
+  allowForcedCheckMateProbe: boolean,
+   tacticalRepliesOnly = false,
+): number {
+  if (chess.isGameOver()) {
+    return evaluateBoardWhiteCp(chess);
+  }
+  if (depth <= 0) {
+    // Fast (<3ms) 2-ply forced-evasion + tactical-reply probe when King is in check with <= 2 legal evasions
+    // (solves 5-ply forcing sacrifices like 5.Nxe5!! Bxd1 6.Bxf7+ Ke7 7.Nd5# without tree explosion).
+    if (allowForcedCheckMateProbe && chess.inCheck()) {
+      const evasions = orderMoves(chess.moves({ verbose: true }));
+      if (evasions.length <= 2) {
+        if (maximizing) {
+          let best = -Infinity;
+          for (const ev of evasions) {
+            chess.move(ev);
+            const val = tacticalAlphabeta(chess, 1, alpha, beta, false, false, true);
+            chess.undo();
+            if (val > best) best = val;
+            if (val > alpha) alpha = val;
+            if (beta <= alpha) break;
+          }
+          return best;
+        }
+        let best = Infinity;
+        for (const ev of evasions) {
+          chess.move(ev);
+          const val = tacticalAlphabeta(chess, 1, alpha, beta, true, false, true);
+          chess.undo();
+          if (val < best) best = val;
+          if (val < beta) beta = val;
+          if (beta <= alpha) break;
+        }
+        return best;
+      }
+    }
+    return quiescence(chess, alpha, beta, maximizing, 3);
+  }
+
+  const allMoves = chess.moves({ verbose: true });
+  // At depth === 1 (player's tactical follow-up after opponent's recapture/defense),
+  // focus on forcing moves (checks, captures, promotions) so 3-ply sacrifice verification runs in <40ms!
+  const useForcingOnly = tacticalRepliesOnly || depth === 1;
+  const filtered = useForcingOnly
+    ? allMoves.filter(
+        (m) =>
+          Boolean(m.captured) ||
+          Boolean(m.promotion) ||
+          m.san.includes('+') ||
+          m.san.includes('#'),
+      )
+    : allMoves;
+
+  if (useForcingOnly && filtered.length === 0) {
+    return quiescence(chess, alpha, beta, maximizing, 2);
+  }
+
+  const moves = orderMoves(filtered);
+
+  if (maximizing) {
+    let best = -Infinity;
+    for (const move of moves) {
+      chess.move(move);
+      const val = tacticalAlphabeta(
+        chess,
+        depth - 1,
+        alpha,
+        beta,
+        false,
+        allowForcedCheckMateProbe,
+        false,
+      );
+      chess.undo();
+      if (val > best) best = val;
+      if (val > alpha) alpha = val;
+      if (beta <= alpha) break;
+    }
+    return best;
+  }
+
+  let best = Infinity;
+  for (const move of moves) {
+    chess.move(move);
+    const val = tacticalAlphabeta(
+      chess,
+      depth - 1,
+      alpha,
+      beta,
+      true,
+      allowForcedCheckMateProbe,
+      false,
+    );
+    chess.undo();
+    if (val < best) best = val;
+    if (val < beta) beta = val;
+    if (beta <= alpha) break;
+  }
+  return best;
+}
+
+/**
+ * Targeted 3-ply + forced-check-evasion verification used when checking
+ * whether a piece sacrifice by `sacrificingSide` is genuinely Brilliant (!!).
+ * Always uses a full [-Infinity, +Infinity] window because fail-hard quiescence
+ * would otherwise clamp refuted blunders up to the lower alpha/beta bound!
+ */
+export function evaluateAfterMove3Ply(
+  chessAfterMove: Chess,
+  floorPovCp?: number,
+): number {
+  const opponentMaximizing = chessAfterMove.turn() === 'w';
+  const alpha =
+    floorPovCp !== undefined && !opponentMaximizing ? floorPovCp : -Infinity;
+  const beta =
+    floorPovCp !== undefined && opponentMaximizing ? -floorPovCp : Infinity;
+  return tacticalAlphabeta(
+    chessAfterMove,
+    2,
+    alpha,
+    beta,
+    opponentMaximizing,
+    true,
+    false,
+  );
+}
+
+/**
+ * Fast (<5ms), zero-oscillation evaluation for the live EvalBar.
+ * Averages 0-quiet-ply quiescence (v0) and 1-quiet-ply alphabeta (v1) so the
+ * side-to-move's 1-move PST tempo bonus cancels out cleanly across accurate moves
+ * instead of oscillating down on the player's turn and up on the opponent's turn.
+ */
+export function evaluatePositionBalancedCp(fen: string): number {
+  const cacheKey = normalizeFenKey(fen);
+  const cached = balancedEvalCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  const chess = new Chess(fen);
+  let score: number;
+  if (chess.isGameOver()) {
+    score = evaluateBoardWhiteCp(chess);
+  } else {
+    const maximizing = chess.turn() === 'w';
+    const v0 = quiescence(chess, -Infinity, Infinity, maximizing, 3);
+    const v1 = alphabeta(chess, 1, -Infinity, Infinity, maximizing);
+    if (Math.abs(v1) >= 50000) {
+      score = v1;
+    } else if (Math.abs(v0) >= 50000) {
+      score = v0;
+    } else {
+      score = Math.round((v0 + v1) / 2);
+    }
+  }
+
+  if (balancedEvalCache.size >= BALANCED_EVAL_CACHE_MAX) {
+    const oldest = balancedEvalCache.keys().next().value;
+    if (oldest !== undefined) balancedEvalCache.delete(oldest);
+  }
+  balancedEvalCache.set(cacheKey, score);
+  return score;
+}
+
+export function chooseBotMove(fen: string, targetElo: number): EngineCandidate | null {
+  const chess = new Chess(fen);
+  const bookSet = COMPILED_OPENING_BOOK.get(normalizeFenKey(fen));
+  if (bookSet && bookSet.size > 0 && targetElo >= 700) {
+    const legal = chess.moves({ verbose: true });
+    const bookUcis = Array.from(bookSet);
+    const pickedUci = bookUcis[Math.floor(Math.random() * bookUcis.length)];
+    const matched = legal.find((m) => moveToUci(m) === pickedUci);
+    if (matched) {
+      return {
+        uci: pickedUci,
+        san: matched.san,
+        scoreWhiteCp: evaluateBoardWhiteCp(chess),
+      };
+    }
+  }
+
+  const depth = targetElo >= 1300 ? 3 : 2;
+  const ranked = rankMoves(fen, depth);
+  if (ranked.length === 0) return null;
+
+  // Scale natural human inaccuracy by Elo
+  if (targetElo <= 500) {
+    const pool = ranked.slice(0, Math.min(ranked.length, 6));
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+  if (targetElo <= 800) {
+    const pool = ranked.slice(0, Math.min(ranked.length, 3));
+    return Math.random() < 0.55 ? ranked[0] : pool[Math.floor(Math.random() * pool.length)];
+  }
+  if (targetElo <= 1150) {
+    const pool = ranked.slice(0, Math.min(ranked.length, 2));
+    return Math.random() < 0.78 ? ranked[0] : pool[pool.length - 1];
+  }
+  return ranked[0];
+}

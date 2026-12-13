@@ -1,0 +1,10 @@
+node_modules
+dist
+data
+.tts_cache
+.git
+.env
+.env.*
+!.env.example
+*.log
+src/tests
