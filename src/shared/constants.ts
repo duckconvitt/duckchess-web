@@ -17,6 +17,8 @@ export const STORAGE_KEYS = {
   LAST_CHESS_USERNAME: 'chesstutor_last_chess_username_v1',
   SESSION_TOKEN: 'duckchess_session_token_v1',
   LOCAL_MATCHES_FALLBACK: 'duckchess_local_matches_v1',
+  INTERNAL_VOICE_CODE: 'duckchess_internal_voice_code_v1',
+  INTERNAL_VOICE_GRANTS: 'duckchess_internal_voice_grants_v2',
 } as const;
 
 export interface BoardThemeSpec {
@@ -59,26 +61,20 @@ export const BOARD_THEMES: Record<BoardThemeId, BoardThemeSpec> = {
   },
 };
 
-export const VALID_PRO_KEYS: Record<string, { label: string; tierName: string }> = {
-  'CHESSTUTOR-PRO-2027': {
-    label: 'Gói ChessTutor Pro',
-    tierName: 'Pro Học Viên',
-  },
-  'CHESSTUTOR-TUTOR-2027': {
-    label: 'Gói ChessTutor Gia Sư',
-    tierName: 'Tutor & Lớp Học',
-  },
-  'DUCKCHESS-VIP-2027': {
-    label: 'Tri ân Thành viên DuckChess',
-    tierName: 'Pro VIP',
-  },
-};
-
 export const BOT_SPEED_MS: Record<BotSpeed, { labelVi: string; delayMs: number }> = {
   slow: { labelVi: 'Chậm (Dễ nhìn)', delayMs: 1400 },
   natural: { labelVi: 'Tự nhiên', delayMs: 650 },
   fast: { labelVi: 'Nhanh', delayMs: 180 },
 };
+
+export const BOSS_TIME_CONTROL = {
+  initialTimeSec: 300, // 5 minutes
+  incrementSec: 1,     // +1 second Fischer increment per move
+  initialTimeMs: 300_000,
+  incrementMs: 1_000,
+  shortLabelVi: '5p + 1s',
+  pgnHeader: '300+1',
+} as const;
 
 export const MOVE_QUALITY_META: Record<
   MoveQuality,

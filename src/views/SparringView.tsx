@@ -20,6 +20,7 @@ import {
   getMaterialBalanceCp,
   moveToUci,
 } from '@/core/chess/boardUtils';
+import { prewarmLivePositionWithStockfish } from '@/core/chesscom/chessComService';
 import { shouldCommentateLiveMatchMove } from '@/core/coach/coachCommentary';
 import {
   analyzeMoveOffThread,
@@ -176,6 +177,28 @@ export const SparringView: React.FC = () => {
   };
 
   useEffect(() => () => clearBotTimer(), []);
+
+  // Automatically read the initial Coach greeting when entering the "Đấu Bot" tab
+  // (60ms timer cleanly deduplicates React StrictMode double-mount and ensures voice preferences are synced)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      speakCoach(coachMsg, false);
+    }, 60);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Pre-evaluate current position while it is the player's turn so mistake/blunder detection takes ~40ms!
+  useEffect(() => {
+    try {
+      const c = new Chess(fen);
+      if (!c.isGameOver() && c.turn() === playerColor && !botThinking) {
+        void prewarmLivePositionWithStockfish(fen);
+      }
+    } catch {
+      // Ignore invalid FEN
+    }
+  }, [fen, playerColor, botThinking]);
 
   // Pre-warm critical match commentary lines so playback starts instantaneously
   useEffect(() => {
@@ -367,7 +390,8 @@ export const SparringView: React.FC = () => {
               labelVi: analysis.quality === 'blunder' ? 'Sai lầm nghiêm trọng' : 'Sai lầm',
             });
           }
-          speakCoach(analysis.coachSpeechVi, true);
+          // Speak blunder/mistake warning immediately (never wait behind stale previous speech!)
+          speakCoach(analysis.coachSpeechVi, false);
 
           if (blunderShield && seq === matchSeqRef.current) {
             setBotThinking(false);
@@ -389,7 +413,8 @@ export const SparringView: React.FC = () => {
               labelVi: 'Nước đi thiên tài!!',
             });
           }
-          speakCoach(analysis.coachSpeechVi, true);
+          // Speak blunder/mistake warning immediately (never wait behind stale previous speech!)
+          speakCoach(analysis.coachSpeechVi, false);
         }
 
         if (blunderShield && seq === matchSeqRef.current) {

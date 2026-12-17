@@ -1,0 +1,508 @@
+/**
+ * Protected Multi-Voice Internal Pack Handler ('mahiru', 'dopamine', 'aatrox').
+ *
+ * Security invariants:
+ * - Zero plaintext codes stored in source code (salted SHA-256 verification only).
+ * - High-entropy 16-character alphanumeric invite codes (`duckchess-<voice>-[a-z0-9]{16}`, ~82.7 bits entropy).
+ * - Dedicated `VOICE_GRANT_HMAC_SECRET` (>= 32 chars, strictly separate from `*_CODE_HASHES`).
+ * - Short-lived expiring HMAC-SHA256 grants (`v3.<voiceId>.<userId>.<expUnixSec>.<sig32>`, default 4h, max 24h)
+ *   that MUST match the authenticated caller's active session `userId` and are NEVER accepted via URL `?key=...`.
+ */
+
+import { parseCookieHeader, VOICE_GRANT_COOKIE_PREFIX } from './securityGuard.mjs';
+
+export const VOICE_GRANT_DEFAULT_TTL_SEC = 4 * 3600; // 4 hours
+export const VOICE_GRANT_MAX_TTL_SEC = 24 * 3600;    // 24 hours max
+
+export const INTERNAL_VOICE_PACKS = {
+  mahiru: {
+    id: 'mahiru',
+    packDirName: '_mahiru_pack',
+    salt: 'duckchess-mahiru-internal-v1:',
+    codeRe: /^duckchess-mahiru-[a-z0-9]{16}$/,
+    grantPrefix: 'duckchess-mahiru-grant-v3:',
+    secretEnvKey: 'MAHIRU_CODE_HASHES',
+    assets: ['mahiru.png', 'mahiru-avatar.png'],
+  },
+  dopamine: {
+    id: 'dopamine',
+    packDirName: '_dopamine_pack',
+    salt: 'duckchess-dopamine-internal-v1:',
+    codeRe: /^duckchess-dopamine-[a-z0-9]{16}$/,
+    grantPrefix: 'duckchess-dopamine-grant-v3:',
+    secretEnvKey: 'DOPAMINE_CODE_HASHES',
+    assets: ['dopamine.png', 'dopamine-avatar.png'],
+  },
+  aatrox: {
+    id: 'aatrox',
+    packDirName: '_aatrox_pack',
+    salt: 'duckchess-aatrox-internal-v1:',
+    codeRe: /^duckchess-aatrox-[a-z0-9]{16}$/,
+    grantPrefix: 'duckchess-aatrox-grant-v3:',
+    secretEnvKey: 'AATROX_CODE_HASHES',
+    assets: ['aatrox.png', 'aatrox-avatar.png'],
+  },
+};
+
+const ASSET_TO_VOICE_ID = {
+  'mahiru.png': 'mahiru',
+  'mahiru-avatar.png': 'mahiru',
+  'dopamine.png': 'dopamine',
+  'dopamine-avatar.png': 'dopamine',
+  'aatrox.png': 'aatrox',
+  'aatrox-avatar.png': 'aatrox',
+};
+
+const SPOKEN_FILE_TO_LETTER = {
+  a: 'a',
+  'bê': 'b',
+  'xê': 'c',
+  'đê': 'd',
+  e: 'e',
+  'ép': 'f',
+  'gờ': 'g',
+  'hát': 'h',
+};
+
+const SPOKEN_RANK_TO_DIGIT = {
+  'một': '1',
+  'hai': '2',
+  'ba': '3',
+  'bốn': '4',
+  'năm': '5',
+  'sáu': '6',
+  'bảy': '7',
+  'tám': '8',
+  '1': '1',
+  '2': '2',
+  '3': '3',
+  '4': '4',
+  '5': '5',
+  '6': '6',
+  '7': '7',
+  '8': '8',
+};
+
+const SPOKEN_SQUARE_RE =
+  /(?<![\p{L}\p{N}])(a|bê|xê|đê|e|ép|gờ|hát)\s+(một|hai|ba|bốn|năm|sáu|bảy|tám|[1-8])(?![\p{L}\p{N}])/giu;
+
+const ELO_EXPLANATION_PREFIXES = [
+  ['chính xác!', 'pre_chinh_xac'],
+  ['đã nắm được ý tưởng!', 'pre_nam_y_tuong'],
+  ['không sao cả!', 'pre_khong_sao'],
+  ['chưa tối ưu!', 'pre_chua_toi_uu'],
+];
+
+export function isInternalVoiceId(v) {
+  return v === 'mahiru' || v === 'dopamine' || v === 'aatrox';
+}
+
+export function resolveVoiceIdForAssetFile(fileName) {
+  return ASSET_TO_VOICE_ID[String(fileName || '')] || null;
+}
+
+export function sanitizeMahiruServerText(raw) {
+  return String(raw || '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[<>]/g, ' ')
+    .replace(/[()[\]{}]/g, ', ')
+    .replace(/[:;—–]+/g, ', ')
+    .replace(/[#*`~_]+/g, ' ')
+    .replace(/!{2,}/g, '!')
+    .replace(/\?{2,}/g, '?')
+    .replace(/\s*,\s*,+/g, ', ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 520);
+}
+
+async function digestHex(algo, input) {
+  const buf = await crypto.subtle.digest(algo, new TextEncoder().encode(input));
+  const bytes = new Uint8Array(buf);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+export async function exactHash20(cleanText) {
+  const full = await digestHex('SHA-1', `mahiru_exact_v1|${cleanText}`);
+  return full.slice(0, 20);
+}
+
+export function normalizeInviteCode(rawCode) {
+  return String(rawCode || '').trim().toLowerCase();
+}
+
+export function detectInviteCodeVoiceId(rawCode) {
+  const normalized = normalizeInviteCode(rawCode);
+  if (INTERNAL_VOICE_PACKS.mahiru.codeRe.test(normalized)) return 'mahiru';
+  if (INTERNAL_VOICE_PACKS.dopamine.codeRe.test(normalized)) return 'dopamine';
+  if (INTERNAL_VOICE_PACKS.aatrox.codeRe.test(normalized)) return 'aatrox';
+  return null;
+}
+
+export async function getVerifiedInternalCodeInfo(rawCode, secretsByVoice) {
+  const normalized = normalizeInviteCode(rawCode);
+  const voiceId = detectInviteCodeVoiceId(normalized);
+  if (!voiceId) return null;
+
+  const pack = INTERNAL_VOICE_PACKS[voiceId];
+  const csv = String(secretsByVoice?.[voiceId] || '').trim();
+  if (!csv) return null;
+
+  const validHashes = new Set(
+    csv
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s.length === 64),
+  );
+  if (validHashes.size === 0) return null;
+
+  const candidateHash = await digestHex('SHA-256', `${pack.salt}${normalized}`);
+  if (!validHashes.has(candidateHash)) return null;
+  return { voiceId, codeHash: candidateHash };
+}
+
+export async function getVerifiedMahiruCodeHash(rawCode, hashesCsv, voiceId = 'mahiru') {
+  const info = await getVerifiedInternalCodeInfo(rawCode, { [voiceId]: hashesCsv });
+  return info ? info.codeHash : null;
+}
+
+export async function verifyMahiruInviteCode(rawCode, hashesCsv, voiceId = 'mahiru') {
+  const matchedHash = await getVerifiedMahiruCodeHash(rawCode, hashesCsv, voiceId);
+  return Boolean(matchedHash);
+}
+
+function isValidDedicatedGrantSecret(rawSecret) {
+  const s = String(rawSecret || '').trim();
+  // Must be at least 32 chars and MUST NOT be a comma-separated `*_CODE_HASHES` list!
+  if (s.length < 32 || s.includes(',')) return false;
+  return true;
+}
+
+async function computeVoiceGrantSignature32(voiceId, userId, expSec, grantHmacSecret) {
+  const pack = INTERNAL_VOICE_PACKS[voiceId];
+  const secret = String(grantHmacSecret || '').trim();
+  if (!pack || !isValidDedicatedGrantSecret(secret) || !userId || !Number.isFinite(expSec)) {
+    return null;
+  }
+  const enc = new TextEncoder();
+  const cryptoKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sigBuf = await crypto.subtle.sign(
+    'HMAC',
+    cryptoKey,
+    enc.encode(`${pack.grantPrefix}${userId}:${expSec}`),
+  );
+  const bytes = new Uint8Array(sigBuf);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex.slice(0, 32);
+}
+
+export async function issueInternalVoiceGrant(
+  voiceId,
+  userId,
+  grantHmacSecret,
+  options = {},
+) {
+  if (!isInternalVoiceId(voiceId)) throw new Error('Invalid voiceId for grant');
+  const uid = String(userId || '').trim();
+  if (!uid) throw new Error('Missing userId for voice grant');
+  if (!isValidDedicatedGrantSecret(grantHmacSecret)) {
+    throw new Error('Dedicated VOICE_GRANT_HMAC_SECRET not configured');
+  }
+  const nowSec = Math.floor((Number(options?.nowMs) || Date.now()) / 1000);
+  const ttlSec = Math.max(
+    60,
+    Math.min(VOICE_GRANT_MAX_TTL_SEC, Number(options?.ttlSec) || VOICE_GRANT_DEFAULT_TTL_SEC),
+  );
+  const expSec = nowSec + ttlSec;
+  const sig32 = await computeVoiceGrantSignature32(voiceId, uid, expSec, grantHmacSecret);
+  if (!sig32) throw new Error('Voice grant signing failed');
+  return `v3.${voiceId}.${encodeURIComponent(uid)}.${expSec}.${sig32}`;
+}
+
+export async function verifyInternalVoiceGrant(
+  rawGrant,
+  expectedVoiceId,
+  grantHmacSecret,
+  options = {},
+) {
+  if (!isInternalVoiceId(expectedVoiceId) || !isValidDedicatedGrantSecret(grantHmacSecret)) {
+    return { valid: false, userId: null, voiceId: null, expSec: null };
+  }
+  const token = String(rawGrant || '').trim();
+  const parts = token.split('.');
+  // Strictly requires v3 expiring format (`v2` permanent grants are rejected)
+  if (parts.length !== 5 || parts[0] !== 'v3' || parts[1] !== expectedVoiceId) {
+    return { valid: false, userId: null, voiceId: null, expSec: null };
+  }
+  let userId = '';
+  try {
+    userId = decodeURIComponent(parts[2]).trim();
+  } catch {
+    return { valid: false, userId: null, voiceId: null, expSec: null };
+  }
+  const expSec = Number.parseInt(parts[3], 10);
+  const submittedSig = parts[4].trim().toLowerCase();
+  if (!userId || !Number.isFinite(expSec) || !/^[0-9a-f]{32}$/.test(submittedSig)) {
+    return { valid: false, userId: null, voiceId: null, expSec: null };
+  }
+
+  const nowSec = Math.floor((Number(options?.nowMs) || Date.now()) / 1000);
+  if (expSec <= nowSec || expSec > nowSec + VOICE_GRANT_MAX_TTL_SEC + 120) {
+    return { valid: false, userId: null, voiceId: null, expSec: null };
+  }
+
+  if (options?.expectedUserId !== undefined) {
+    const expectedUid = String(options.expectedUserId || '').trim();
+    if (!expectedUid || userId !== expectedUid) {
+      return { valid: false, userId: null, voiceId: null, expSec: null };
+    }
+  }
+
+  const expectedSig = await computeVoiceGrantSignature32(
+    expectedVoiceId,
+    userId,
+    expSec,
+    grantHmacSecret,
+  );
+  if (!expectedSig || expectedSig.length !== submittedSig.length) {
+    return { valid: false, userId: null, voiceId: null, expSec: null };
+  }
+  let diff = 0;
+  for (let i = 0; i < expectedSig.length; i += 1) {
+    diff |= expectedSig.charCodeAt(i) ^ submittedSig.charCodeAt(i);
+  }
+  return diff === 0
+    ? { valid: true, userId, voiceId: expectedVoiceId, expSec }
+    : { valid: false, userId: null, voiceId: null, expSec: null };
+}
+
+export async function issueMahiruUserGrant(userId, grantHmacSecret, options = {}) {
+  return issueInternalVoiceGrant('mahiru', userId, grantHmacSecret, options);
+}
+
+export async function verifyMahiruUserGrant(rawGrant, grantHmacSecret, options = {}) {
+  const res = await verifyInternalVoiceGrant(rawGrant, 'mahiru', grantHmacSecret, options);
+  return { valid: res.valid, userId: res.userId, expSec: res.expSec };
+}
+
+/**
+ * Extracts voice grant strictly from HTTP headers (`X-Voice-Grant` / `X-Mahiru-Key`)
+ * or HttpOnly `dc_vg_<voiceId>` cookie — NEVER from URL query parameters (`?key=...`)!
+ */
+export function extractSubmittedVoiceKey(headersGetFn, targetVoiceId = 'mahiru') {
+  const fromGrantHeader = headersGetFn('x-voice-grant') || headersGetFn('x-mahiru-key') || '';
+  if (fromGrantHeader.trim()) return fromGrantHeader.trim();
+  const cookies = parseCookieHeader(headersGetFn('cookie') || '');
+  const fromCookie = cookies[`${VOICE_GRANT_COOKIE_PREFIX}${targetVoiceId}`] || '';
+  return String(fromCookie).trim();
+}
+
+function extractSpokenSquares(textLower) {
+  const squares = [];
+  SPOKEN_SQUARE_RE.lastIndex = 0;
+  let m;
+  while ((m = SPOKEN_SQUARE_RE.exec(textLower)) !== null) {
+    const f = SPOKEN_FILE_TO_LETTER[m[1].toLowerCase()];
+    const r = SPOKEN_RANK_TO_DIGIT[m[2].toLowerCase()];
+    if (f && r) squares.push(`${f}${r}`);
+  }
+  return squares;
+}
+
+function parseRecommendedBestMoveSlugs(tailLower) {
+  if (!tailLower) return [];
+  if (tailLower.includes('nhập thành cánh hậu')) return ['best_ooo'];
+  if (tailLower.includes('nhập thành cánh vua') || tailLower.includes('nhập thành')) {
+    return ['best_oo'];
+  }
+
+  let pieceCode = 'p';
+  if (/(?<![\p{L}\p{N}])hậu(?![\p{L}\p{N}])/iu.test(tailLower)) pieceCode = 'q';
+  else if (/(?<![\p{L}\p{N}])xe(?![\p{L}\p{N}])/iu.test(tailLower)) pieceCode = 'r';
+  else if (/(?<![\p{L}\p{N}])tượng(?![\p{L}\p{N}])/iu.test(tailLower)) pieceCode = 'b';
+  else if (/(?<![\p{L}\p{N}])mã(?![\p{L}\p{N}])/iu.test(tailLower)) pieceCode = 'n';
+  else if (/(?<![\p{L}\p{N}])vua(?![\p{L}\p{N}])/iu.test(tailLower)) pieceCode = 'k';
+
+  const sqs = extractSpokenSquares(tailLower);
+  if (sqs.length === 0) return [];
+  const destSq = sqs[sqs.length - 1];
+  return [`best_piece_${pieceCode}`, `dest_${destSq}`];
+}
+
+export function composeDynamicChessPhraseSlugs(cleanText) {
+  const lower = cleanText.toLowerCase();
+  const allSquares = extractSpokenSquares(lower);
+
+  let mainPart = lower;
+  let recTail = '';
+  const recMarkers = [
+    'nước an toàn hơn là',
+    'nước tốt hơn là',
+    'nên cân nhắc',
+    'bạn nên đi',
+    'nên đi ',
+    'nước tối ưu là',
+    'bỏ lỡ cơ hội tung đòn',
+  ];
+  for (const marker of recMarkers) {
+    const idx = lower.indexOf(marker);
+    if (idx !== -1) {
+      mainPart = lower.slice(0, idx);
+      recTail = lower.slice(idx + marker.length);
+      break;
+    }
+  }
+
+  const mainSquares = extractSpokenSquares(mainPart);
+  const bestRec = parseRecommendedBestMoveSlugs(recTail);
+
+  if (lower.includes('chiếu hết')) {
+    return ['op_checkmate'];
+  }
+  if (lower.includes('thiên tài')) {
+    const sacSq = mainSquares[0] || allSquares[0];
+    return sacSq ? ['op_brilliant', `sac_${sacSq}`] : ['op_brilliant', 'm_pressure'];
+  }
+  if (lower.includes('nước đi tuyệt vời')) {
+    return ['op_great'];
+  }
+  if (lower.includes('sai lầm nghiêm trọng')) {
+    const hangSq =
+      lower.includes('bỏ không') && mainSquares.length > 0
+        ? mainSquares[mainSquares.length - 1]
+        : null;
+    return [
+      'op_blunder',
+      hangSq ? `hang_${hangSq}` : 'm_blunder_drop',
+      ...bestRec,
+    ];
+  }
+  if (lower.startsWith('sai lầm') || lower.includes('sai lầm!')) {
+    const hangSq =
+      (lower.includes('không ai bảo vệ') || lower.includes('bỏ không')) && mainSquares.length > 0
+        ? mainSquares[mainSquares.length - 1]
+        : null;
+    return [
+      'op_mistake',
+      hangSq ? `hang_${hangSq}` : 'm_mistake_drop',
+      ...bestRec,
+    ];
+  }
+  if (lower.startsWith('đáng tiếc') || lower.includes('bỏ lỡ')) {
+    return ['op_miss', 'm_miss_tactic', ...bestRec];
+  }
+  if (
+    lower.includes('chậm nhịp') ||
+    lower.includes('chưa tối ưu') ||
+    lower.includes('nước tối ưu là') ||
+    lower.includes('làm giảm ưu thế')
+  ) {
+    return ['op_inaccuracy', ...bestRec];
+  }
+  if (lower.includes('khai cuộc')) {
+    const sq = mainSquares[mainSquares.length - 1];
+    return sq ? ['op_book', `pos_${sq}`] : ['op_book'];
+  }
+  if (lower.includes('nhập thành cánh hậu')) {
+    return ['op_castle_q'];
+  }
+  if (lower.includes('nhập thành')) {
+    return ['op_castle_k'];
+  }
+  if (lower.includes('ăn hơn quân')) {
+    return ['op_capture_gain'];
+  }
+  if (lower.includes('hậu ra sớm') || lower.includes('hậu ra quá sớm')) {
+    return ['op_early_queen'];
+  }
+  if (lower.includes('tấn công kép') || lower.includes('chĩa đôi')) {
+    const sq = mainSquares[0];
+    return sq ? ['m_fork', `pos_${sq}`] : ['m_fork'];
+  }
+  if (lower.includes('ghim')) {
+    return ['m_pin'];
+  }
+  if (lower.includes('đòn xiên')) {
+    return ['m_skewer'];
+  }
+  if (lower.includes('mở đường cho')) {
+    return ['m_discovered'];
+  }
+  if (lower.includes('nước chiếu')) {
+    return ['op_check'];
+  }
+  if (lower.includes('bước ngoặt') || lower.includes('độ chính xác')) {
+    return ['m_review_summary_1'];
+  }
+  if (lower.includes('định vị') || lower.includes('ước tính trình độ')) {
+    return ['m_elo_summary_1'];
+  }
+  if (lower.includes('gia tăng sức ép')) {
+    const sq = mainSquares[0];
+    return sq ? ['m_pressure', `pos_${sq}`] : ['m_pressure'];
+  }
+
+  const destSq = mainSquares[mainSquares.length - 1] || allSquares[0];
+  return destSq ? ['op_good_solid', `pos_${destSq}`] : ['op_good_solid'];
+}
+
+export function concatMp3Buffers(arrays) {
+  let total = 0;
+  for (const a of arrays) total += a.byteLength;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const a of arrays) {
+    out.set(a, offset);
+    offset += a.byteLength;
+  }
+  return out;
+}
+
+export async function resolveMahiruPackAudioBytes(rawText, readPackAsset) {
+  const cleanText = sanitizeMahiruServerText(rawText);
+  if (!cleanText) return null;
+
+  const h20 = await exactHash20(cleanText);
+  const exactBytes = await readPackAsset(`audio/exact/${h20}.mp3`);
+  if (exactBytes && exactBytes.byteLength > 256) {
+    return exactBytes;
+  }
+
+  const lower = cleanText.toLowerCase();
+  for (const [prefixStr, prefixSlug] of ELO_EXPLANATION_PREFIXES) {
+    if (lower.startsWith(prefixStr)) {
+      const rest = sanitizeMahiruServerText(cleanText.slice(prefixStr.length));
+      if (rest) {
+        const restHash = await exactHash20(rest);
+        const [preBytes, restBytes] = await Promise.all([
+          readPackAsset(`audio/phrases/${prefixSlug}.mp3`),
+          readPackAsset(`audio/exact/${restHash}.mp3`),
+        ]);
+        if (preBytes && restBytes && restBytes.byteLength > 256) {
+          return concatMp3Buffers([preBytes, restBytes]);
+        }
+      }
+    }
+  }
+
+  const slugs = composeDynamicChessPhraseSlugs(cleanText);
+  const buffers = await Promise.all(
+    slugs.map((slug) => readPackAsset(`audio/phrases/${slug}.mp3`)),
+  );
+  const validBuffers = buffers.filter((b) => b && b.byteLength > 256);
+  if (validBuffers.length === 0) return null;
+  return concatMp3Buffers(validBuffers);
+}

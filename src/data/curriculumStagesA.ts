@@ -27,6 +27,8 @@ export const CURRICULUM_STAGES_A: StageMetadata[] = [
       victorySpeechVi:
         'Xuất sắc! Bạn đã vượt qua Bot Tập Sự 400 Elo và chính thức mở khóa Chặng 1!',
       xpReward: 120,
+      initialTimeSec: 300,
+      incrementSec: 1,
     },
     lessons: [
       {
@@ -297,6 +299,8 @@ export const CURRICULUM_STAGES_A: StageMetadata[] = [
       victorySpeechVi:
         'Tuyệt vời! Bạn đã hạ Bot 650 Elo và chính thức bước vào Chặng 2 Chiến thuật Sơ cấp!',
       xpReward: 150,
+      initialTimeSec: 300,
+      incrementSec: 1,
     },
     lessons: [
       {
@@ -630,6 +634,8 @@ export const CURRICULUM_STAGES_A: StageMetadata[] = [
       victorySpeechVi:
         'Ấn tượng lắm! Bạn đã hạ Bot 900 Elo và sẵn sàng tiến lên Chặng 3 Phối hợp đòn đánh!',
       xpReward: 180,
+      initialTimeSec: 300,
+      incrementSec: 1,
     },
     lessons: [
       {
@@ -973,6 +979,8 @@ export const CURRICULUM_STAGES_A: StageMetadata[] = [
       victorySpeechVi:
         'Tuyệt đỉnh! Bạn đã vượt qua Bot 1100 Elo và mở khóa Chặng 4 Khai cuộc Quốc tế!',
       xpReward: 200,
+      initialTimeSec: 300,
+      incrementSec: 1,
     },
     lessons: [
       {

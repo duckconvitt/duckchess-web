@@ -3,6 +3,7 @@ import { ChevronDown, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { useApp } from '@/state/AppContext';
 import type { VoiceGender } from '@/shared/types';
 import {
+  getProtectedCoachAssetUrl,
   speakVietnamese,
   stopSpeech,
   syncSpeechPreferences,
@@ -23,7 +24,112 @@ const SIZE_CLASSES: Record<NonNullable<CoachAvatarSpeakerProps['size']>, string>
   lg: 'h-16 w-16',
 };
 
-const RATE_STEPS = [1.0, 1.15, 1.3, 1.5] as const;
+const RATE_STEPS = [0.9, 1.0, 1.15, 1.3, 1.5] as const;
+
+const MahiruCoachPortrait: React.FC<{
+  mood: NonNullable<CoachAvatarSpeakerProps['mood']>;
+  isSpeaking?: boolean;
+  accessCode: string | null;
+}> = ({ mood, isSpeaking = false, accessCode }) => {
+  const bgGradient =
+    mood === 'warning'
+      ? 'from-[#3F2424] via-[#2C1E1E] to-[#211B1A]'
+      : mood === 'celebrate'
+        ? 'from-[#283E27] via-[#232F22] to-[#1D201C]'
+        : mood === 'thinking'
+          ? 'from-[#243444] via-[#212932] to-[#1D1F22]'
+          : 'from-[#332C24] via-[#26231F] to-[#1E1C19]';
+
+  return (
+    <div
+      className={`relative h-full w-full bg-gradient-to-b ${bgGradient} flex items-end justify-center overflow-hidden`}
+    >
+      {mood === 'celebrate' && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute right-1.5 top-1 h-1.5 w-1.5 rounded-full bg-[#F5C563] shadow-[0_0_6px_#F5C563]"
+        />
+      )}
+      <img
+        src={getProtectedCoachAssetUrl('mahiru-avatar.png', accessCode)}
+        alt="Custom Coach"
+        className={`h-[96%] w-[96%] object-contain object-bottom select-none drop-shadow-[0_3px_6px_rgba(0,0,0,0.55)] transition-transform duration-200 ${
+          isSpeaking ? 'scale-[1.04]' : 'scale-100'
+        }`}
+      />
+    </div>
+  );
+};
+
+const DopamineCoachPortrait: React.FC<{
+  mood: NonNullable<CoachAvatarSpeakerProps['mood']>;
+  isSpeaking?: boolean;
+  accessCode: string | null;
+}> = ({ mood, isSpeaking = false, accessCode }) => {
+  const bgGradient =
+    mood === 'warning'
+      ? 'from-[#4A221E] via-[#2F1B18] to-[#1E1614]'
+      : mood === 'celebrate'
+        ? 'from-[#3A3519] via-[#282B1D] to-[#1B1E18]'
+        : mood === 'thinking'
+          ? 'from-[#223646] via-[#1F2831] to-[#1A1D20]'
+          : 'from-[#3A281A] via-[#282019] to-[#1C1916]';
+
+  return (
+    <div
+      className={`relative h-full w-full bg-gradient-to-b ${bgGradient} flex items-end justify-center overflow-hidden`}
+    >
+      {mood === 'celebrate' && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute right-1.5 top-1 h-1.5 w-1.5 rounded-full bg-[#FF9F43] shadow-[0_0_6px_#FF9F43]"
+        />
+      )}
+      <img
+        src={getProtectedCoachAssetUrl('dopamine-avatar.png', accessCode)}
+        alt="Full Thanh Dopamine Coach"
+        className={`h-[96%] w-[96%] object-contain object-bottom select-none drop-shadow-[0_3px_6px_rgba(0,0,0,0.55)] transition-transform duration-200 ${
+          isSpeaking ? 'scale-[1.05]' : 'scale-100'
+        }`}
+      />
+    </div>
+  );
+};
+
+const AatroxCoachPortrait: React.FC<{
+  mood: NonNullable<CoachAvatarSpeakerProps['mood']>;
+  isSpeaking?: boolean;
+  accessCode: string | null;
+}> = ({ mood, isSpeaking = false, accessCode }) => {
+  const bgGradient =
+    mood === 'warning'
+      ? 'from-[#581818] via-[#341214] to-[#1A0D0E]'
+      : mood === 'celebrate'
+        ? 'from-[#4E1D1A] via-[#2E1718] to-[#191112]'
+        : mood === 'thinking'
+          ? 'from-[#3B1A26] via-[#24161D] to-[#161114]'
+          : 'from-[#45171A] via-[#2A1416] to-[#181011]';
+
+  return (
+    <div
+      className={`relative h-full w-full bg-gradient-to-b ${bgGradient} flex items-end justify-center overflow-hidden`}
+    >
+      {mood === 'celebrate' && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute right-1.5 top-1 h-1.5 w-1.5 rounded-full bg-[#EF4444] shadow-[0_0_6px_#EF4444]"
+        />
+      )}
+      <img
+        src={getProtectedCoachAssetUrl('aatrox-avatar.png', accessCode)}
+        alt="Quỷ Kiếm Aatrox Coach"
+        className={`h-[96%] w-[96%] object-contain object-bottom select-none drop-shadow-[0_3px_6px_rgba(0,0,0,0.65)] transition-transform duration-200 ${
+          isSpeaking ? 'scale-[1.05]' : 'scale-100'
+        }`}
+      />
+    </div>
+  );
+};
 
 const FemaleCoachPortrait: React.FC<{ mood: NonNullable<CoachAvatarSpeakerProps['mood']> }> = ({
   mood,
@@ -190,6 +296,11 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
     voiceMuted,
     voiceGender,
     voiceRate,
+    internalVoiceCode,
+    voiceGrants,
+    isMahiruUnlocked,
+    isDopamineUnlocked,
+    isAatroxUnlocked,
     setVoiceVolume,
     toggleVoiceMute,
     setVoiceGender,
@@ -209,9 +320,11 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
       rate: voiceRate,
       volume: voiceVolume,
       muted: voiceMuted,
+      internalVoiceCode,
+      voiceGrants,
     });
     updateLiveSpeechVolume(voiceVolume, voiceMuted);
-  }, [voiceGender, voiceRate, voiceVolume, voiceMuted]);
+  }, [voiceGender, voiceRate, voiceVolume, voiceMuted, internalVoiceCode, voiceGrants]);
 
   // Close pinned bar when clicking outside
   useEffect(() => {
@@ -274,12 +387,24 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
 
   const handleSelectGender = (nextGender: VoiceGender) => {
     setVoiceGender(nextGender);
+    const isCustom =
+      nextGender === 'mahiru' || nextGender === 'dopamine' || nextGender === 'aatrox';
+    const recommendedRate =
+      isCustom && voiceRate > 1.05
+        ? 1.0
+        : !isCustom && Math.abs(voiceRate - 1.0) < 0.02
+          ? 1.3
+          : voiceRate;
+    if (recommendedRate !== voiceRate) {
+      setVoiceRate(recommendedRate);
+    }
     if (speakingText && !effectivelyMuted) {
       speakVietnamese(speakingText, {
         gender: nextGender,
-        rate: voiceRate,
+        rate: recommendedRate,
         volume: voiceVolume,
         muted: false,
+        mood,
       });
     }
   };
@@ -294,6 +419,7 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
         rate: nextRate,
         volume: voiceVolume,
         muted: false,
+        mood,
       });
     }
   };
@@ -328,7 +454,25 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
         }`}
       >
         <div className="h-full w-full overflow-hidden rounded-[10px]">
-          {voiceGender === 'male' ? (
+          {isAatroxUnlocked && voiceGender === 'aatrox' ? (
+            <AatroxCoachPortrait
+              mood={mood}
+              isSpeaking={showSpeakingPulse}
+              accessCode={voiceGrants.aatrox}
+            />
+          ) : isDopamineUnlocked && voiceGender === 'dopamine' ? (
+            <DopamineCoachPortrait
+              mood={mood}
+              isSpeaking={showSpeakingPulse}
+              accessCode={voiceGrants.dopamine}
+            />
+          ) : isMahiruUnlocked && voiceGender === 'mahiru' ? (
+            <MahiruCoachPortrait
+              mood={mood}
+              isSpeaking={showSpeakingPulse}
+              accessCode={voiceGrants.mahiru}
+            />
+          ) : voiceGender === 'male' ? (
             <MaleCoachPortrait mood={mood} />
           ) : (
             <FemaleCoachPortrait mood={mood} />
@@ -356,7 +500,17 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
             title={
               effectivelyMuted
                 ? 'Đang tắt tiếng (bấm để bật, rê chuột để chỉnh âm lượng & giọng)'
-                : `Âm lượng ${effectivePct}% • Giọng ${voiceGender === 'male' ? 'Nam' : 'Nữ'} ${voiceRate.toFixed(1)}x`
+                : `Âm lượng ${effectivePct}% • Giọng ${
+                    isAatroxUnlocked && voiceGender === 'aatrox'
+                      ? 'Quỷ Kiếm Aatrox'
+                      : isDopamineUnlocked && voiceGender === 'dopamine'
+                        ? 'Full Thanh Đôpamine'
+                        : isMahiruUnlocked && voiceGender === 'mahiru'
+                          ? 'Mahiru AI'
+                          : voiceGender === 'male'
+                            ? 'Nam'
+                            : 'Nữ'
+                  } ${voiceRate.toFixed(1)}x`
             }
             onClick={handleToggleMute}
             className="flex h-5 w-5 items-center justify-center rounded-full transition hover:bg-white/10"
@@ -434,8 +588,59 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
 
         <div className="h-4 w-px bg-white/15" />
 
-        {/* 3. Segmented Nữ | Nam Voice Toggle */}
+        {/* 3. Segmented Voice Toggle (Custom voices only shown after Internal Code unlock!) */}
         <div className="flex items-center rounded-lg bg-[#2C2A27] p-0.5 text-[10.5px] font-extrabold">
+          {isAatroxUnlocked && (
+            <button
+              type="button"
+              data-testid="voice-gender-aatrox"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleSelectGender('aatrox');
+              }}
+              className={`rounded-md px-1.5 py-0.5 transition ${
+                voiceGender === 'aatrox'
+                  ? 'bg-[#DC2626] text-white shadow-sm'
+                  : 'text-[#B5B3AE] hover:text-white'
+              }`}
+            >
+              Aatrox
+            </button>
+          )}
+          {isDopamineUnlocked && (
+            <button
+              type="button"
+              data-testid="voice-gender-dopamine"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleSelectGender('dopamine');
+              }}
+              className={`rounded-md px-1.5 py-0.5 transition ${
+                voiceGender === 'dopamine'
+                  ? 'bg-[#FF9F43] text-[#1D150C] shadow-sm'
+                  : 'text-[#B5B3AE] hover:text-white'
+              }`}
+            >
+              Đôpamine
+            </button>
+          )}
+          {isMahiruUnlocked && (
+            <button
+              type="button"
+              data-testid="voice-gender-mahiru"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleSelectGender('mahiru');
+              }}
+              className={`rounded-md px-1.5 py-0.5 transition ${
+                voiceGender === 'mahiru'
+                  ? 'bg-[#E5B869] text-[#1D1912] shadow-sm'
+                  : 'text-[#B5B3AE] hover:text-white'
+              }`}
+            >
+              Mahiru
+            </button>
+          )}
           <button
             type="button"
             data-testid="voice-gender-female"

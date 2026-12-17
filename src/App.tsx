@@ -4,6 +4,7 @@ import {
   Flame,
   LogOut,
   Palette,
+  Settings,
   Sparkles,
 } from 'lucide-react';
 import { BOARD_THEMES } from './shared/constants';
@@ -15,6 +16,7 @@ import { EloTestView } from './views/EloTestView';
 import { GameDoctorView, type ExternalReviewRequest } from './views/GameDoctorView';
 import { LearnAdventureView } from './views/LearnAdventureView';
 import { ProfileView } from './views/ProfileView';
+import { SettingsView } from './views/SettingsView';
 import { SparringView } from './views/SparringView';
 
 export function App() {
@@ -26,6 +28,11 @@ export function App() {
     voiceMuted,
     voiceGender,
     voiceRate,
+    internalVoiceCode,
+    voiceGrants,
+    isMahiruUnlocked,
+    isDopamineUnlocked,
+    isAatroxUnlocked,
     logout,
   } = useApp();
   // Always open on "Đấu Bot" ('sparring') on initial visit, reload, and fresh login
@@ -61,8 +68,10 @@ export function App() {
       rate: voiceRate,
       volume: voiceVolume,
       muted: voiceMuted,
+      internalVoiceCode,
+      voiceGrants,
     });
-  }, [voiceGender, voiceRate, voiceVolume, voiceMuted]);
+  }, [voiceGender, voiceRate, voiceVolume, voiceMuted, internalVoiceCode, voiceGrants]);
 
   if (!user) {
     return <AuthView />;
@@ -91,6 +100,7 @@ export function App() {
 
   const userInitial = (user.displayName?.trim().charAt(0) || 'K').toUpperCase();
   const isProfileActive = activeTab === 'profile';
+  const isSettingsActive = activeTab === 'settings';
 
   return (
     <div className="min-h-screen bg-[#302E2B] text-[#EBEBEB] lg:flex">
@@ -147,6 +157,51 @@ export function App() {
                 </button>
               );
             })}
+
+            {/* Gear Settings Tab (Cài Đặt Giọng Đọc & Giao Diện) */}
+            <button
+              type="button"
+              data-testid="nav-tab-settings"
+              onClick={() => switchTab('settings')}
+              className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-[14px] font-bold transition ${
+                isSettingsActive
+                  ? 'bg-[#2A2825] text-white shadow-inner ring-1 ring-white/5'
+                  : 'text-[#A7A6A2] hover:bg-[#22201D] hover:text-white'
+              }`}
+            >
+              <span
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition"
+                style={{
+                  backgroundColor: isSettingsActive
+                    ? 'rgba(229,184,105,0.18)'
+                    : 'rgba(255,255,255,0.03)',
+                }}
+              >
+                <Settings
+                  className={`h-5 w-5 transition-transform duration-300 ${
+                    isSettingsActive ? 'rotate-45 text-[#E5B869]' : 'text-[#CFCBC4]'
+                  }`}
+                />
+              </span>
+              <div className="min-w-0 flex-1 text-left">
+                <div className="truncate">Cài Đặt</div>
+                {isMahiruUnlocked && voiceGender === 'mahiru' && (
+                  <div className="truncate text-[10px] font-semibold text-[#E5B869]">
+                    Trợ lý Mahiru
+                  </div>
+                )}
+                {isDopamineUnlocked && voiceGender === 'dopamine' && (
+                  <div className="truncate text-[10px] font-semibold text-[#FF9F43]">
+                    Full Thanh Đôpamine
+                  </div>
+                )}
+                {isAatroxUnlocked && voiceGender === 'aatrox' && (
+                  <div className="truncate text-[10px] font-semibold text-[#F87171]">
+                    Quỷ Kiếm Aatrox
+                  </div>
+                )}
+              </div>
+            </button>
           </nav>
 
           {/* Compact Board Theme Switcher */}
@@ -314,6 +369,20 @@ export function App() {
 
             <button
               type="button"
+              data-testid="mobile-nav-tab-settings"
+              onClick={() => switchTab('settings')}
+              title="Cài đặt giọng đọc & giao diện"
+              className={`flex h-9 w-9 items-center justify-center rounded-xl transition ${
+                isSettingsActive
+                  ? 'bg-[#2A2825] text-[#E5B869] ring-1 ring-[#E5B869]/40 shadow-inner'
+                  : 'text-[#CFCBC4] opacity-85 hover:bg-[#22201D] hover:opacity-100'
+              }`}
+            >
+              <Settings className="h-5 w-5" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => switchTab('profile')}
               title="Hồ sơ & Lịch sử đấu"
               className={`ml-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-black text-white transition ${
@@ -363,6 +432,7 @@ export function App() {
               }}
             />
           )}
+          {activeTab === 'settings' && <SettingsView />}
         </div>
       </main>
     </div>

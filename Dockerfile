@@ -8,7 +8,7 @@ COPY package.json package-lock.json* ./
 RUN npm ci
 
 COPY . .
-RUN npm run build
+RUN npm run build && rm -rf dist/_mahiru_pack dist/_dopamine_pack dist/_aatrox_pack
 
 # ==============================================================================
 # Stage 2: Production Runtime (Node 22 Built-in SQLite + Python edge-tts Worker)

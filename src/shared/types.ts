@@ -1,10 +1,10 @@
 export type AuthProviderType = 'password' | 'google' | 'facebook' | 'quick' | 'guest';
 
-export type AppTab = 'learn' | 'sparring' | 'doctor' | 'profile';
+export type AppTab = 'learn' | 'sparring' | 'doctor' | 'profile' | 'settings';
 
 export type BoardThemeId = 'chesscom' | 'lichess' | 'ice';
 
-export type VoiceGender = 'female' | 'male';
+export type VoiceGender = 'female' | 'male' | 'mahiru' | 'dopamine' | 'aatrox';
 
 export type EloTier = 'beginner' | 'novice' | 'intermediate' | 'club' | 'advanced';
 
@@ -175,6 +175,8 @@ export interface StageBossConfig {
   introSpeechVi: string;
   victorySpeechVi: string;
   xpReward: number;
+  initialTimeSec?: number;
+  incrementSec?: number;
 }
 
 export interface StageMetadata {

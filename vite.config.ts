@@ -2,12 +2,14 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
 import {
+  handleProtectedVoiceHttpRequest,
   handleTtsHttpRequest,
   shutdownTtsWorker,
   warmTtsWorker,
 } from './backend/ttsEngine.mjs';
 import { handleChessImportHttpRequest } from './backend/chessImport.mjs';
 import { handleDbApiHttpRequest } from './backend/dbHttpHandler.mjs';
+import { isProtectedVoicePackPath } from './cloudflare/securityGuard.mjs';
 
 function chessTutorTtsPlugin() {
   return {
@@ -19,6 +21,22 @@ function chessTutorTtsPlugin() {
         shutdownTtsWorker();
       });
       server.middlewares.use((req, res, next) => {
+        let pathname = '/';
+        const safeReqUrl = String(req.url || '/').replace(/^[\\/]+/, '/');
+        try {
+          pathname = new URL(safeReqUrl, 'http://localhost').pathname;
+        } catch {
+          pathname = safeReqUrl;
+        }
+        if (isProtectedVoicePackPath(pathname)) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'Forbidden' }));
+          return;
+        }
+        if (req.url && req.url.startsWith('/api/voice/')) {
+          void handleProtectedVoiceHttpRequest(req, res);
+          return;
+        }
         if (req.url && req.url.startsWith('/api/db/')) {
           void handleDbApiHttpRequest(req, res);
           return;

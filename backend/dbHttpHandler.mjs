@@ -1,22 +1,63 @@
+import {
+  assertCsrfSafeMutation,
+  buildClearAllVoiceGrantCookies,
+  buildSessionSetCookieHeader,
+  enforceMemoryRateLimit,
+  extractClientIp,
+  extractSessionTokenFromHeaders,
+  isHttpsRequest,
+  SECURITY_HEADERS,
+  toSafePublicErrorMessage,
+} from '../cloudflare/securityGuard.mjs';
 import { getDefaultDatabase } from './duckchessDb.mjs';
 
-const MAX_BODY_BYTES = 1_048_576; // 1 MB
+const DEFAULT_MAX_BODY_BYTES = 49_152; // 48 KB strict JSON cap
 
-function sendJson(res, statusCode, payload) {
+function getNodeHeader(req, name) {
+  const headers = req.headers;
+  if (!headers || typeof headers !== 'object') return '';
+  const lower = name.toLowerCase();
+  let val = headers[lower];
+  if (val === undefined) {
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === lower) {
+        val = v;
+        break;
+      }
+    }
+  }
+  if (Array.isArray(val)) return val.join('; ');
+  return typeof val === 'string' ? val : '';
+}
+
+function sendJson(res, statusCode, payload, extraHeaders = {}, setCookies = []) {
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+    res.setHeader(k, v);
+  }
+  for (const [k, v] of Object.entries(extraHeaders)) {
+    res.setHeader(k, v);
+  }
+  if (setCookies.length === 1) {
+    res.setHeader('Set-Cookie', setCookies[0]);
+  } else if (setCookies.length > 1) {
+    res.setHeader('Set-Cookie', setCookies);
+  }
   res.end(JSON.stringify(payload));
 }
 
-async function readJsonBody(req) {
+async function readJsonBody(req, maxBytes = DEFAULT_MAX_BODY_BYTES) {
   const chunks = [];
   let totalBytes = 0;
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
     totalBytes += buf.length;
-    if (totalBytes > MAX_BODY_BYTES) {
-      throw new Error('Dữ liệu gửi lên vượt quá giới hạn cho phép.');
+    if (totalBytes > maxBytes) {
+      const err = new Error('Dữ liệu gửi lên vượt quá giới hạn cho phép.');
+      err.statusCode = 413;
+      throw err;
     }
     chunks.push(buf);
   }
@@ -24,21 +65,22 @@ async function readJsonBody(req) {
   const raw = Buffer.concat(chunks).toString('utf8').trim();
   if (!raw) return {};
   try {
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Invalid JSON root');
+    }
+    return parsed;
   } catch {
     throw new Error('Dữ liệu JSON gửi lên không hợp lệ.');
   }
 }
 
-function extractBearerToken(req) {
-  const authHeader = req.headers?.authorization || req.headers?.Authorization;
-  if (!authHeader || typeof authHeader !== 'string') return null;
-  const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
-  return match ? match[1].trim() : null;
+function extractSessionToken(req) {
+  return extractSessionTokenFromHeaders((h) => getNodeHeader(req, h)).token;
 }
 
 function requireAuthenticatedUser(req, db) {
-  const token = extractBearerToken(req);
+  const token = extractSessionToken(req);
   const user = token ? db.getUserBySessionToken(token) : null;
   if (!user) {
     const err = new Error('Phiên đăng nhập không hợp lệ hoặc đã hết hạn.');
@@ -54,55 +96,143 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
   if (req.method === 'OPTIONS') {
     res.statusCode = 204;
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-DuckChess-Client');
     res.end();
     return;
   }
 
   try {
-    const parsedUrl = new URL(req.url || '/', 'http://localhost');
+    const hostHdr = getNodeHeader(req, 'host') || 'localhost';
+    const isSecure = isHttpsRequest('', (h) => getNodeHeader(req, h));
+    const safeReqUrl = String(req.url || '/').replace(/^[\\/]+/, '/');
+    const fullUrlStr = `${isSecure ? 'https' : 'http'}://${hostHdr}${safeReqUrl}`;
+    const parsedUrl = new URL(fullUrlStr);
     const pathname = parsedUrl.pathname.replace(/\/+$/, '') || '/';
     const method = (req.method || 'GET').toUpperCase();
 
+    assertCsrfSafeMutation(method, fullUrlStr, (h) => getNodeHeader(req, h));
+
+    // NEVER trust spoofed CF-Connecting-IP on direct Node.js socket unless TRUST_PROXY=1
+    const clientIp = extractClientIp(
+      (h) => getNodeHeader(req, h),
+      req.socket?.remoteAddress || '127.0.0.1',
+      { trustProxy: process.env.TRUST_PROXY === '1' },
+    );
+
     // 1. POST /api/db/auth/register
     if (method === 'POST' && pathname === '/api/db/auth/register') {
-      const body = await readJsonBody(req);
+      enforceMemoryRateLimit(`node_auth_create:${clientIp}`, 5, 10 * 60_000);
+      const body = await readJsonBody(req, 8192);
       const { token, user } = db.registerAccount(body);
-      sendJson(res, 200, { ok: true, token, user });
+      sendJson(res, 200, { ok: true, token, user }, {}, [
+        buildSessionSetCookieHeader(token, isSecure),
+      ]);
       return;
     }
 
     // 2. POST /api/db/auth/login
     if (method === 'POST' && pathname === '/api/db/auth/login') {
-      const body = await readJsonBody(req);
+      enforceMemoryRateLimit(`node_auth_login:${clientIp}`, 10, 60_000);
+      const body = await readJsonBody(req, 4096);
+      const acctKey = String(body?.identifier || '').trim().toLowerCase().slice(0, 48);
+      if (acctKey) {
+        enforceMemoryRateLimit(`node_auth_login_acct:${acctKey}`, 6, 60_000);
+      }
       const { token, user } = db.loginAccount(body);
-      sendJson(res, 200, { ok: true, token, user });
+      sendJson(res, 200, { ok: true, token, user }, {}, [
+        buildSessionSetCookieHeader(token, isSecure),
+      ]);
       return;
     }
 
     // 3. POST /api/db/auth/oauth
     if (method === 'POST' && pathname === '/api/db/auth/oauth') {
-      const body = await readJsonBody(req);
+      enforceMemoryRateLimit(`node_auth_create:${clientIp}`, 5, 10 * 60_000);
+      const body = await readJsonBody(req, 8192);
       const { token, user } = db.oauthOrQuickLogin(body);
-      sendJson(res, 200, { ok: true, token, user });
+      sendJson(res, 200, { ok: true, token, user }, {}, [
+        buildSessionSetCookieHeader(token, isSecure),
+      ]);
       return;
     }
 
-    // 3b. POST /api/db/auth/sync (auto-bridge existing browser localStorage profile into SQLite session)
+    // 3b. POST /api/db/auth/sync
     if (method === 'POST' && pathname === '/api/db/auth/sync') {
-      const body = await readJsonBody(req);
+      enforceMemoryRateLimit(`node_auth_create:${clientIp}`, 5, 10 * 60_000);
+      const tokenIn = extractSessionToken(req);
+      const sessionUser = tokenIn ? db.getUserBySessionToken(tokenIn) : null;
+      const body = await readJsonBody(req, 16_384);
       const profilePayload =
         body && typeof body.user === 'object' && body.user !== null ? body.user : body;
-      const { token, user } = db.syncLocalUser(profilePayload || {});
-      sendJson(res, 200, { ok: true, token, user });
+      const { token, user } = db.syncLocalUser(profilePayload || {}, sessionUser?.id ?? null);
+      sendJson(
+        res,
+        200,
+        { ok: true, ...(token ? { token } : {}), user },
+        {},
+        token ? [buildSessionSetCookieHeader(token, isSecure)] : [],
+      );
       return;
     }
 
     // 4. POST /api/db/auth/logout
     if (method === 'POST' && pathname === '/api/db/auth/logout') {
-      const token = extractBearerToken(req);
+      const token = extractSessionToken(req);
       db.logoutSession(token);
-      sendJson(res, 200, { ok: true });
+      sendJson(res, 200, { ok: true }, {}, [
+        buildSessionSetCookieHeader(null, isSecure),
+        ...buildClearAllVoiceGrantCookies(isSecure),
+      ]);
+      return;
+    }
+
+    // 4b. POST /api/db/auth/password
+    if (method === 'POST' && pathname === '/api/db/auth/password') {
+      enforceMemoryRateLimit(`node_auth_pwd:${clientIp}`, 5, 15 * 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      const body = await readJsonBody(req, 4096);
+      const result = db.changePassword(authUser.id, body);
+      sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          token: result.token,
+          user: result.user,
+          revokedAllOldSessions: true,
+          messageVi: 'Đã cập nhật mật khẩu và thu hồi toàn bộ các phiên đăng nhập cũ thành công!',
+        },
+        {},
+        [buildSessionSetCookieHeader(result.token, isSecure)],
+      );
+      return;
+    }
+
+    // 4c. POST /api/db/auth/revoke-sessions
+    if (method === 'POST' && pathname === '/api/db/auth/revoke-sessions') {
+      enforceMemoryRateLimit(`node_auth_revoke:${clientIp}`, 5, 10 * 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      const body = await readJsonBody(req, 2048);
+      const rotateCurrent = body?.keepCurrent !== false;
+      const out = db.revokeAllSessions(authUser.id, { rotateCurrent });
+      sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          ...(out.token ? { token: out.token } : {}),
+          messageVi: rotateCurrent
+            ? 'Đã đăng xuất khỏi toàn bộ các thiết bị khác thành công!'
+            : 'Đã thu hồi toàn bộ phiên đăng nhập trên mọi thiết bị.',
+        },
+        {},
+        out.token
+          ? [buildSessionSetCookieHeader(out.token, isSecure)]
+          : [
+              buildSessionSetCookieHeader(null, isSecure),
+              ...buildClearAllVoiceGrantCookies(isSecure),
+            ],
+      );
       return;
     }
 
@@ -116,65 +246,52 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
     // 6. PUT /api/db/profile
     if (method === 'PUT' && pathname === '/api/db/profile') {
       const { user: authUser } = requireAuthenticatedUser(req, db);
-      const body = await readJsonBody(req);
-      const patch = body && typeof body.profile === 'object' && body.profile !== null ? body.profile : body;
+      enforceMemoryRateLimit(`node_profile:${authUser.id}`, 25, 60_000);
+      const body = await readJsonBody(req, 24_576);
+      const patch =
+        body && typeof body.profile === 'object' && body.profile !== null ? body.profile : body;
       const updatedUser = db.updateUserProfile(authUser.id, patch || {});
       sendJson(res, 200, { ok: true, user: updatedUser });
       return;
     }
 
-    // 7. GET /api/db/matches
+    // 6b. POST /api/db/progress
+    if (method === 'POST' && pathname === '/api/db/progress') {
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      enforceMemoryRateLimit(`node_progress:${authUser.id}`, 30, 60_000);
+      const body = await readJsonBody(req, 8192);
+      const updatedUser = db.applyProgressAction(authUser.id, body || {});
+      sendJson(res, 200, { ok: true, user: updatedUser });
+      return;
+    }
+
+    // 7. GET /api/db/matches (STRICT SELF-ONLY)
     if (method === 'GET' && pathname === '/api/db/matches') {
-      const token = extractBearerToken(req);
-      const sessionUser = token ? db.getUserBySessionToken(token) : null;
+      const { user: authUser } = requireAuthenticatedUser(req, db);
       const queryUserId = parsedUrl.searchParams.get('userId')?.trim() || '';
-      const targetUserId = queryUserId || sessionUser?.id || '';
-      if (!targetUserId) {
-        sendJson(res, 401, { ok: false, error: 'Chưa xác định người dùng để tải lịch sử đấu.' });
+      if (queryUserId && queryUserId !== authUser.id) {
+        sendJson(res, 403, {
+          ok: false,
+          error: 'Bạn không có quyền truy cập lịch sử ván đấu của tài khoản khác.',
+        });
         return;
       }
       const limit = Number(parsedUrl.searchParams.get('limit') || 50);
-      const matches = db.listMatches(targetUserId, limit);
+      const matches = db.listMatches(authUser.id, limit);
       sendJson(res, 200, { ok: true, matches });
       return;
     }
 
     // 8. POST /api/db/matches
     if (method === 'POST' && pathname === '/api/db/matches') {
-      const token = extractBearerToken(req);
-      const sessionUser = token ? db.getUserBySessionToken(token) : null;
-      const body = await readJsonBody(req);
+      enforceMemoryRateLimit(`node_match_ip:${clientIp}`, 30, 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      enforceMemoryRateLimit(`node_match_u:${authUser.id}`, 15, 60_000);
+      const body = await readJsonBody(req, 40_960);
       const matchPayload =
         body && typeof body.match === 'object' && body.match !== null ? body.match : body;
-
-      let targetUserId = sessionUser?.id ?? '';
-      let issuedToken = null;
-
-      if (!targetUserId && body && typeof body.userProfile === 'object' && body.userProfile?.id) {
-        const synced = db.syncLocalUser(body.userProfile);
-        targetUserId = synced.user.id;
-        issuedToken = synced.token;
-      } else if (!targetUserId && typeof body?.userId === 'string' && body.userId.trim()) {
-        const existingUser = db.getUserById(body.userId.trim());
-        if (existingUser) {
-          targetUserId = existingUser.id;
-        }
-      }
-
-      if (!targetUserId) {
-        sendJson(res, 401, {
-          ok: false,
-          error: 'Phiên đăng nhập không hợp lệ hoặc chưa đồng bộ người dùng để lưu ván đấu.',
-        });
-        return;
-      }
-
-      const match = db.recordMatch(targetUserId, matchPayload || {});
-      sendJson(res, 200, {
-        ok: true,
-        match,
-        ...(issuedToken ? { token: issuedToken } : {}),
-      });
+      const match = db.recordMatch(authUser.id, matchPayload || {});
+      sendJson(res, 200, { ok: true, match });
       return;
     }
 
@@ -188,10 +305,10 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
 
     // 10. GET /api/db/friends/search
     if (method === 'GET' && pathname === '/api/db/friends/search') {
-      const token = extractBearerToken(req);
-      const sessionUser = token ? db.getUserBySessionToken(token) : null;
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      enforceMemoryRateLimit(`node_fsearch:${authUser.id}`, 20, 60_000);
       const q = parsedUrl.searchParams.get('q') ?? '';
-      const results = db.searchUsers(sessionUser?.id ?? null, q);
+      const results = db.searchUsers(authUser.id, q);
       sendJson(res, 200, { ok: true, results });
       return;
     }
@@ -199,7 +316,8 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
     // 11. POST /api/db/friends/request
     if (method === 'POST' && pathname === '/api/db/friends/request') {
       const { user: authUser } = requireAuthenticatedUser(req, db);
-      const body = await readJsonBody(req);
+      enforceMemoryRateLimit(`node_fwrite:${authUser.id}`, 15, 60_000);
+      const body = await readJsonBody(req, 4096);
       const result = db.sendFriendRequest(authUser.id, body?.targetQuery ?? '');
       sendJson(res, 200, { ok: true, messageVi: result.messageVi, overview: result.overview });
       return;
@@ -208,18 +326,22 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
     // 12. POST /api/db/friends/respond
     if (method === 'POST' && pathname === '/api/db/friends/respond') {
       const { user: authUser } = requireAuthenticatedUser(req, db);
-      const body = await readJsonBody(req);
-      const result = db.respondFriendRequest(authUser.id, body?.targetUserId ?? '', body?.action ?? '');
+      const body = await readJsonBody(req, 4096);
+      const result = db.respondFriendRequest(
+        authUser.id,
+        body?.targetUserId ?? '',
+        body?.action ?? '',
+      );
       sendJson(res, 200, { ok: true, messageVi: result.messageVi, overview: result.overview });
       return;
     }
 
     sendJson(res, 404, { ok: false, error: `Không tìm thấy API endpoint: ${method} ${pathname}` });
   } catch (err) {
-    const statusCode =
-      typeof err?.statusCode === 'number' ? err.statusCode : 400;
-    const message =
-      err instanceof Error ? err.message : 'Lỗi xử lý cơ sở dữ liệu máy chủ.';
-    sendJson(res, statusCode, { ok: false, error: message });
+    const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 400;
+    const extra =
+      statusCode === 429 && err?.retryAfterSec ? { 'Retry-After': String(err.retryAfterSec) } : {};
+    const message = toSafePublicErrorMessage(err, 'Yêu cầu không hợp lệ.');
+    sendJson(res, statusCode, { ok: false, error: message }, extra);
   }
 }

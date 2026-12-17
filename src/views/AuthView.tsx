@@ -4,23 +4,10 @@ import { ChessPieceSvg } from '@/components/ChessPieces';
 import { EvalBar } from '@/components/EvalBar';
 import { InteractiveBoard } from '@/components/InteractiveBoard';
 import { LegalTermsModal } from '@/components/LegalTermsModal';
-import { STORAGE_KEYS } from '@/shared/constants';
-import type { UserProfile } from '@/shared/types';
 import { useApp } from '@/state/AppContext';
 
 const SHOWCASE_FEN = 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQK2R w KQkq - 4 5';
 const INPUT_CLS = 'w-full rounded-lg border border-[#3B3936] bg-[#302E2B] px-3.5 py-2 text-sm text-white placeholder:text-[#787570] focus:border-[#81B64C] focus:outline-none';
-
-function hasLocalConsentedProvider(provider: 'google' | 'facebook' | 'guest'): boolean {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.USERS_MAP);
-    if (!raw) return false;
-    const map = JSON.parse(raw) as Record<string, UserProfile>;
-    return Object.values(map).some((u) => u.provider === provider && Boolean(u.termsAcceptedAt && u.privacyAcceptedAt));
-  } catch {
-    return false;
-  }
-}
 
 export const AuthView: React.FC = () => {
   const { authLoading, loginWithPassword, registerWithPassword, loginWithProvider, registerQuickAccount } = useApp();
@@ -50,7 +37,7 @@ export const AuthView: React.FC = () => {
   const ensureConsentOrWarn = (): boolean => {
     if (!acceptTerms || !acceptPrivacy) {
       setLegalWarn(true);
-      setErrorMsg('Theo Điều 9 Luật Bảo vệ dữ liệu cá nhân 91/2025/QH15 & Điều 11 Nghị định 13/2023/NĐ-CP, vui lòng tích chọn đồng ý cả 2 mục pháp lý bên dưới trước khi tạo tài khoản hoặc đăng nhập lần đầu.');
+      setErrorMsg('Theo Điều 9 Luật Bảo vệ dữ liệu cá nhân 91/2025/QH15 & Điều 11 Nghị định 13/2023/NĐ-CP, vui lòng tích chọn đồng ý cả 2 mục pháp lý bên dưới trước khi tạo tài khoản hoặc vào trải nghiệm lần đầu.');
       return false;
     }
     setLegalWarn(false);
@@ -112,19 +99,18 @@ export const AuthView: React.FC = () => {
     }
   };
 
-  const handleProviderClick = async (provider: 'google' | 'facebook' | 'guest') => {
+  const handleGuestClick = async () => {
     if (authLoading) return;
     setErrorMsg(null);
-    const preConsented = hasLocalConsentedProvider(provider);
-    if (!preConsented && !ensureConsentOrWarn()) return;
+    if (!ensureConsentOrWarn()) return;
     try {
-      await loginWithProvider(provider, {
-        acceptTerms: acceptTerms || preConsented,
-        acceptPrivacy: acceptPrivacy || preConsented,
+      await loginWithProvider('guest', {
+        acceptTerms,
+        acceptPrivacy,
       });
     } catch (err) {
       setLegalWarn(true);
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể đăng nhập nhanh.');
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể vào chế độ khách lúc này.');
     }
   };
 
@@ -222,7 +208,7 @@ export const AuthView: React.FC = () => {
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#D4D3CF]">Mật khẩu (tối thiểu 6 ký tự)</label>
                   <div className="relative">
-                    <input type={showPw ? 'text' : 'password'} value={regPassword} onChange={(e) => setRegPassword(e.target.value)} placeholder="Tối thiểu 6 ký tự (băm bảo mật scrypt)" className={`${INPUT_CLS} pr-10`} />
+                    <input type={showPw ? 'text' : 'password'} value={regPassword} onChange={(e) => setRegPassword(e.target.value)} placeholder="Tối thiểu 6 ký tự (băm bảo mật PBKDF2 600k)" className={`${INPUT_CLS} pr-10`} />
                     <button type="button" onClick={() => setShowPw((s) => !s)} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#A7A6A2] hover:text-white">
                       {showPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
@@ -230,11 +216,11 @@ export const AuthView: React.FC = () => {
                 </div>
                 <div className="flex items-start gap-2 rounded-lg border border-[#81B64C]/30 bg-[#81B64C]/10 px-3 py-2 text-[11px] leading-relaxed text-[#CFE5B9]">
                   <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#81B64C]" />
-                  <span>Sau khi tạo tài khoản / đăng nhập lần đầu, bạn sẽ làm bài <strong>Định vị Elo đầu vào bắt buộc (1 lần duy nhất)</strong> để mở khóa đúng lộ trình.</span>
+                  <span>Tài khoản có mật khẩu giúp bạn <strong>đăng nhập xuyên suốt điện thoại & máy tính</strong>, lưu trọn lịch sử đấu và kích hoạt mã giọng đọc nội bộ an toàn.</span>
                 </div>
                 <button type="submit" disabled={authLoading} className="btn-chess-primary w-full py-2.5">
                   {authLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
-                  {authLoading ? 'Đang khởi tạo...' : 'Tạo tài khoản & Định vị Elo'}
+                  {authLoading ? 'Đang khởi tạo...' : 'Tạo tài khoản bảo mật'}
                 </button>
               </form>
             )}
@@ -254,21 +240,15 @@ export const AuthView: React.FC = () => {
             <div className="relative my-3.5">
               <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-[#3B3936]" /></div>
               <div className="relative flex justify-center text-[10px] font-bold uppercase tracking-wider">
-                <span className="bg-[#262421] px-2.5 text-[#8E8C88]">Hoặc vào nhanh 1 chạm</span>
+                <span className="bg-[#262421] px-2.5 text-[#8E8C88]">Hoặc trải nghiệm nhanh không cần mật khẩu</span>
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              <button type="button" disabled={authLoading} onClick={() => void handleProviderClick('google')} className="flex items-center justify-center gap-2 rounded-lg bg-white px-3 py-2 text-xs font-bold text-[#262421] shadow-[0_2px_0_#c9c7c3] hover:bg-[#f5f4f0] disabled:opacity-50">
-                <span className="font-extrabold text-[#EA4335]">G</span> Google
-              </button>
-              <button type="button" disabled={authLoading} onClick={() => void handleProviderClick('facebook')} className="flex items-center justify-center gap-2 rounded-lg bg-[#1877F2] px-3 py-2 text-xs font-bold text-white shadow-[0_2px_0_#0f52ab] hover:brightness-110 disabled:opacity-50">
-                <span className="font-extrabold">f</span> Facebook
-              </button>
               <button type="button" disabled={authLoading} onClick={() => setShowQuickForm((v) => !v)} className="btn-chess-secondary py-2 text-xs">
                 <Zap className="h-3.5 w-3.5 text-[#F5C563]" /> Tạo nhanh chỉ cần Tên
               </button>
-              <button type="button" disabled={authLoading} onClick={() => void handleProviderClick('guest')} className="btn-chess-secondary py-2 text-xs">
+              <button type="button" disabled={authLoading} onClick={() => void handleGuestClick()} className="btn-chess-secondary py-2 text-xs">
                 <UserCheck className="h-3.5 w-3.5 text-[#81B64C]" /> Khách trải nghiệm
               </button>
             </div>

@@ -10,7 +10,7 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/healthz"]
+    "run_worker_first": ["/api/*", "/healthz", "/_mahiru_pack/*", "/_dopamine_pack/*", "/_aatrox_pack/*"]
   },
   "d1_databases": [
     {
@@ -19,5 +19,8 @@
       "database_id": "7fb63fdc-f214-4550-b319-a055bde83878",
       "migrations_dir": "cloudflare/migrations"
     }
-  ]
+  ],
+  "triggers": {
+    "crons": ["10 0 * * *"]
+  }
 }

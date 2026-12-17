@@ -1,0 +1,277 @@
+import { describe, expect, it } from 'vitest';
+import {
+  composeDynamicChessPhraseSlugs,
+  concatMp3Buffers,
+  detectInviteCodeVoiceId,
+  getVerifiedInternalCodeInfo,
+  getVerifiedMahiruCodeHash,
+  issueInternalVoiceGrant,
+  issueMahiruUserGrant,
+  resolveMahiruPackAudioBytes,
+  verifyInternalVoiceGrant,
+  verifyMahiruInviteCode,
+  verifyMahiruUserGrant,
+} from '../../../cloudflare/mahiruPack.mjs';
+import { cleanTextForVietnameseSpeech } from '../speech';
+
+const TEST_DEDICATED_GRANT_SECRET =
+  'f8b47c19e20a45d6813c9b7e502a6f1d9c84e7b23a510f6d8e2c4b9a17f305e2';
+
+describe('Protected Mahiru Pack Security & Dynamic Phrase Composer', () => {
+  it('validates 16-char alphanumeric salted SHA-256 invite codes and rejects weak 6-digit codes', async () => {
+    const strongCode = 'duckchess-mahiru-a9f3k7m2p8q4x6z1';
+    const encoder = new TextEncoder();
+    const digest = await crypto.subtle.digest(
+      'SHA-256',
+      encoder.encode(`duckchess-mahiru-internal-v1:${strongCode}`),
+    );
+    const strongHash = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+
+    expect(await verifyMahiruInviteCode(strongCode, strongHash)).toBe(true);
+    expect(await verifyMahiruInviteCode('  DUCKCHESS-MAHIRU-A9F3K7M2P8Q4X6Z1 ', strongHash)).toBe(
+      true,
+    );
+    // Weak 6-digit codes MUST be rejected even if hashed
+    const weak6Digit = 'duckchess-mahiru-123456';
+    const weakDigest = await crypto.subtle.digest(
+      'SHA-256',
+      encoder.encode(`duckchess-mahiru-internal-v1:${weak6Digit}`),
+    );
+    const weakHash = Array.from(new Uint8Array(weakDigest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    expect(detectInviteCodeVoiceId(weak6Digit)).toBeNull();
+    expect(await verifyMahiruInviteCode(weak6Digit, weakHash)).toBe(false);
+    expect(await verifyMahiruInviteCode('', strongHash)).toBe(false);
+    expect(await verifyMahiruInviteCode('invalid-format', strongHash)).toBe(false);
+    expect(await verifyMahiruInviteCode(strongCode, '')).toBe(false);
+  });
+
+  it('composes dynamic Chess commentary & Game Review lines into seamless MP3 phrase slugs', () => {
+    const blunderLine =
+      'Sai lầm nghiêm trọng! Sau nước Tượng ăn đê một, quân ở hát năm bị bỏ không. Nước an toàn hơn là Hậu gờ bốn.';
+    expect(composeDynamicChessPhraseSlugs(blunderLine)).toEqual([
+      'op_blunder',
+      'hang_h5',
+      'best_piece_q',
+      'dest_g4',
+    ]);
+
+    const brilliantLine =
+      'Nước đi thiên tài! Bạn táo bạo thí Xe ở ép hai để mở toang thế tấn công.';
+    expect(composeDynamicChessPhraseSlugs(brilliantLine)).toEqual(['op_brilliant', 'sac_f2']);
+
+    const mistakeKnightRec =
+      'Sai lầm! Quân ở đê bốn không ai bảo vệ. Nước tốt hơn là Mã xê ba.';
+    expect(composeDynamicChessPhraseSlugs(mistakeKnightRec)).toEqual([
+      'op_mistake',
+      'hang_d4',
+      'best_piece_n',
+      'dest_c3',
+    ]);
+
+    const forkLine = 'Chính xác! Đòn chĩa đôi bằng Mã ở xê bảy tạo ưu thế lớn.';
+    expect(composeDynamicChessPhraseSlugs(forkLine)).toEqual(['m_fork', 'pos_c7']);
+  });
+
+  it('concatenates CBR MP3 byte buffers losslessly in order', () => {
+    const a = new Uint8Array([1, 2, 3]);
+    const b = new Uint8Array([4, 5]);
+    const merged = concatMp3Buffers([a, b]);
+    expect(Array.from(merged)).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('enforces 1-Code-Per-Account binding, dedicated HMAC secret, v3 expiry, and session-user matching', async () => {
+    // @ts-expect-error Node-only SQLite module used in Vitest runtime
+    const { createDuckChessDatabase } = await import('../../../backend/duckchessDb.mjs');
+    const enc = new TextEncoder();
+    const mkHash = async (salt: string, c: string) => {
+      const d = await crypto.subtle.digest('SHA-256', enc.encode(`${salt}${c}`));
+      return Array.from(new Uint8Array(d))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    };
+    const code1 = 'duckchess-mahiru-1111aaaa2222bbbb';
+    const code2 = 'duckchess-mahiru-3333cccc4444dddd';
+    const hash1 = await mkHash('duckchess-mahiru-internal-v1:', code1);
+    const hash2 = await mkHash('duckchess-mahiru-internal-v1:', code2);
+    const csv = `${hash1},${hash2}`;
+
+    const db = createDuckChessDatabase(':memory:');
+    try {
+      const userA = db.registerAccount({
+        username: 'alice_chess',
+        password: 'password123',
+        displayName: 'Alice',
+        acceptTerms: true,
+        acceptPrivacy: true,
+      }).user;
+      const userB = db.registerAccount({
+        username: 'bob_chess',
+        password: 'password123',
+        displayName: 'Bob',
+        acceptTerms: true,
+        acceptPrivacy: true,
+      }).user;
+
+      expect(db.getVoiceUnlockForUser(userA.id).unlocked).toBe(false);
+      const verifiedHash1 = await getVerifiedMahiruCodeHash(code1, csv);
+      expect(verifiedHash1).toBe(hash1);
+
+      // 1. Account A redeems Code #1 -> succeeds
+      const r1 = db.redeemVoiceInviteCode(userA.id, verifiedHash1!);
+      expect(r1.status).toBe('redeemed');
+      expect(db.getVoiceUnlockForUser(userA.id).unlocked).toBe(true);
+
+      // 2. Account B attempts to reuse Code #1 -> MUST throw 403 Forbidden
+      expect(() => db.redeemVoiceInviteCode(userB.id, verifiedHash1!)).toThrow(
+        /tài khoản khác|1 lần duy nhất/i,
+      );
+      expect(db.getVoiceUnlockForUser(userB.id).unlocked).toBe(false);
+
+      // 3. Account A re-submits their own Code #1 -> succeeds for rightful owner
+      const rSame = db.redeemVoiceInviteCode(userA.id, verifiedHash1!);
+      expect(rSame.status).toBe('already_bound_to_this_account');
+
+      // 4. Account A accidentally enters Code #2 -> preserves Code #2 unburned for Account B!
+      const verifiedHash2 = await getVerifiedMahiruCodeHash(code2, csv);
+      const rPreserve = db.redeemVoiceInviteCode(userA.id, verifiedHash2!);
+      expect(rPreserve.status).toBe('account_already_unlocked_code_preserved');
+
+      const rBobCode2 = db.redeemVoiceInviteCode(userB.id, verifiedHash2!);
+      expect(rBobCode2.status).toBe('redeemed');
+      expect(db.getVoiceUnlockForUser(userB.id).unlocked).toBe(true);
+
+      // 5. Rejects comma-separated `*_CODE_HASHES` if misused as HMAC signing secret!
+      await expect(issueMahiruUserGrant(userA.id, csv)).rejects.toThrow(/VOICE_GRANT_HMAC_SECRET/);
+
+      // 6. Expiring v3 HMAC user grant verification + strict caller userId match
+      const nowMs = 1_797_500_000_000;
+      const grantA = await issueMahiruUserGrant(userA.id, TEST_DEDICATED_GRANT_SECRET, {
+        nowMs,
+        ttlSec: 3600,
+      });
+      expect(grantA.startsWith('v3.mahiru.')).toBe(true);
+      expect(
+        (
+          await verifyMahiruUserGrant(grantA, TEST_DEDICATED_GRANT_SECRET, {
+            nowMs: nowMs + 1800_000,
+            expectedUserId: userA.id,
+          })
+        ).valid,
+      ).toBe(true);
+
+      // Expired after 1h -> rejected!
+      expect(
+        (
+          await verifyMahiruUserGrant(grantA, TEST_DEDICATED_GRANT_SECRET, {
+            nowMs: nowMs + 3601_000,
+            expectedUserId: userA.id,
+          })
+        ).valid,
+      ).toBe(false);
+
+      // Shared with User B -> rejected (`expectedUserId` mismatch)!
+      expect(
+        (
+          await verifyMahiruUserGrant(grantA, TEST_DEDICATED_GRANT_SECRET, {
+            nowMs: nowMs + 60_000,
+            expectedUserId: userB.id,
+          })
+        ).valid,
+      ).toBe(false);
+
+      // Legacy permanent `v2.` token -> rejected!
+      expect(
+        (
+          await verifyMahiruUserGrant(
+            `v2.mahiru.${userA.id}.${'a'.repeat(32)}`,
+            TEST_DEDICATED_GRANT_SECRET,
+          )
+        ).valid,
+      ).toBe(false);
+
+      // 7. Independent 'dopamine' & 'aatrox' 16-char codes & cross-pack isolation
+      const dopCode = 'duckchess-dopamine-5555eeee6666ffff';
+      const dopHash = await mkHash('duckchess-dopamine-internal-v1:', dopCode);
+      expect(detectInviteCodeVoiceId(dopCode)).toBe('dopamine');
+
+      const info = await getVerifiedInternalCodeInfo(dopCode, {
+        mahiru: csv,
+        dopamine: dopHash,
+      });
+      expect(info).toEqual({ voiceId: 'dopamine', codeHash: dopHash });
+
+      const rDopA = db.redeemVoiceInviteCode(userA.id, dopHash, 'dopamine');
+      expect(rDopA.status).toBe('redeemed');
+
+      const dopGrantA = await issueInternalVoiceGrant(
+        'dopamine',
+        userA.id,
+        TEST_DEDICATED_GRANT_SECRET,
+      );
+      expect(
+        (
+          await verifyInternalVoiceGrant(dopGrantA, 'dopamine', TEST_DEDICATED_GRANT_SECRET, {
+            expectedUserId: userA.id,
+          })
+        ).valid,
+      ).toBe(true);
+      expect(
+        (
+          await verifyInternalVoiceGrant(dopGrantA, 'mahiru', TEST_DEDICATED_GRANT_SECRET, {
+            expectedUserId: userA.id,
+          })
+        ).valid,
+      ).toBe(false);
+
+      const aatCode = 'duckchess-aatrox-777788889999aaaa';
+      const aatHash = await mkHash('duckchess-aatrox-internal-v1:', aatCode);
+      expect(detectInviteCodeVoiceId(aatCode)).toBe('aatrox');
+      const rAatA = db.redeemVoiceInviteCode(userA.id, aatHash, 'aatrox');
+      expect(rAatA.status).toBe('redeemed');
+      expect(
+        db
+          .getVoiceUnlocksForUser(userA.id)
+          .map((u: { voiceId: string }) => u.voiceId)
+          .sort(),
+      ).toEqual(['aatrox', 'dopamine', 'mahiru']);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('resolves exact, Elo-prefixed, and dynamic multi-clause MP3 streams from local pack when present', async () => {
+    // @ts-expect-error Node-only fs module in Vitest
+    const fs = await import('node:fs');
+    // @ts-expect-error Node-only path module in Vitest
+    const path = await import('node:path');
+    const cwd = (globalThis as unknown as { process: { cwd: () => string } }).process.cwd();
+    const packRoot = path.resolve(cwd, 'public', '_mahiru_pack');
+    if (!fs.existsSync(path.join(packRoot, 'audio', 'pack_meta.json'))) {
+      return;
+    }
+    const loader = async (relPath: string): Promise<Uint8Array | null> => {
+      const full = path.join(packRoot, relPath);
+      if (!fs.existsSync(full)) return null;
+      const buf = await fs.promises.readFile(full);
+      return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    };
+
+    const welcomeClean = cleanTextForVietnameseSpeech(
+      'Chào mừng bạn đến với học viện cờ vua DuckChess, hôm nay chúng ta sẽ cùng rèn luyện tư duy chiến thuật nhé.',
+    );
+    const exactMp3 = await resolveMahiruPackAudioBytes(welcomeClean, loader);
+    expect(exactMp3).not.toBeNull();
+    expect(exactMp3!.byteLength).toBeGreaterThan(5000);
+
+    const dynamicBlunderClean = cleanTextForVietnameseSpeech(
+      'Sai lầm nghiêm trọng! Sau nước Bxd1, quân ở [h5] bị bỏ không. Nước an toàn hơn là Qg4.',
+    );
+    const composedMp3 = await resolveMahiruPackAudioBytes(dynamicBlunderClean, loader);
+    expect(composedMp3).not.toBeNull();
+    expect(composedMp3!.byteLength).toBeGreaterThan(8000);
+  });
+});

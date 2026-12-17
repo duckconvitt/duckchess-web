@@ -80,6 +80,7 @@ export const CoachDialogCard: React.FC<CoachDialogCardProps> = ({
       volume: effectiveVol,
       muted: false,
       force: true,
+      mood,
     });
   };
 
@@ -117,7 +118,7 @@ export const CoachDialogCard: React.FC<CoachDialogCardProps> = ({
             className="h-2 w-2 rounded-full"
             style={{ backgroundColor: moodMeta.dotColor }}
           />
-          {title ?? moodMeta.label}
+          {title ?? (voiceGender === 'mahiru' && mood === 'happy' ? 'Trợ lý Mahiru' : moodMeta.label)}
         </span>
 
         <button

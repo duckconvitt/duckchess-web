@@ -4,6 +4,17 @@
  * and indexed D1 JOIN queries to minimize D1 daily row-read quota usage.
  */
 
+import {
+  computeServerProgressionPatch,
+  escapeSqlLikeLiteral,
+  isValidSessionTokenFormat,
+  MAX_SESSIONS_PER_USER,
+  sanitizeAllowedProfilePatch,
+  sanitizeIncomingMatchPayload,
+  sanitizePlainText,
+  SESSION_MAX_AGE_MS,
+} from './securityGuard.mjs';
+
 export const CONSENT_VERSION_VN = '2026.1-VN';
 export const CONSENT_ERROR_VI =
   'Bạn cần đồng ý với Điều khoản sử dụng và Chính sách bảo vệ dữ liệu cá nhân theo quy định pháp luật Việt Nam.';
@@ -11,7 +22,9 @@ export const CONSENT_ERROR_VI =
 const AVATAR_COLORS = ['#10b981', '#0ea5e9', '#f59e0b', '#a855f7', '#ec4899'];
 const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,24}$/;
 const VALID_TIERS = new Set(['beginner', 'novice', 'intermediate', 'club', 'advanced']);
-const PBKDF2_ITERATIONS = 100_000;
+const PBKDF2_TARGET_ITERATIONS = 600_000;
+const PBKDF2_FALLBACK_ITERATIONS = 100_000;
+let resolvedPbkdf2Iterations = null;
 
 const COMMUNITY_SEED_USERS = [
   {
@@ -52,6 +65,11 @@ const COMMUNITY_SEED_USERS = [
   },
 ];
 const SEEDED_USER_IDS = new Set(COMMUNITY_SEED_USERS.map((u) => u.id));
+
+function isRevokedTestAccountId(userId) {
+  const s = String(userId || '').trim().toLowerCase();
+  return s.startsWith('vanta_') || s.startsWith('qburn_');
+}
 
 function bytesToHex(bytes) {
   let out = '';
@@ -103,17 +121,39 @@ async function hashPasswordWebCrypto(password) {
     false,
     ['deriveBits'],
   );
-  const bits = await crypto.subtle.deriveBits(
-    {
-      name: 'PBKDF2',
-      salt,
-      iterations: PBKDF2_ITERATIONS,
-      hash: 'SHA-256',
-    },
-    keyMaterial,
-    256,
-  );
-  return `pbkdf2$${PBKDF2_ITERATIONS}$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(bits))}`;
+
+  const candidates =
+    resolvedPbkdf2Iterations !== null
+      ? [resolvedPbkdf2Iterations]
+      : [PBKDF2_TARGET_ITERATIONS, PBKDF2_FALLBACK_ITERATIONS];
+
+  for (const iter of candidates) {
+    try {
+      const bits = await crypto.subtle.deriveBits(
+        {
+          name: 'PBKDF2',
+          salt,
+          iterations: iter,
+          hash: 'SHA-256',
+        },
+        keyMaterial,
+        256,
+      );
+      resolvedPbkdf2Iterations = iter;
+      return `pbkdf2$${iter}$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(bits))}`;
+    } catch {
+      // Fallback to 100,000 only if current Web Crypto runtime caps PBKDF2 iterations at 100k
+    }
+  }
+  throw new Error('Không thể mã hóa mật khẩu an toàn lúc này.');
+}
+
+function parsePbkdf2Iterations(storedHash) {
+  if (typeof storedHash !== 'string') return 0;
+  const parts = storedHash.split('$');
+  if (parts.length !== 4 || parts[0] !== 'pbkdf2') return 0;
+  const n = Number(parts[1]);
+  return Number.isFinite(n) ? n : 0;
 }
 
 async function verifyPasswordWebCrypto(password, storedHash) {
@@ -121,7 +161,7 @@ async function verifyPasswordWebCrypto(password, storedHash) {
   const parts = storedHash.split('$');
   if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false;
   const iterations = Number(parts[1]);
-  if (!Number.isFinite(iterations) || iterations < 10_000 || iterations > 500_000) return false;
+  if (!Number.isFinite(iterations) || iterations < 10_000 || iterations > 1_200_000) return false;
   const salt = hexToBytes(parts[2]);
   const expected = hexToBytes(parts[3]);
   if (salt.length === 0 || expected.length === 0) return false;
@@ -278,6 +318,23 @@ export function createCloudflareD1Service(d1) {
   async function ensureReady() {
     if (bootedBindings.has(d1)) return;
 
+    // Fast 1-row read check: avoids executing 13 DDL statements on every cold isolate boot
+    const existingRateTable = await d1
+      .prepare(
+        "SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'rate_limit_buckets' LIMIT 1",
+      )
+      .first();
+    if (existingRateTable) {
+      const hasSeed = await d1
+        .prepare('SELECT 1 AS ok FROM users WHERE id = ? LIMIT 1')
+        .bind('seed_minhquan')
+        .first();
+      if (hasSeed) {
+        bootedBindings.add(d1);
+        return;
+      }
+    }
+
     await d1.batch([
       d1.prepare(
         `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL COLLATE NOCASE, public_code TEXT UNIQUE NOT NULL COLLATE NOCASE, password_hash TEXT, display_name TEXT NOT NULL, bio TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL, avatar_color TEXT NOT NULL, elo_rating INTEGER NOT NULL DEFAULT 400, tier TEXT NOT NULL DEFAULT 'beginner', xp INTEGER NOT NULL DEFAULT 0, streak INTEGER NOT NULL DEFAULT 1, is_pro INTEGER NOT NULL DEFAULT 1, license_key TEXT, onboarding_completed INTEGER NOT NULL DEFAULT 0, learner_track TEXT, profile_json TEXT NOT NULL, terms_accepted_at TEXT, privacy_accepted_at TEXT, consent_version TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -291,12 +348,27 @@ export function createCloudflareD1Service(d1) {
       d1.prepare(
         `CREATE TABLE IF NOT EXISTS friendships (id INTEGER PRIMARY KEY AUTOINCREMENT, requester_id TEXT NOT NULL, addressee_id TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(requester_id, addressee_id), FOREIGN KEY (requester_id) REFERENCES users(id) ON DELETE CASCADE, FOREIGN KEY (addressee_id) REFERENCES users(id) ON DELETE CASCADE)`,
       ),
+      d1.prepare(
+        `CREATE TABLE IF NOT EXISTS voice_code_redemptions (code_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE, redeemed_at TEXT NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE)`,
+      ),
+      d1.prepare(
+        `CREATE TABLE IF NOT EXISTS voice_pack_redemptions (code_hash TEXT PRIMARY KEY, voice_id TEXT NOT NULL, user_id TEXT NOT NULL, redeemed_at TEXT NOT NULL, UNIQUE(user_id, voice_id), FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE)`,
+      ),
+      d1.prepare(
+        `CREATE TABLE IF NOT EXISTS rate_limit_buckets (bucket_key TEXT PRIMARY KEY, hits INTEGER NOT NULL, reset_at INTEGER NOT NULL)`,
+      ),
       d1.prepare(`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`),
       d1.prepare(
         `CREATE INDEX IF NOT EXISTS idx_matches_user_played ON matches(user_id, played_at DESC)`,
       ),
       d1.prepare(`CREATE INDEX IF NOT EXISTS idx_friendships_req ON friendships(requester_id)`),
       d1.prepare(`CREATE INDEX IF NOT EXISTS idx_friendships_addr ON friendships(addressee_id)`),
+      d1.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_voice_redemptions_user ON voice_code_redemptions(user_id)`,
+      ),
+      d1.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_voice_pack_redemptions_user ON voice_pack_redemptions(user_id)`,
+      ),
     ]);
 
     const seedCheck = await d1
@@ -379,12 +451,66 @@ export function createCloudflareD1Service(d1) {
     return `kythu_${randomHex(3)}`;
   }
 
+  async function checkDistributedRateLimit(bucketKey, maxHits, windowMs, options = {}) {
+    await ensureReady();
+    const failClosed = options?.failClosed !== false;
+    const now = Date.now();
+    const nextResetAt = now + windowMs;
+    let row = null;
+    try {
+      row = await d1
+        .prepare(
+          `INSERT INTO rate_limit_buckets (bucket_key, hits, reset_at)
+           VALUES (?, 1, ?)
+           ON CONFLICT(bucket_key) DO UPDATE SET
+             hits = CASE WHEN rate_limit_buckets.reset_at <= ? THEN 1 ELSE rate_limit_buckets.hits + 1 END,
+             reset_at = CASE WHEN rate_limit_buckets.reset_at <= ? THEN ? ELSE rate_limit_buckets.reset_at END
+           RETURNING hits, reset_at`,
+        )
+        .bind(bucketKey, nextResetAt, now, now, nextResetAt)
+        .first();
+    } catch (writeErr) {
+      if (failClosed) {
+        const err = new Error(
+          'Hệ thống bảo mật đang tạm quá tải hoặc chạm hạn mức ghi trong ngày. Vui lòng thử lại sau.',
+        );
+        err.statusCode = 503;
+        throw err;
+      }
+      return;
+    }
+
+    const hits = Number(row?.hits || 1);
+    const resetAt = Number(row?.reset_at || nextResetAt);
+    if (hits > maxHits) {
+      const retryAfterSec = Math.max(1, Math.ceil((resetAt - now) / 1000));
+      const err = new Error(
+        `Bạn đã vượt quá giới hạn thao tác an toàn. Vui lòng thử lại sau ${retryAfterSec} giây.`,
+      );
+      err.statusCode = 429;
+      err.retryAfterSec = retryAfterSec;
+      throw err;
+    }
+  }
+
   async function createSession(userId) {
     const token = randomHex(32);
+    const nowIso = new Date().toISOString();
     await d1
       .prepare('INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)')
-      .bind(token, userId, new Date().toISOString())
+      .bind(token, userId, nowIso)
       .run();
+
+    // Cap concurrent sessions per user to MAX_SESSIONS_PER_USER so sessions table cannot bloat
+    await d1
+      .prepare(
+        `DELETE FROM sessions WHERE user_id = ? AND token NOT IN (
+           SELECT token FROM sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT ?
+         )`,
+      )
+      .bind(userId, userId, MAX_SESSIONS_PER_USER)
+      .run();
+
     return token;
   }
 
@@ -456,8 +582,10 @@ export function createCloudflareD1Service(d1) {
     assertLegalConsent(payload);
     const username = normalizeAndValidateUsername(payload.username);
     const password = String(payload.password ?? '');
-    if (password.length < 6) throw new Error('Mật khẩu phải có ít nhất 6 ký tự.');
-    const displayName = String(payload.displayName ?? '').trim() || username;
+    if (password.length < 6 || password.length > 128) {
+      throw new Error('Mật khẩu phải từ 6 đến 128 ký tự.');
+    }
+    const displayName = sanitizePlainText(payload.displayName, 32) || username;
 
     const dup = await d1
       .prepare('SELECT 1 AS ok FROM users WHERE username = ? LIMIT 1')
@@ -467,7 +595,7 @@ export function createCloudflareD1Service(d1) {
       throw new Error('Tên đăng nhập này đã tồn tại. Vui lòng chọn tên đăng nhập khác.');
     }
 
-    const id = `user_${Date.now()}_${randomHex(3)}`;
+    const id = `user_${Date.now()}_${randomHex(8)}`;
     const passwordHash = await hashPasswordWebCrypto(password);
     const user = await insertNewUser({
       id,
@@ -486,17 +614,46 @@ export function createCloudflareD1Service(d1) {
     const rawId = String(payload.identifier ?? '')
       .trim()
       .replace(/^[@#]+/, '')
-      .trim();
+      .trim()
+      .slice(0, 48);
     const password = String(payload.password ?? '');
     if (!rawId || !password) {
       throw new Error('Vui lòng nhập đầy đủ tài khoản và mật khẩu.');
+    }
+    if (password.length > 128) {
+      const err = new Error('Tài khoản hoặc mật khẩu không chính xác.');
+      err.statusCode = 401;
+      throw err;
     }
     const row = await d1
       .prepare('SELECT * FROM users WHERE username = ? OR public_code = ? LIMIT 1')
       .bind(rawId, rawId)
       .first();
-    if (!row || !row.password_hash || !(await verifyPasswordWebCrypto(password, row.password_hash))) {
-      throw new Error('Tài khoản hoặc mật khẩu không chính xác.');
+    if (
+      !row ||
+      isRevokedTestAccountId(row.id) ||
+      !row.password_hash ||
+      !(await verifyPasswordWebCrypto(password, row.password_hash))
+    ) {
+      const err = new Error('Tài khoản hoặc mật khẩu không chính xác.');
+      err.statusCode = 401;
+      throw err;
+    }
+    // Transparently upgrade older 100k PBKDF2 hashes to 600k when supported by runtime
+    const currentIter = parsePbkdf2Iterations(row.password_hash);
+    const targetIter = resolvedPbkdf2Iterations ?? PBKDF2_TARGET_ITERATIONS;
+    if (currentIter > 0 && currentIter < targetIter) {
+      try {
+        const upgradedHash = await hashPasswordWebCrypto(password);
+        if (parsePbkdf2Iterations(upgradedHash) > currentIter) {
+          await d1
+            .prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
+            .bind(upgradedHash, new Date().toISOString(), row.id)
+            .run();
+        }
+      } catch {
+        // Non-blocking rehash
+      }
     }
     const token = await createSession(row.id);
     return { token, user: rowToUserProfile(row) };
@@ -504,30 +661,23 @@ export function createCloudflareD1Service(d1) {
 
   async function oauthOrQuickLogin(payload = {}) {
     await ensureReady();
-    const provider = ['google', 'facebook', 'quick', 'guest'].includes(payload.provider)
-      ? payload.provider
-      : 'quick';
     if (payload.existingUserId) {
-      const existing = await d1
-        .prepare('SELECT * FROM users WHERE id = ? LIMIT 1')
-        .bind(String(payload.existingUserId))
-        .first();
-      if (existing) {
-        const token = await createSession(existing.id);
-        return { token, user: rowToUserProfile(existing) };
-      }
+      const err = new Error('Không được phép đăng nhập tài khoản hiện có mà không xác thực mật khẩu.');
+      err.statusCode = 403;
+      throw err;
     }
+    if (payload.provider === 'google' || payload.provider === 'facebook') {
+      const err = new Error(
+        'Đăng nhập Google/Facebook chưa được kích hoạt. Vui lòng đăng nhập bằng Tài khoản & Mật khẩu hoặc Khách trải nghiệm.',
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+    const provider = payload.provider === 'guest' ? 'guest' : 'quick';
     assertLegalConsent(payload);
-    const defaultName =
-      provider === 'google'
-        ? 'Học viên Google'
-        : provider === 'facebook'
-          ? 'Học viên Facebook'
-          : provider === 'guest'
-            ? 'Khách Trải Nghiệm'
-            : 'Kỳ Thủ Mới';
-    const displayName = String(payload.displayName ?? '').trim() || defaultName;
-    const id = `${provider}_${Date.now()}_${randomHex(3)}`;
+    const defaultName = provider === 'guest' ? 'Khách Trải Nghiệm' : 'Kỳ Thủ Mới';
+    const displayName = sanitizePlainText(payload.displayName, 32) || defaultName;
+    const id = `${provider}_${Date.now()}_${randomHex(8)}`;
     const username = await generateUniqueUsername(displayName);
     const user = await insertNewUser({
       id,
@@ -541,22 +691,105 @@ export function createCloudflareD1Service(d1) {
     return { token, user };
   }
 
+  async function changePassword(userId, payload = {}) {
+    await ensureReady();
+    const row = await d1
+      .prepare('SELECT * FROM users WHERE id = ? LIMIT 1')
+      .bind(String(userId || ''))
+      .first();
+    if (!row || isRevokedTestAccountId(row.id)) {
+      const err = new Error('Không tìm thấy tài khoản người dùng.');
+      err.statusCode = 404;
+      throw err;
+    }
+    if (SEEDED_USER_IDS.has(row.id)) {
+      const err = new Error('Không thể đổi mật khẩu tài khoản mẫu hệ thống.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const newPassword = String(payload.newPassword ?? '');
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      throw new Error('Mật khẩu mới phải từ 6 đến 128 ký tự.');
+    }
+
+    if (row.password_hash) {
+      const currentPassword = String(payload.currentPassword ?? '');
+      if (
+        !currentPassword ||
+        currentPassword.length > 128 ||
+        !(await verifyPasswordWebCrypto(currentPassword, row.password_hash))
+      ) {
+        const err = new Error('Mật khẩu hiện tại không chính xác.');
+        err.statusCode = 403;
+        throw err;
+      }
+    }
+
+    const nextHash = await hashPasswordWebCrypto(newPassword);
+    const nowIso = new Date().toISOString();
+    const curProfile = rowToUserProfile(row);
+    const upgradedProfile = {
+      ...curProfile,
+      provider: 'password',
+    };
+
+    // Update password hash, upgrade provider to 'password', and atomically revoke ALL old sessions!
+    await d1.batch([
+      d1
+        .prepare(
+          `UPDATE users SET password_hash = ?, provider = 'password', profile_json = ?, updated_at = ? WHERE id = ?`,
+        )
+        .bind(nextHash, JSON.stringify(upgradedProfile), nowIso, row.id),
+      d1.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.id),
+    ]);
+
+    const freshToken = await createSession(row.id);
+    const updatedRow = await d1.prepare('SELECT * FROM users WHERE id = ?').bind(row.id).first();
+    return {
+      token: freshToken,
+      user: rowToUserProfile(updatedRow),
+      revokedAllOldSessions: true,
+    };
+  }
+
+  async function revokeAllSessions(userId, options = {}) {
+    await ensureReady();
+    const uid = String(userId || '').trim();
+    if (!uid) throw new Error('Thiếu định danh tài khoản.');
+    await d1.prepare('DELETE FROM sessions WHERE user_id = ?').bind(uid).run();
+    if (options?.rotateCurrent === true) {
+      const freshToken = await createSession(uid);
+      return { ok: true, token: freshToken };
+    }
+    return { ok: true, token: null };
+  }
+
   async function logoutSession(token) {
     await ensureReady();
-    if (token) {
-      await d1.prepare('DELETE FROM sessions WHERE token = ?').bind(String(token)).run();
+    if (isValidSessionTokenFormat(token)) {
+      await d1.prepare('DELETE FROM sessions WHERE token = ?').bind(token.trim()).run();
     }
     return { ok: true };
   }
 
   async function getUserBySessionToken(token) {
     await ensureReady();
-    if (!token) return null;
+    if (!isValidSessionTokenFormat(token)) return null;
+    const cleanToken = token.trim();
     const row = await d1
-      .prepare('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? LIMIT 1')
-      .bind(String(token))
+      .prepare(
+        'SELECT u.*, s.created_at AS session_created_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? LIMIT 1',
+      )
+      .bind(cleanToken)
       .first();
-    return row ? rowToUserProfile(row) : null;
+    if (!row || isRevokedTestAccountId(row.id)) return null;
+    const createdMs = Date.parse(String(row.session_created_at || ''));
+    if (Number.isFinite(createdMs) && Date.now() - createdMs > SESSION_MAX_AGE_MS) {
+      await d1.prepare('DELETE FROM sessions WHERE token = ?').bind(cleanToken).run();
+      return null;
+    }
+    return rowToUserProfile(row);
   }
 
   async function getUserById(userId) {
@@ -577,11 +810,23 @@ export function createCloudflareD1Service(d1) {
       .first();
     if (!row) throw new Error('Không tìm thấy hồ sơ người dùng.');
     const cur = rowToUserProfile(row);
+    const safePatch = sanitizeAllowedProfilePatch(cur, patch);
 
     let nextUsername = cur.username;
     if (patch.username !== undefined && String(patch.username).trim() !== '') {
       const cand = normalizeAndValidateUsername(patch.username);
       if (cand !== cur.username.toLowerCase()) {
+        // Require current password verification before changing login @username on password accounts!
+        if (row.password_hash) {
+          const curPwd = String(patch.currentPassword ?? '');
+          if (!curPwd || curPwd.length > 128 || !(await verifyPasswordWebCrypto(curPwd, row.password_hash))) {
+            const err = new Error(
+              'Vui lòng nhập đúng mật khẩu hiện tại để xác nhận đổi tên đăng nhập (@username).',
+            );
+            err.statusCode = 403;
+            throw err;
+          }
+        }
         const used = await d1
           .prepare('SELECT 1 AS ok FROM users WHERE username = ? AND id != ? LIMIT 1')
           .bind(cand, row.id)
@@ -591,40 +836,21 @@ export function createCloudflareD1Service(d1) {
       }
     }
 
-    const nextDisplayName =
-      patch.displayName !== undefined
-        ? String(patch.displayName).trim() || cur.displayName
-        : cur.displayName;
-    const nextBio =
-      patch.bio !== undefined ? String(patch.bio).trim().slice(0, 240) : cur.bio;
-    const nextElo = Number.isFinite(patch.eloRating)
-      ? Math.max(100, Math.round(patch.eloRating))
-      : cur.eloRating;
-    const nextTier = VALID_TIERS.has(patch.tier) ? patch.tier : tierForElo(nextElo);
-    const nextXp = Number.isFinite(patch.xp) ? Math.max(0, Math.round(patch.xp)) : cur.xp;
-    const nextStreak = Number.isFinite(patch.streak)
-      ? Math.max(0, Math.round(patch.streak))
-      : cur.streak;
-    const nextLicenseKey =
-      patch.licenseKey !== undefined
-        ? patch.licenseKey
-          ? String(patch.licenseKey)
-          : null
-        : cur.licenseKey;
-    const nextOnboarding =
-      typeof patch.onboardingCompleted === 'boolean'
-        ? patch.onboardingCompleted
-        : cur.onboardingCompleted;
-    const nextTrack =
-      patch.learnerTrack !== undefined ? (patch.learnerTrack ?? null) : cur.learnerTrack;
-    const nextColor =
-      typeof patch.avatarColor === 'string' && patch.avatarColor
-        ? patch.avatarColor
-        : cur.avatarColor;
+    const nextDisplayName = safePatch.displayName ?? cur.displayName;
+    const nextBio = safePatch.bio !== undefined ? safePatch.bio : cur.bio;
+    // Server-authoritative stats: NEVER overwritten by PUT /api/db/profile!
+    const nextElo = cur.eloRating;
+    const nextTier = tierForElo(nextElo);
+    const nextXp = cur.xp;
+    const nextStreak = cur.streak;
+    const nextLicenseKey = cur.licenseKey;
+    const nextOnboarding = cur.onboardingCompleted;
+    const nextTrack = cur.learnerTrack;
+    const nextColor = safePatch.avatarColor ?? cur.avatarColor;
 
     const merged = {
       ...cur,
-      ...patch,
+      ...safePatch,
       id: row.id,
       username: nextUsername,
       publicCode: row.public_code,
@@ -672,141 +898,161 @@ export function createCloudflareD1Service(d1) {
     return rowToUserProfile(updated);
   }
 
-  async function syncLocalUser(rawProfile = {}) {
+  async function applyProgressAction(userId, actionPayload = {}) {
     await ensureReady();
-    const id = String(rawProfile?.id ?? '').trim();
-    if (!id) throw new Error('Thiếu mã định danh tài khoản cần đồng bộ.');
-
-    const existingRow = await d1.prepare('SELECT * FROM users WHERE id = ? LIMIT 1').bind(id).first();
-    if (existingRow) {
-      const existing = rowToUserProfile(existingRow);
-      const mergedLessons = Array.from(
-        new Set([
-          ...(existing.completedLessonIds ?? []),
-          ...(Array.isArray(rawProfile.completedLessonIds) ? rawProfile.completedLessonIds : []),
-        ]),
-      );
-      const mergedBosses = Array.from(
-        new Set([
-          ...(existing.completedBossStageIds ?? []),
-          ...(Array.isArray(rawProfile.completedBossStageIds)
-            ? rawProfile.completedBossStageIds
-            : []),
-        ]),
-      );
-      const mergedUnlocked = Array.from(
-        new Set([
-          ...(existing.unlockedStageIds ?? ['stage-0']),
-          ...(Array.isArray(rawProfile.unlockedStageIds) ? rawProfile.unlockedStageIds : []),
-        ]),
-      );
-      const updated = await updateUserProfile(id, {
-        onboardingCompleted: Boolean(existing.onboardingCompleted || rawProfile.onboardingCompleted),
-        learnerTrack: existing.learnerTrack ?? rawProfile.learnerTrack ?? null,
-        eloRating: existing.onboardingCompleted
-          ? existing.eloRating
-          : Number.isFinite(rawProfile.eloRating)
-            ? rawProfile.eloRating
-            : existing.eloRating,
-        xp: Math.max(Number(existing.xp) || 0, Number(rawProfile.xp) || 0),
-        streak: Math.max(Number(existing.streak) || 1, Number(rawProfile.streak) || 1),
-        recommendedStageId:
-          existing.recommendedStageId || rawProfile.recommendedStageId || 'stage-0',
-        unlockedStageIds: mergedUnlocked,
-        completedLessonIds: mergedLessons,
-        completedBossStageIds: mergedBosses,
-      });
-      const token = await createSession(id);
-      return { token, user: updated };
+    const row = await d1
+      .prepare('SELECT * FROM users WHERE id = ? LIMIT 1')
+      .bind(String(userId))
+      .first();
+    if (!row || isRevokedTestAccountId(row.id)) {
+      throw new Error('Không tìm thấy hồ sơ người dùng.');
+    }
+    const cur = rowToUserProfile(row);
+    const progPatch = computeServerProgressionPatch(cur, actionPayload);
+    if (!progPatch || Object.keys(progPatch).length === 0) {
+      return cur;
     }
 
+    const nextElo = progPatch.eloRating ?? cur.eloRating;
+    const nextTier = progPatch.tier ?? tierForElo(nextElo);
+    const nextXp = progPatch.xp ?? cur.xp;
+    const nextStreak = progPatch.streak ?? cur.streak;
+    const nextOnboarding =
+      progPatch.onboardingCompleted !== undefined
+        ? progPatch.onboardingCompleted
+        : cur.onboardingCompleted;
+    const nextTrack =
+      progPatch.learnerTrack !== undefined ? progPatch.learnerTrack : cur.learnerTrack;
+
+    const merged = {
+      ...cur,
+      ...progPatch,
+      id: row.id,
+      username: row.username,
+      publicCode: row.public_code,
+      displayName: row.display_name,
+      bio: row.bio ?? '',
+      provider: row.provider,
+      avatarColor: row.avatar_color,
+      eloRating: nextElo,
+      tier: nextTier,
+      xp: nextXp,
+      streak: nextStreak,
+      isPro: true,
+      licenseKey: row.license_key ?? null,
+      onboardingCompleted: nextOnboarding,
+      learnerTrack: nextTrack,
+      termsAcceptedAt: row.terms_accepted_at ?? null,
+      privacyAcceptedAt: row.privacy_accepted_at ?? null,
+      consentVersion: row.consent_version ?? null,
+      createdAt: row.created_at,
+    };
+
+    await d1
+      .prepare(
+        `UPDATE users SET elo_rating = ?, tier = ?, xp = ?, streak = ?, onboarding_completed = ?, learner_track = ?, profile_json = ?, updated_at = ? WHERE id = ?`,
+      )
+      .bind(
+        nextElo,
+        nextTier,
+        nextXp,
+        nextStreak,
+        nextOnboarding ? 1 : 0,
+        nextTrack,
+        JSON.stringify(merged),
+        new Date().toISOString(),
+        row.id,
+      )
+      .run();
+
+    const updated = await d1.prepare('SELECT * FROM users WHERE id = ?').bind(row.id).first();
+    return rowToUserProfile(updated);
+  }
+
+  async function syncLocalUser(rawProfile = {}, authenticatedUserId = null, rateLimitBeforeCreate = null) {
+    await ensureReady();
+    const requestedId = String(rawProfile?.id ?? '').trim().slice(0, 64);
+
+    if (requestedId) {
+      const existingRow = await d1
+        .prepare('SELECT * FROM users WHERE id = ? LIMIT 1')
+        .bind(requestedId)
+        .first();
+      if (existingRow) {
+        // CRITICAL: If ID already exists in DB, MUST have valid Bearer token for that exact user (else 403 with ZERO D1 writes!)
+        if (!authenticatedUserId || authenticatedUserId !== existingRow.id) {
+          const err = new Error('Không có quyền đồng bộ tài khoản hiện có mà không xác thực phiên.');
+          err.statusCode = 403;
+          throw err;
+        }
+        const existing = rowToUserProfile(existingRow);
+        const updated = await updateUserProfile(existing.id, rawProfile);
+        return { token: null, user: updated };
+      }
+    }
+
+    if (authenticatedUserId) {
+      const ownRow = await d1
+        .prepare('SELECT * FROM users WHERE id = ? LIMIT 1')
+        .bind(authenticatedUserId)
+        .first();
+      if (ownRow) {
+        const updated = await updateUserProfile(ownRow.id, rawProfile);
+        return { token: null, user: updated };
+      }
+    }
+
+    if (typeof rateLimitBeforeCreate === 'function') {
+      await rateLimitBeforeCreate();
+    }
+
+    // Create brand-new guest/quick account ONLY with server-generated ID, random DC-XXXXXX, & zeroed initial stats!
+    const provider = rawProfile?.provider === 'guest' ? 'guest' : 'quick';
+    const id = `quick_${Date.now()}_${randomHex(8)}`;
     const nowIso = new Date().toISOString();
-    const provider = ['password', 'google', 'facebook', 'quick', 'guest'].includes(
-      rawProfile.provider,
-    )
-      ? rawProfile.provider
-      : 'quick';
-    const displayName = String(rawProfile.displayName ?? '').trim() || 'Kỳ Thủ DuckChess';
-
-    let username = '';
-    const candUsername = String(rawProfile.username ?? '')
-      .trim()
-      .replace(/^@+/, '')
-      .toLowerCase();
-    if (USERNAME_RE.test(candUsername)) {
-      const taken = await d1
-        .prepare('SELECT 1 AS ok FROM users WHERE username = ? LIMIT 1')
-        .bind(candUsername)
-        .first();
-      if (!taken) username = candUsername;
-    }
-    if (!username) {
-      username = await generateUniqueUsername(displayName);
-    }
-
-    let publicCode = '';
-    const candCode = String(rawProfile.publicCode ?? '').trim().toUpperCase();
-    if (/^DC-\d{6}$/.test(candCode)) {
-      const taken = await d1
-        .prepare('SELECT 1 AS ok FROM users WHERE public_code = ? LIMIT 1')
-        .bind(candCode)
-        .first();
-      if (!taken) publicCode = candCode;
-    }
-    if (!publicCode) {
-      publicCode = await generateUniquePublicCode();
-    }
+    const displayName = sanitizePlainText(rawProfile.displayName, 32) || 'Kỳ Thủ DuckChess';
+    const username = await generateUniqueUsername(displayName);
+    const publicCode = await generateUniquePublicCode();
 
     const avatarColor =
-      typeof rawProfile.avatarColor === 'string' && rawProfile.avatarColor
-        ? rawProfile.avatarColor
+      typeof rawProfile.avatarColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(rawProfile.avatarColor.trim())
+        ? rawProfile.avatarColor.trim().toLowerCase()
         : AVATAR_COLORS[randomInt(0, AVATAR_COLORS.length)];
-    const eloRating = Number.isFinite(rawProfile.eloRating)
-      ? Math.max(100, Math.round(rawProfile.eloRating))
-      : 400;
-    const tier = VALID_TIERS.has(rawProfile.tier) ? rawProfile.tier : tierForElo(eloRating);
-    const xp = Number.isFinite(rawProfile.xp) ? Math.max(0, Math.round(rawProfile.xp)) : 0;
-    const streak = Number.isFinite(rawProfile.streak)
-      ? Math.max(1, Math.round(rawProfile.streak))
-      : 1;
-    const onboardingCompleted = Boolean(rawProfile.onboardingCompleted);
-    const learnerTrack = rawProfile.learnerTrack ?? null;
-    const bio = String(rawProfile.bio ?? '').trim().slice(0, 240);
-    const createdAt =
-      typeof rawProfile.createdAt === 'string' && rawProfile.createdAt
-        ? rawProfile.createdAt
-        : nowIso;
-    const termsAcceptedAt =
-      typeof rawProfile.termsAcceptedAt === 'string' && rawProfile.termsAcceptedAt
-        ? rawProfile.termsAcceptedAt
-        : nowIso;
-    const privacyAcceptedAt =
-      typeof rawProfile.privacyAcceptedAt === 'string' && rawProfile.privacyAcceptedAt
-        ? rawProfile.privacyAcceptedAt
-        : nowIso;
-    const consentVersion = rawProfile.consentVersion || CONSENT_VERSION_VN;
+    const eloRating = 400;
+    const tier = 'beginner';
+    const xp = 0;
+    const streak = 1;
+    const onboardingCompleted = false;
+    const learnerTrack = null;
+    const bio = sanitizePlainText(rawProfile.bio, 200);
+    const createdAt = nowIso;
+    const termsAcceptedAt = nowIso;
+    const privacyAcceptedAt = nowIso;
+    const consentVersion = CONSENT_VERSION_VN;
 
+    const baseJson = buildBaseProfileJson({
+      id,
+      username,
+      publicCode,
+      bio,
+      displayName,
+      provider,
+      avatarColor,
+      eloRating,
+      tier,
+      xp,
+      streak,
+      onboardingCompleted,
+      learnerTrack,
+      termsAcceptedAt,
+      privacyAcceptedAt,
+      consentVersion,
+      createdAt,
+    });
+    const safeExtra = sanitizeAllowedProfilePatch(baseJson, rawProfile);
     const fullProfile = {
-      ...buildBaseProfileJson({
-        id,
-        username,
-        publicCode,
-        bio,
-        displayName,
-        provider,
-        avatarColor,
-        eloRating,
-        tier,
-        xp,
-        streak,
-        onboardingCompleted,
-        learnerTrack,
-        termsAcceptedAt,
-        privacyAcceptedAt,
-        consentVersion,
-        createdAt,
-      }),
-      ...rawProfile,
+      ...baseJson,
+      ...safeExtra,
       id,
       username,
       publicCode,
@@ -878,13 +1124,14 @@ export function createCloudflareD1Service(d1) {
     return map;
   }
 
-  function toSummary(row, currentUserId, rel, isOnline) {
+  function toSummary(row, currentUserId, rel) {
     const relation =
       currentUserId && row.id === currentUserId
         ? { relationStatus: 'self' }
         : rel ?? { relationStatus: 'none' };
+    // SECURITY FIX: Never expose internal `row.id` OR `has_session` active session presence!
     const summary = {
-      id: row.id,
+      id: row.public_code,
       username: row.username,
       publicCode: row.public_code,
       displayName: row.display_name,
@@ -892,7 +1139,6 @@ export function createCloudflareD1Service(d1) {
       eloRating: Number(row.elo_rating),
       tier: row.tier,
       bio: row.bio || '',
-      isOnline: Boolean(isOnline || SEEDED_USER_IDS.has(row.id)),
       createdAt: row.created_at,
       relationStatus: relation.relationStatus,
     };
@@ -902,28 +1148,34 @@ export function createCloudflareD1Service(d1) {
 
   async function searchUsers(currentUserId, rawQuery) {
     await ensureReady();
-    const q = String(rawQuery ?? '')
-      .trim()
-      .replace(/^[@#]+/, '')
-      .trim();
+    const rawTrimmed = String(rawQuery ?? '').trim().replace(/^[@#]+/, '').trim();
+    if (rawTrimmed.length > 32) {
+      const err = new Error('Yêu cầu không hợp lệ.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const q = rawTrimmed;
 
-    const { results: rows = [] } = q
-      ? await d1
-          .prepare(
-            `SELECT u.*, EXISTS(SELECT 1 FROM sessions s WHERE s.user_id = u.id) AS has_session
-             FROM users u
-             WHERE u.public_code = ? OR u.id = ? OR u.username LIKE ? OR u.display_name LIKE ?
-             ORDER BY CASE WHEN u.public_code = ? OR u.username = ? THEN 0 ELSE 1 END, u.elo_rating DESC
-             LIMIT 15`,
-          )
-          .bind(q, q, `%${q}%`, `%${q}%`, q, q)
-          .all()
-      : await d1
-          .prepare(
-            `SELECT u.*, EXISTS(SELECT 1 FROM sessions s WHERE s.user_id = u.id) AS has_session
-             FROM users u ORDER BY u.created_at DESC LIMIT 15`,
-          )
-          .all();
+    // Block empty queries & wildcard-only scraping (`%`, `_`, 1-char queries)
+    const alnumCount = (q.match(/[a-zA-Z0-9]/g) || []).length;
+    if (q.length < 2 || alnumCount < 2) {
+      return [];
+    }
+
+    const escapedPrefix = `${escapeSqlLikeLiteral(q)}%`;
+    // Indexed B-Tree lookup ONLY on `public_code = ?` or `username LIKE 'prefix%'` (zero has_session leak!)
+    const { results: rows = [] } = await d1
+      .prepare(
+        `SELECT u.id, u.username, u.public_code, u.display_name, u.avatar_color, u.elo_rating, u.tier, u.bio, u.created_at
+         FROM users u
+         WHERE (u.public_code = ? OR u.username LIKE ? ESCAPE '\\')
+           AND u.id NOT LIKE 'qburn_%'
+           AND u.id NOT LIKE 'vanta_%'
+         ORDER BY CASE WHEN u.public_code = ? OR u.username = ? THEN 0 ELSE 1 END, u.elo_rating DESC
+         LIMIT 10`,
+      )
+      .bind(q.toUpperCase(), escapedPrefix, q.toUpperCase(), q.toLowerCase())
+      .all();
 
     let relMap = new Map();
     if (currentUserId && rows.length > 0) {
@@ -936,16 +1188,16 @@ export function createCloudflareD1Service(d1) {
       relMap = buildRelationMap(fRows, currentUserId);
     }
 
-    return rows.map((r) => toSummary(r, currentUserId, relMap.get(r.id), Boolean(r.has_session)));
+    return rows.map((r) => toSummary(r, currentUserId, relMap.get(r.id)));
   }
 
   async function getFriendshipOverview(currentUserId) {
     await ensureReady();
-    // Single indexed JOIN query instead of N+1 user lookups!
+    // Single indexed JOIN query — never queries `sessions` (`has_session` removed for privacy!)
     const { results: rows = [] } = await d1
       .prepare(
         `SELECT f.id AS fid, f.requester_id, f.addressee_id, f.status,
-                u.*, EXISTS(SELECT 1 FROM sessions s WHERE s.user_id = u.id) AS has_session
+                u.id, u.username, u.public_code, u.display_name, u.avatar_color, u.elo_rating, u.tier, u.bio, u.created_at
          FROM friendships f
          JOIN users u ON u.id = CASE WHEN f.requester_id = ? THEN f.addressee_id ELSE f.requester_id END
          WHERE f.requester_id = ? OR f.addressee_id = ?
@@ -961,26 +1213,14 @@ export function createCloudflareD1Service(d1) {
     for (const r of rows) {
       const fid = Number(r.fid);
       if (r.status === 'accepted') {
-        friends.push(
-          toSummary(r, currentUserId, { relationStatus: 'friends', friendshipId: fid }, Boolean(r.has_session)),
-        );
+        friends.push(toSummary(r, currentUserId, { relationStatus: 'friends', friendshipId: fid }));
       } else if (r.status === 'pending' && r.addressee_id === currentUserId) {
         incoming.push(
-          toSummary(
-            r,
-            currentUserId,
-            { relationStatus: 'incoming_pending', friendshipId: fid },
-            Boolean(r.has_session),
-          ),
+          toSummary(r, currentUserId, { relationStatus: 'incoming_pending', friendshipId: fid }),
         );
       } else if (r.status === 'pending' && r.requester_id === currentUserId) {
         outgoing.push(
-          toSummary(
-            r,
-            currentUserId,
-            { relationStatus: 'outgoing_pending', friendshipId: fid },
-            Boolean(r.has_session),
-          ),
+          toSummary(r, currentUserId, { relationStatus: 'outgoing_pending', friendshipId: fid }),
         );
       }
     }
@@ -997,10 +1237,10 @@ export function createCloudflareD1Service(d1) {
     if (!q) throw new Error('Vui lòng nhập mã kết bạn (VD: DC-100001) hoặc @username.');
 
     const target = await d1
-      .prepare('SELECT * FROM users WHERE id = ? OR public_code = ? OR username = ? LIMIT 1')
-      .bind(q, q, q)
+      .prepare('SELECT * FROM users WHERE public_code = ? OR username = ? LIMIT 1')
+      .bind(q.toUpperCase(), q.toLowerCase())
       .first();
-    if (!target) {
+    if (!target || isRevokedTestAccountId(target.id)) {
       throw new Error('Không tìm thấy kỳ thủ nào khớp với mã hoặc tên đăng nhập này.');
     }
     if (target.id === currentUserId) {
@@ -1054,10 +1294,13 @@ export function createCloudflareD1Service(d1) {
       .replace(/^[@#]+/, '')
       .trim();
     const found = await d1
-      .prepare('SELECT id FROM users WHERE id = ? OR public_code = ? OR username = ? LIMIT 1')
-      .bind(q, q, q)
+      .prepare('SELECT id FROM users WHERE public_code = ? OR username = ? LIMIT 1')
+      .bind(q.toUpperCase(), q.toLowerCase())
       .first();
-    const otherId = found?.id ?? q;
+    if (!found || isRevokedTestAccountId(found.id)) {
+      throw new Error('Không tìm thấy kỳ thủ tương ứng.');
+    }
+    const otherId = found.id;
 
     if (action === 'accept') {
       const res = await d1
@@ -1094,45 +1337,50 @@ export function createCloudflareD1Service(d1) {
 
   async function recordMatch(userId, payload = {}) {
     await ensureReady();
-    const id = String(payload.id || `match_${Date.now()}_${randomHex(3)}`);
-    const mode = ['sparring', 'boss', 'review'].includes(payload.mode) ? payload.mode : 'sparring';
-    const timeLabel = String(
-      payload.timeLabel ||
-        (mode === 'sparring' ? 'Đấu Bot' : mode === 'boss' ? 'Đấu Trùm' : 'Phân tích'),
-    );
-    const whiteElo = Number.isFinite(payload.whiteElo) ? Math.round(payload.whiteElo) : null;
-    const blackElo = Number.isFinite(payload.blackElo) ? Math.round(payload.blackElo) : null;
-    const accuracy = Number.isFinite(payload.accuracy) ? Number(payload.accuracy) : null;
-    const movesCount = Number.isFinite(payload.movesCount)
-      ? Math.max(0, Math.round(payload.movesCount))
-      : 0;
-    const outcome = ['win', 'loss', 'draw'].includes(payload.outcome) ? payload.outcome : 'draw';
-    const playedAt = String(payload.playedAt || new Date().toISOString());
+    const ownerId = String(userId || '').trim();
+    if (!ownerId) throw new Error('Chưa xác thực người dùng để lưu ván đấu.');
+    const clean = sanitizeIncomingMatchPayload(ownerId, payload, randomHex(4));
 
+    // SECURITY FIX: Use ownership-guarded UPSERT (`WHERE matches.user_id = excluded.user_id`)
+    // instead of `INSERT OR REPLACE` so no user can EVER overwrite or delete another user's match!
     await d1
       .prepare(
-        `INSERT OR REPLACE INTO matches (id, user_id, mode, time_label, white_name, black_name, white_elo, black_elo, player_side, result, outcome, accuracy, moves_count, pgn, played_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO matches (id, user_id, mode, time_label, white_name, black_name, white_elo, black_elo, player_side, result, outcome, accuracy, moves_count, pgn, played_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           time_label = excluded.time_label,
+           accuracy = COALESCE(excluded.accuracy, matches.accuracy),
+           pgn = excluded.pgn
+         WHERE matches.user_id = excluded.user_id`,
       )
       .bind(
-        id,
-        String(userId),
-        mode,
-        timeLabel,
-        String(payload.whiteName || 'Trắng').trim(),
-        String(payload.blackName || 'Đen').trim(),
-        whiteElo,
-        blackElo,
-        payload.playerSide === 'b' ? 'b' : 'w',
-        String(payload.result || '*'),
-        outcome,
-        accuracy,
-        movesCount,
-        String(payload.pgn ?? ''),
-        playedAt,
+        clean.id,
+        ownerId,
+        clean.mode,
+        clean.timeLabel,
+        clean.whiteName,
+        clean.blackName,
+        clean.whiteElo,
+        clean.blackElo,
+        clean.playerSide,
+        clean.result,
+        clean.outcome,
+        clean.accuracy,
+        clean.movesCount,
+        clean.pgn,
+        clean.playedAt,
       )
       .run();
 
-    const saved = await d1.prepare('SELECT * FROM matches WHERE id = ?').bind(id).first();
+    const saved = await d1
+      .prepare('SELECT * FROM matches WHERE id = ? AND user_id = ? LIMIT 1')
+      .bind(clean.id, ownerId)
+      .first();
+    if (!saved) {
+      const err = new Error('Không thể ghi đè ván đấu không thuộc quyền sở hữu của bạn.');
+      err.statusCode = 403;
+      throw err;
+    }
     return rowToMatchRecord(saved);
   }
 
@@ -1146,21 +1394,192 @@ export function createCloudflareD1Service(d1) {
     return rows.map(rowToMatchRecord);
   }
 
+  async function getVoiceUnlocksForUser(userId) {
+    await ensureReady();
+    const uid = String(userId || '').trim();
+    if (!uid) return [];
+    const { results = [] } = await d1
+      .prepare('SELECT voice_id, redeemed_at FROM voice_pack_redemptions WHERE user_id = ?')
+      .bind(uid)
+      .all();
+    return results.map((r) => ({
+      voiceId: r.voice_id,
+      redeemedAt: r.redeemed_at,
+    }));
+  }
+
+  async function getVoiceUnlockForUser(userId, voiceId = 'mahiru') {
+    await ensureReady();
+    const uid = String(userId || '').trim();
+    const vid = String(voiceId || 'mahiru').trim();
+    if (!uid) return { unlocked: false, redeemedAt: null };
+    const row = await d1
+      .prepare(
+        'SELECT code_hash, redeemed_at FROM voice_pack_redemptions WHERE user_id = ? AND voice_id = ? LIMIT 1',
+      )
+      .bind(uid, vid)
+      .first();
+    return {
+      unlocked: Boolean(row),
+      redeemedAt: row?.redeemed_at ?? null,
+    };
+  }
+
+  async function redeemVoiceInviteCode(userId, codeHash, voiceId = 'mahiru') {
+    await ensureReady();
+    const uid = String(userId || '').trim();
+    const hash = String(codeHash || '').trim().toLowerCase();
+    const vid = voiceId === 'aatrox' ? 'aatrox' : voiceId === 'dopamine' ? 'dopamine' : 'mahiru';
+    const voiceLabelVi =
+      vid === 'aatrox'
+        ? 'Quỷ Kiếm Aatrox'
+        : vid === 'dopamine'
+          ? 'Full Thanh Đôpamine'
+          : 'Trợ Lý Mahiru';
+    if (!uid || hash.length !== 64) {
+      const err = new Error('Thông tin tài khoản hoặc mã nội bộ không hợp lệ.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const byCode = await d1
+      .prepare(
+        'SELECT user_id, voice_id, redeemed_at FROM voice_pack_redemptions WHERE code_hash = ? LIMIT 1',
+      )
+      .bind(hash)
+      .first();
+    if (byCode) {
+      if (byCode.user_id !== uid) {
+        const err = new Error(
+          'Mã nội bộ này đã được sử dụng cho một tài khoản khác (mỗi mã chỉ dùng 1 lần duy nhất).',
+        );
+        err.statusCode = 403;
+        throw err;
+      }
+      return {
+        status: 'already_bound_to_this_account',
+        voiceId: vid,
+        redeemedAt: byCode.redeemed_at,
+        messageVi: `Đã khôi phục gói giọng ${voiceLabelVi} gắn với tài khoản của bạn!`,
+      };
+    }
+
+    const byUserAndVoice = await d1
+      .prepare(
+        'SELECT code_hash, redeemed_at FROM voice_pack_redemptions WHERE user_id = ? AND voice_id = ? LIMIT 1',
+      )
+      .bind(uid, vid)
+      .first();
+    if (byUserAndVoice) {
+      return {
+        status: 'account_already_unlocked_code_preserved',
+        voiceId: vid,
+        redeemedAt: byUserAndVoice.redeemed_at,
+        messageVi: `Tài khoản của bạn đã mở khóa ${voiceLabelVi} từ trước — mã mới bạn vừa nhập chưa bị tiêu thụ và vẫn còn nguyên hiệu lực cho người khác.`,
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    await d1
+      .prepare(
+        'INSERT OR IGNORE INTO voice_pack_redemptions (code_hash, voice_id, user_id, redeemed_at) VALUES (?, ?, ?, ?)',
+      )
+      .bind(hash, vid, uid, nowIso)
+      .run();
+
+    const verifyOwner = await d1
+      .prepare('SELECT user_id, redeemed_at FROM voice_pack_redemptions WHERE code_hash = ? LIMIT 1')
+      .bind(hash)
+      .first();
+    if (!verifyOwner || verifyOwner.user_id !== uid) {
+      const err = new Error(
+        'Mã nội bộ này đã được sử dụng cho một tài khoản khác (mỗi mã chỉ dùng 1 lần duy nhất).',
+      );
+      err.statusCode = 403;
+      throw err;
+    }
+
+    return {
+      status: 'redeemed',
+      voiceId: vid,
+      redeemedAt: verifyOwner.redeemed_at,
+      messageVi: `Đã kích hoạt ${voiceLabelVi} thành công! Mã này đã được gắn vĩnh viễn cho riêng tài khoản của bạn.`,
+    };
+  }
+
+  /**
+   * Quota-aware scheduled cleanup for pentester (`vanta_%`) & spam (`qburn_%`) test accounts.
+   * Deletes `vanta_%` immediately and purges `qburn_%` in bounded batches (~15% of daily D1 free-tier write budget)
+   * so active players always retain 85%+ of daily write capacity.
+   */
+  async function purgeTestAndSpamAccountsBatch(batchLimit = 2500) {
+    await ensureReady();
+    const safeBatch = Math.max(100, Math.min(5000, Number(batchLimit) || 2500));
+    const now = Date.now();
+
+    // 1. Delete white-hat PoC account(s) `vanta_%`
+    await d1.batch([
+      d1.prepare("DELETE FROM sessions WHERE user_id LIKE 'vanta_%'"),
+      d1.prepare("DELETE FROM matches WHERE user_id LIKE 'vanta_%'"),
+      d1.prepare(
+        "DELETE FROM friendships WHERE requester_id LIKE 'vanta_%' OR addressee_id LIKE 'vanta_%'",
+      ),
+      d1.prepare("DELETE FROM users WHERE id LIKE 'vanta_%' OR username LIKE 'vanta%'"),
+      d1.prepare('DELETE FROM rate_limit_buckets WHERE reset_at < ?').bind(now),
+    ]);
+
+    // 2. Check if any `qburn_%` quota-burn rows remain before issuing bounded batch deletes
+    const hasQburn = await d1
+      .prepare("SELECT 1 AS ok FROM users WHERE id LIKE 'qburn_%' LIMIT 1")
+      .first();
+    if (!hasQburn) {
+      return { cleaned: true, qburnRemaining: false };
+    }
+
+    await d1
+      .prepare(
+        `DELETE FROM sessions WHERE token IN (
+           SELECT token FROM sessions WHERE user_id LIKE 'qburn_%' LIMIT ?
+         )`,
+      )
+      .bind(safeBatch)
+      .run();
+
+    await d1
+      .prepare(
+        `DELETE FROM users WHERE id IN (
+           SELECT id FROM users WHERE id LIKE 'qburn_%' LIMIT ?
+         )`,
+      )
+      .bind(safeBatch)
+      .run();
+
+    return { cleaned: true, qburnRemaining: true };
+  }
+
   return {
     ensureReady,
     registerAccount,
     loginAccount,
     oauthOrQuickLogin,
+    changePassword,
+    revokeAllSessions,
     syncLocalUser,
     logoutSession,
     getUserBySessionToken,
     getUserById,
     updateUserProfile,
+    applyProgressAction,
     searchUsers,
     getFriendshipOverview,
     sendFriendRequest,
     respondFriendRequest,
     recordMatch,
     listMatches,
+    checkDistributedRateLimit,
+    purgeTestAndSpamAccountsBatch,
+    getVoiceUnlocksForUser,
+    getVoiceUnlockForUser,
+    redeemVoiceInviteCode,
   };
 }

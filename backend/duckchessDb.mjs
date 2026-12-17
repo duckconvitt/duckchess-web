@@ -2,6 +2,16 @@ import { createRequire } from 'node:module';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  computeServerProgressionPatch,
+  escapeSqlLikeLiteral,
+  isValidSessionTokenFormat,
+  MAX_SESSIONS_PER_USER,
+  sanitizeAllowedProfilePatch,
+  sanitizeIncomingMatchPayload,
+  sanitizePlainText,
+  SESSION_MAX_AGE_MS,
+} from '../cloudflare/securityGuard.mjs';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
 
@@ -65,7 +75,7 @@ function buildBaseProfileJson(p) {
     provider: p.provider, avatarColor: p.avatarColor, onboardingCompleted: Boolean(p.onboardingCompleted),
     learnerTrack: p.learnerTrack ?? null, eloRating: p.eloRating, tier: p.tier, xp: p.xp ?? 0, streak: p.streak ?? 1,
     isPro: Boolean(p.isPro), licenseKey: p.licenseKey ?? null, voiceEnabled: true, voiceVolume: 0.85,
-    voiceMuted: false, voiceGender: 'female', voiceRate: 1.3, recommendedStageId: 'stage-0', unlockedStageIds: ['stage-0'],
+    voiceMuted: false, voiceGender: p.voiceGender ?? 'female', voiceRate: p.voiceRate ?? 1.3, recommendedStageId: 'stage-0', unlockedStageIds: ['stage-0'],
     completedLessonIds: [], completedBossStageIds: [], lastSkillScores: null, termsAcceptedAt: p.termsAcceptedAt ?? null,
     privacyAcceptedAt: p.privacyAcceptedAt ?? null, consentVersion: p.consentVersion ?? null, createdAt: p.createdAt,
   };
@@ -109,9 +119,13 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TEXT NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS matches (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, mode TEXT NOT NULL, time_label TEXT NOT NULL, white_name TEXT NOT NULL, black_name TEXT NOT NULL, white_elo INTEGER, black_elo INTEGER, player_side TEXT NOT NULL, result TEXT NOT NULL, outcome TEXT NOT NULL, accuracy REAL, moves_count INTEGER NOT NULL, pgn TEXT NOT NULL, played_at TEXT NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS friendships (id INTEGER PRIMARY KEY AUTOINCREMENT, requester_id TEXT NOT NULL, addressee_id TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(requester_id, addressee_id), FOREIGN KEY (requester_id) REFERENCES users(id) ON DELETE CASCADE, FOREIGN KEY (addressee_id) REFERENCES users(id) ON DELETE CASCADE);
+    CREATE TABLE IF NOT EXISTS voice_code_redemptions (code_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE, redeemed_at TEXT NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE);
+    CREATE TABLE IF NOT EXISTS voice_pack_redemptions (code_hash TEXT PRIMARY KEY, voice_id TEXT NOT NULL, user_id TEXT NOT NULL, redeemed_at TEXT NOT NULL, UNIQUE(user_id, voice_id), FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE);
     CREATE INDEX IF NOT EXISTS idx_matches_user_played ON matches(user_id, played_at DESC);
     CREATE INDEX IF NOT EXISTS idx_friendships_req ON friendships(requester_id);
     CREATE INDEX IF NOT EXISTS idx_friendships_addr ON friendships(addressee_id);
+    CREATE INDEX IF NOT EXISTS idx_voice_redemptions_user ON voice_code_redemptions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_voice_pack_redemptions_user ON voice_pack_redemptions(user_id);
   `);
   const insertUserStmt = db.prepare('INSERT INTO users (id, username, public_code, password_hash, display_name, bio, provider, avatar_color, elo_rating, tier, xp, streak, is_pro, license_key, onboarding_completed, learner_track, profile_json, terms_accepted_at, privacy_accepted_at, consent_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
 
@@ -144,6 +158,11 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
   function createSession(userId) {
     const token = crypto.randomBytes(32).toString('hex');
     db.prepare('INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)').run(token, userId, new Date().toISOString());
+    db.prepare(
+      `DELETE FROM sessions WHERE user_id = ? AND token NOT IN (
+         SELECT token FROM sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT ?
+       )`,
+    ).run(userId, userId, MAX_SESSIONS_PER_USER);
     return token;
   }
 
@@ -161,46 +180,124 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     assertLegalConsent(payload);
     const username = normalizeAndValidateUsername(payload.username);
     const password = String(payload.password ?? '');
-    if (password.length < 6) throw new Error('Mật khẩu phải có ít nhất 6 ký tự.');
-    const displayName = String(payload.displayName ?? '').trim() || username;
+    if (password.length < 6 || password.length > 128) throw new Error('Mật khẩu phải từ 6 đến 128 ký tự.');
+    const displayName = sanitizePlainText(payload.displayName, 32) || username;
     if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) throw new Error('Tên đăng nhập này đã tồn tại. Vui lòng chọn tên đăng nhập khác.');
-    const id = `user_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const id = `user_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`;
     const user = insertNewUser({ id, username, passwordHash: hashPassword(password), displayName, provider: 'password', consentVersion: payload.consentVersion });
     return { token: createSession(user.id), user };
   }
 
   function loginAccount(payload = {}) {
-    const rawId = String(payload.identifier ?? '').trim().replace(/^[@#]+/, '').trim();
+    const rawId = String(payload.identifier ?? '').trim().replace(/^[@#]+/, '').trim().slice(0, 48);
     const password = String(payload.password ?? '');
     if (!rawId || !password) throw new Error('Vui lòng nhập đầy đủ tài khoản và mật khẩu.');
+    if (password.length > 128) {
+      const err = new Error('Tài khoản hoặc mật khẩu không chính xác.');
+      err.statusCode = 401;
+      throw err;
+    }
     const row = db.prepare('SELECT * FROM users WHERE username = ? OR public_code = ?').get(rawId, rawId);
-    if (!row || !row.password_hash || !verifyPassword(password, row.password_hash)) throw new Error('Tài khoản hoặc mật khẩu không chính xác.');
+    if (!row || !row.password_hash || !verifyPassword(password, row.password_hash)) {
+      const err = new Error('Tài khoản hoặc mật khẩu không chính xác.');
+      err.statusCode = 401;
+      throw err;
+    }
     return { token: createSession(row.id), user: rowToUserProfile(row) };
   }
 
   function oauthOrQuickLogin(payload = {}) {
-    const provider = ['google', 'facebook', 'quick', 'guest'].includes(payload.provider) ? payload.provider : 'quick';
     if (payload.existingUserId) {
-      const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(String(payload.existingUserId));
-      if (existing) return { token: createSession(existing.id), user: rowToUserProfile(existing) };
+      const err = new Error('Không được phép đăng nhập tài khoản hiện có mà không xác thực mật khẩu.');
+      err.statusCode = 403;
+      throw err;
     }
+    if (payload.provider === 'google' || payload.provider === 'facebook') {
+      const err = new Error(
+        'Đăng nhập Google/Facebook chưa được kích hoạt. Vui lòng đăng nhập bằng Tài khoản & Mật khẩu hoặc Khách trải nghiệm.',
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+    const provider = payload.provider === 'guest' ? 'guest' : 'quick';
     assertLegalConsent(payload);
-    const defaultName = provider === 'google' ? 'Học viên Google' : provider === 'facebook' ? 'Học viên Facebook' : provider === 'guest' ? 'Khách Trải Nghiệm' : 'Kỳ Thủ Mới';
-    const displayName = String(payload.displayName ?? '').trim() || defaultName;
-    const id = `${provider}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const defaultName = provider === 'guest' ? 'Khách Trải Nghiệm' : 'Kỳ Thủ Mới';
+    const displayName = sanitizePlainText(payload.displayName, 32) || defaultName;
+    const id = `${provider}_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`;
     const user = insertNewUser({ id, username: generateUniqueUsername(displayName), passwordHash: null, displayName, provider, consentVersion: payload.consentVersion });
     return { token: createSession(user.id), user };
   }
 
+  function changePassword(userId, payload = {}) {
+    const row = db.prepare('SELECT * FROM users WHERE id = ?').get(String(userId || ''));
+    if (!row) {
+      const err = new Error('Không tìm thấy tài khoản người dùng.');
+      err.statusCode = 404;
+      throw err;
+    }
+    if (SEEDED_USER_IDS.has(row.id)) {
+      const err = new Error('Không thể đổi mật khẩu tài khoản mẫu hệ thống.');
+      err.statusCode = 403;
+      throw err;
+    }
+    const newPassword = String(payload.newPassword ?? '');
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      throw new Error('Mật khẩu mới phải từ 6 đến 128 ký tự.');
+    }
+    if (row.password_hash) {
+      const currentPassword = String(payload.currentPassword ?? '');
+      if (!currentPassword || currentPassword.length > 128 || !verifyPassword(currentPassword, row.password_hash)) {
+        const err = new Error('Mật khẩu hiện tại không chính xác.');
+        err.statusCode = 403;
+        throw err;
+      }
+    }
+    const nextHash = hashPassword(newPassword);
+    const nowIso = new Date().toISOString();
+    const upgradedProfile = { ...rowToUserProfile(row), provider: 'password' };
+    db.prepare("UPDATE users SET password_hash = ?, provider = 'password', profile_json = ?, updated_at = ? WHERE id = ?").run(
+      nextHash,
+      JSON.stringify(upgradedProfile),
+      nowIso,
+      row.id,
+    );
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.id);
+    const freshToken = createSession(row.id);
+    return {
+      token: freshToken,
+      user: rowToUserProfile(db.prepare('SELECT * FROM users WHERE id = ?').get(row.id)),
+      revokedAllOldSessions: true,
+    };
+  }
+
+  function revokeAllSessions(userId, options = {}) {
+    const uid = String(userId || '').trim();
+    if (!uid) throw new Error('Thiếu định danh tài khoản.');
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(uid);
+    if (options?.rotateCurrent === true) {
+      return { ok: true, token: createSession(uid) };
+    }
+    return { ok: true, token: null };
+  }
+
   function logoutSession(token) {
-    if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(String(token));
+    if (isValidSessionTokenFormat(token)) db.prepare('DELETE FROM sessions WHERE token = ?').run(token.trim());
     return { ok: true };
   }
 
   function getUserBySessionToken(token) {
-    if (!token) return null;
-    const row = db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?').get(String(token));
-    return row ? rowToUserProfile(row) : null;
+    if (!isValidSessionTokenFormat(token)) return null;
+    const cleanToken = token.trim();
+    const row = db
+      .prepare('SELECT u.*, s.created_at AS session_created_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?')
+      .get(cleanToken);
+    if (!row) return null;
+    const createdMs = Date.parse(String(row.session_created_at || ''));
+    if (Number.isFinite(createdMs) && Date.now() - createdMs > SESSION_MAX_AGE_MS) {
+      db.prepare('DELETE FROM sessions WHERE token = ?').run(cleanToken);
+      return null;
+    }
+    return rowToUserProfile(row);
   }
 
   function getUserById(userId) {
@@ -209,101 +306,80 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     return row ? rowToUserProfile(row) : null;
   }
 
-  function syncLocalUser(rawProfile = {}) {
-    const id = String(rawProfile?.id ?? '').trim();
-    if (!id) throw new Error('Thiếu mã định danh tài khoản cần đồng bộ.');
+  function syncLocalUser(rawProfile = {}, authenticatedUserId = null) {
+    const requestedId = String(rawProfile?.id ?? '').trim().slice(0, 64);
 
-    const existingRow = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
-    if (existingRow) {
-      const existing = rowToUserProfile(existingRow);
-      const mergedLessons = Array.from(
-        new Set([...(existing.completedLessonIds ?? []), ...(Array.isArray(rawProfile.completedLessonIds) ? rawProfile.completedLessonIds : [])]),
-      );
-      const mergedBosses = Array.from(
-        new Set([...(existing.completedBossStageIds ?? []), ...(Array.isArray(rawProfile.completedBossStageIds) ? rawProfile.completedBossStageIds : [])]),
-      );
-      const mergedUnlocked = Array.from(
-        new Set([...(existing.unlockedStageIds ?? ['stage-0']), ...(Array.isArray(rawProfile.unlockedStageIds) ? rawProfile.unlockedStageIds : [])]),
-      );
-      const updated = updateUserProfile(id, {
-        onboardingCompleted: Boolean(existing.onboardingCompleted || rawProfile.onboardingCompleted),
-        learnerTrack: existing.learnerTrack ?? rawProfile.learnerTrack ?? null,
-        eloRating: existing.onboardingCompleted ? existing.eloRating : (Number.isFinite(rawProfile.eloRating) ? rawProfile.eloRating : existing.eloRating),
-        xp: Math.max(Number(existing.xp) || 0, Number(rawProfile.xp) || 0),
-        streak: Math.max(Number(existing.streak) || 1, Number(rawProfile.streak) || 1),
-        isPro: Boolean(existing.isPro || rawProfile.isPro),
-        licenseKey: existing.licenseKey ?? rawProfile.licenseKey ?? null,
-        recommendedStageId: existing.recommendedStageId || rawProfile.recommendedStageId || 'stage-0',
-        unlockedStageIds: mergedUnlocked,
-        completedLessonIds: mergedLessons,
-        completedBossStageIds: mergedBosses,
-      });
-      return { token: createSession(id), user: updated };
+    if (requestedId) {
+      const existingRow = db.prepare('SELECT * FROM users WHERE id = ?').get(requestedId);
+      if (existingRow) {
+        if (!authenticatedUserId || authenticatedUserId !== existingRow.id) {
+          const err = new Error('Không có quyền đồng bộ tài khoản hiện có mà không xác thực phiên.');
+          err.statusCode = 403;
+          throw err;
+        }
+        const updated = updateUserProfile(existingRow.id, rawProfile);
+        return { token: null, user: updated };
+      }
     }
 
+    if (authenticatedUserId) {
+      const ownRow = db.prepare('SELECT * FROM users WHERE id = ?').get(authenticatedUserId);
+      if (ownRow) {
+        const updated = updateUserProfile(ownRow.id, rawProfile);
+        return { token: null, user: updated };
+      }
+    }
+
+    const provider = rawProfile?.provider === 'guest' ? 'guest' : 'quick';
+    const id = `quick_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`;
     const nowIso = new Date().toISOString();
-    const provider = ['password', 'google', 'facebook', 'quick', 'guest'].includes(rawProfile.provider)
-      ? rawProfile.provider
-      : 'quick';
-    const displayName = String(rawProfile.displayName ?? '').trim() || 'Kỳ Thủ DuckChess';
-
-    let username = '';
-    const candidateUsername = String(rawProfile.username ?? '').trim().replace(/^@+/, '').toLowerCase();
-    if (USERNAME_RE.test(candidateUsername) && !db.prepare('SELECT 1 FROM users WHERE username = ?').get(candidateUsername)) {
-      username = candidateUsername;
-    } else {
-      username = generateUniqueUsername(displayName);
-    }
-
-    let publicCode = '';
-    const candidateCode = String(rawProfile.publicCode ?? '').trim().toUpperCase();
-    if (/^DC-\d{6}$/.test(candidateCode) && !db.prepare('SELECT 1 FROM users WHERE public_code = ?').get(candidateCode)) {
-      publicCode = candidateCode;
-    } else {
-      publicCode = generateUniquePublicCode();
-    }
+    const displayName = sanitizePlainText(rawProfile.displayName, 32) || 'Kỳ Thủ DuckChess';
+    const username = generateUniqueUsername(displayName);
+    const publicCode = generateUniquePublicCode();
 
     const avatarColor =
-      typeof rawProfile.avatarColor === 'string' && rawProfile.avatarColor
-        ? rawProfile.avatarColor
+      typeof rawProfile.avatarColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(rawProfile.avatarColor.trim())
+        ? rawProfile.avatarColor.trim().toLowerCase()
         : AVATAR_COLORS[crypto.randomInt(0, AVATAR_COLORS.length)];
-    const eloRating = Number.isFinite(rawProfile.eloRating) ? Math.max(100, Math.round(rawProfile.eloRating)) : 400;
-    const tier = VALID_TIERS.has(rawProfile.tier) ? rawProfile.tier : tierForElo(eloRating);
-    const xp = Number.isFinite(rawProfile.xp) ? Math.max(0, Math.round(rawProfile.xp)) : 0;
-    const streak = Number.isFinite(rawProfile.streak) ? Math.max(1, Math.round(rawProfile.streak)) : 1;
-    const isPro = Boolean(rawProfile.isPro);
-    const licenseKey = rawProfile.licenseKey ? String(rawProfile.licenseKey) : null;
-    const onboardingCompleted = Boolean(rawProfile.onboardingCompleted);
-    const learnerTrack = rawProfile.learnerTrack ?? null;
-    const bio = String(rawProfile.bio ?? '').trim().slice(0, 240);
-    const createdAt = typeof rawProfile.createdAt === 'string' && rawProfile.createdAt ? rawProfile.createdAt : nowIso;
-    const termsAcceptedAt = typeof rawProfile.termsAcceptedAt === 'string' && rawProfile.termsAcceptedAt ? rawProfile.termsAcceptedAt : nowIso;
-    const privacyAcceptedAt = typeof rawProfile.privacyAcceptedAt === 'string' && rawProfile.privacyAcceptedAt ? rawProfile.privacyAcceptedAt : nowIso;
-    const consentVersion = rawProfile.consentVersion || CONSENT_VERSION_VN;
+    const eloRating = 400;
+    const tier = 'beginner';
+    const xp = 0;
+    const streak = 1;
+    const isPro = true;
+    const licenseKey = null;
+    const onboardingCompleted = false;
+    const learnerTrack = null;
+    const bio = sanitizePlainText(rawProfile.bio, 200);
+    const createdAt = nowIso;
+    const termsAcceptedAt = nowIso;
+    const privacyAcceptedAt = nowIso;
+    const consentVersion = CONSENT_VERSION_VN;
 
+    const baseJson = buildBaseProfileJson({
+      id,
+      username,
+      publicCode,
+      bio,
+      displayName,
+      provider,
+      avatarColor,
+      eloRating,
+      tier,
+      xp,
+      streak,
+      isPro,
+      licenseKey,
+      onboardingCompleted,
+      learnerTrack,
+      termsAcceptedAt,
+      privacyAcceptedAt,
+      consentVersion,
+      createdAt,
+    });
+    const safeExtra = sanitizeAllowedProfilePatch(baseJson, rawProfile);
     const fullProfile = {
-      ...buildBaseProfileJson({
-        id,
-        username,
-        publicCode,
-        bio,
-        displayName,
-        provider,
-        avatarColor,
-        eloRating,
-        tier,
-        xp,
-        streak,
-        isPro,
-        licenseKey,
-        onboardingCompleted,
-        learnerTrack,
-        termsAcceptedAt,
-        privacyAcceptedAt,
-        consentVersion,
-        createdAt,
-      }),
-      ...rawProfile,
+      ...baseJson,
+      ...safeExtra,
       id,
       username,
       publicCode,
@@ -358,27 +434,37 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     const row = db.prepare('SELECT * FROM users WHERE id = ?').get(String(userId));
     if (!row) throw new Error('Không tìm thấy hồ sơ người dùng.');
     const cur = rowToUserProfile(row);
+    const safePatch = sanitizeAllowedProfilePatch(cur, patch);
     let nextUsername = cur.username;
     if (patch.username !== undefined && String(patch.username).trim() !== '') {
       const cand = normalizeAndValidateUsername(patch.username);
       if (cand !== cur.username.toLowerCase()) {
+        if (row.password_hash) {
+          const curPwd = String(patch.currentPassword ?? '');
+          if (!curPwd || curPwd.length > 128 || !verifyPassword(curPwd, row.password_hash)) {
+            const err = new Error('Vui lòng nhập đúng mật khẩu hiện tại để xác nhận đổi tên đăng nhập (@username).');
+            err.statusCode = 403;
+            throw err;
+          }
+        }
         if (db.prepare('SELECT 1 FROM users WHERE username = ? AND id != ?').get(cand, row.id)) throw new Error('Tên đăng nhập này đã có người sử dụng.');
         nextUsername = cand;
       }
     }
-    const nextDisplayName = patch.displayName !== undefined ? String(patch.displayName).trim() || cur.displayName : cur.displayName;
-    const nextBio = patch.bio !== undefined ? String(patch.bio).trim().slice(0, 240) : cur.bio;
-    const nextElo = Number.isFinite(patch.eloRating) ? Math.max(100, Math.round(patch.eloRating)) : cur.eloRating;
-    const nextTier = VALID_TIERS.has(patch.tier) ? patch.tier : tierForElo(nextElo);
-    const nextXp = Number.isFinite(patch.xp) ? Math.max(0, Math.round(patch.xp)) : cur.xp;
-    const nextStreak = Number.isFinite(patch.streak) ? Math.max(0, Math.round(patch.streak)) : cur.streak;
-    const nextIsPro = typeof patch.isPro === 'boolean' ? patch.isPro : cur.isPro;
-    const nextLicenseKey = patch.licenseKey !== undefined ? (patch.licenseKey ? String(patch.licenseKey) : null) : cur.licenseKey;
-    const nextOnboarding = typeof patch.onboardingCompleted === 'boolean' ? patch.onboardingCompleted : cur.onboardingCompleted;
-    const nextTrack = patch.learnerTrack !== undefined ? (patch.learnerTrack ?? null) : cur.learnerTrack;
-    const nextColor = typeof patch.avatarColor === 'string' && patch.avatarColor ? patch.avatarColor : cur.avatarColor;
+    const nextDisplayName = safePatch.displayName ?? cur.displayName;
+    const nextBio = safePatch.bio !== undefined ? safePatch.bio : cur.bio;
+    // Server-authoritative stats: NEVER overwritten by PUT /api/db/profile!
+    const nextElo = cur.eloRating;
+    const nextTier = tierForElo(nextElo);
+    const nextXp = cur.xp;
+    const nextStreak = cur.streak;
+    const nextIsPro = true;
+    const nextLicenseKey = cur.licenseKey;
+    const nextOnboarding = cur.onboardingCompleted;
+    const nextTrack = cur.learnerTrack;
+    const nextColor = safePatch.avatarColor ?? cur.avatarColor;
     const merged = {
-      ...cur, ...patch, id: row.id, username: nextUsername, publicCode: row.public_code, displayName: nextDisplayName,
+      ...cur, ...safePatch, id: row.id, username: nextUsername, publicCode: row.public_code, displayName: nextDisplayName,
       bio: nextBio, provider: row.provider, avatarColor: nextColor, eloRating: nextElo, tier: nextTier,
       xp: nextXp, streak: nextStreak, isPro: nextIsPro, licenseKey: nextLicenseKey, onboardingCompleted: nextOnboarding,
       learnerTrack: nextTrack, termsAcceptedAt: row.terms_accepted_at ?? null, privacyAcceptedAt: row.privacy_accepted_at ?? null,
@@ -389,6 +475,63 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
         xp = ?, streak = ?, is_pro = ?, license_key = ?, onboarding_completed = ?, learner_track = ?,
         profile_json = ?, updated_at = ? WHERE id = ?
     `).run(nextUsername, nextDisplayName, nextBio, nextColor, nextElo, nextTier, nextXp, nextStreak, nextIsPro ? 1 : 0, nextLicenseKey, nextOnboarding ? 1 : 0, nextTrack, JSON.stringify(merged), new Date().toISOString(), row.id);
+    return rowToUserProfile(db.prepare('SELECT * FROM users WHERE id = ?').get(row.id));
+  }
+
+  function applyProgressAction(userId, actionPayload = {}) {
+    const row = db.prepare('SELECT * FROM users WHERE id = ?').get(String(userId));
+    if (!row) throw new Error('Không tìm thấy hồ sơ người dùng.');
+    const cur = rowToUserProfile(row);
+    const progPatch = computeServerProgressionPatch(cur, actionPayload);
+    if (!progPatch || Object.keys(progPatch).length === 0) return cur;
+
+    const nextElo = progPatch.eloRating ?? cur.eloRating;
+    const nextTier = progPatch.tier ?? tierForElo(nextElo);
+    const nextXp = progPatch.xp ?? cur.xp;
+    const nextStreak = progPatch.streak ?? cur.streak;
+    const nextOnboarding =
+      progPatch.onboardingCompleted !== undefined
+        ? progPatch.onboardingCompleted
+        : cur.onboardingCompleted;
+    const nextTrack =
+      progPatch.learnerTrack !== undefined ? progPatch.learnerTrack : cur.learnerTrack;
+
+    const merged = {
+      ...cur,
+      ...progPatch,
+      id: row.id,
+      username: row.username,
+      publicCode: row.public_code,
+      displayName: row.display_name,
+      bio: row.bio ?? '',
+      provider: row.provider,
+      avatarColor: row.avatar_color,
+      eloRating: nextElo,
+      tier: nextTier,
+      xp: nextXp,
+      streak: nextStreak,
+      isPro: true,
+      licenseKey: row.license_key ?? null,
+      onboardingCompleted: nextOnboarding,
+      learnerTrack: nextTrack,
+      termsAcceptedAt: row.terms_accepted_at ?? null,
+      privacyAcceptedAt: row.privacy_accepted_at ?? null,
+      consentVersion: row.consent_version ?? null,
+      createdAt: row.created_at,
+    };
+    db.prepare(
+      'UPDATE users SET elo_rating = ?, tier = ?, xp = ?, streak = ?, onboarding_completed = ?, learner_track = ?, profile_json = ?, updated_at = ? WHERE id = ?',
+    ).run(
+      nextElo,
+      nextTier,
+      nextXp,
+      nextStreak,
+      nextOnboarding ? 1 : 0,
+      nextTrack,
+      JSON.stringify(merged),
+      new Date().toISOString(),
+      row.id,
+    );
     return rowToUserProfile(db.prepare('SELECT * FROM users WHERE id = ?').get(row.id));
   }
 
@@ -407,21 +550,29 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
 
   function toFriendSummary(row, currentUserId, overrideRel) {
     const rel = overrideRel ?? getRelation(currentUserId, row.id);
-    const hasSession = Boolean(db.prepare('SELECT 1 FROM sessions WHERE user_id = ? LIMIT 1').get(row.id));
     const summary = {
-      id: row.id, username: row.username, publicCode: row.public_code, displayName: row.display_name,
+      id: row.public_code, username: row.username, publicCode: row.public_code, displayName: row.display_name,
       avatarColor: row.avatar_color, eloRating: Number(row.elo_rating), tier: row.tier, bio: row.bio || '',
-      isOnline: hasSession || SEEDED_USER_IDS.has(row.id), createdAt: row.created_at, relationStatus: rel.relationStatus,
+      createdAt: row.created_at, relationStatus: rel.relationStatus,
     };
     if (rel.friendshipId !== undefined) summary.friendshipId = rel.friendshipId;
     return summary;
   }
 
   function searchUsers(currentUserId, rawQuery) {
-    const q = String(rawQuery ?? '').trim().replace(/^[@#]+/, '').trim();
-    const rows = q
-      ? db.prepare('SELECT * FROM users WHERE public_code = ? OR id = ? OR username LIKE ? OR display_name LIKE ? ORDER BY CASE WHEN public_code = ? OR username = ? THEN 0 ELSE 1 END, elo_rating DESC LIMIT 15').all(q, q, `%${q}%`, `%${q}%`, q, q)
-      : db.prepare('SELECT * FROM users ORDER BY created_at DESC LIMIT 15').all();
+    const rawTrimmed = String(rawQuery ?? '').trim().replace(/^[@#]+/, '').trim();
+    if (rawTrimmed.length > 32) {
+      const err = new Error('Yêu cầu không hợp lệ.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const q = rawTrimmed;
+    const alnumCount = (q.match(/[a-zA-Z0-9]/g) || []).length;
+    if (q.length < 2 || alnumCount < 2) return [];
+    const escapedPrefix = `${escapeSqlLikeLiteral(q)}%`;
+    const rows = db
+      .prepare("SELECT * FROM users WHERE public_code = ? OR username LIKE ? ESCAPE '\\' ORDER BY CASE WHEN public_code = ? OR username = ? THEN 0 ELSE 1 END, elo_rating DESC LIMIT 10")
+      .all(q.toUpperCase(), escapedPrefix, q.toUpperCase(), q.toLowerCase());
     return rows.map((r) => toFriendSummary(r, currentUserId));
   }
 
@@ -443,7 +594,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
   function sendFriendRequest(currentUserId, targetQuery) {
     const q = String(targetQuery ?? '').trim().replace(/^[@#]+/, '').trim();
     if (!q) throw new Error('Vui lòng nhập mã kết bạn (VD: DC-100001) hoặc @username.');
-    const target = db.prepare('SELECT * FROM users WHERE id = ? OR public_code = ? OR username = ?').get(q, q, q);
+    const target = db.prepare('SELECT * FROM users WHERE public_code = ? OR username = ?').get(q.toUpperCase(), q.toLowerCase());
     if (!target) throw new Error('Không tìm thấy kỳ thủ nào khớp với mã hoặc tên đăng nhập này.');
     if (target.id === currentUserId) throw new Error('Bạn không thể tự kết bạn với chính mình.');
     const existing = db.prepare('SELECT * FROM friendships WHERE (requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?)').all(currentUserId, target.id, target.id, currentUserId);
@@ -460,7 +611,9 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
 
   function respondFriendRequest(currentUserId, targetUserId, action) {
     const q = String(targetUserId ?? '').trim().replace(/^[@#]+/, '').trim();
-    const otherId = db.prepare('SELECT id FROM users WHERE id = ? OR public_code = ? OR username = ?').get(q, q, q)?.id ?? q;
+    const found = db.prepare('SELECT id FROM users WHERE public_code = ? OR username = ?').get(q.toUpperCase(), q.toLowerCase());
+    if (!found) throw new Error('Không tìm thấy kỳ thủ tương ứng.');
+    const otherId = found.id;
     if (action === 'accept') {
       const res = db.prepare("UPDATE friendships SET status = 'accepted' WHERE requester_id = ? AND addressee_id = ? AND status = 'pending'").run(otherId, currentUserId);
       if (!res.changes) throw new Error('Không tìm thấy lời mời kết bạn đang chờ chấp nhận.');
@@ -474,19 +627,26 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
   }
 
   function recordMatch(userId, payload = {}) {
-    const id = String(payload.id || `match_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`);
-    const mode = ['sparring', 'boss', 'review'].includes(payload.mode) ? payload.mode : 'sparring';
-    const timeLabel = String(payload.timeLabel || (mode === 'sparring' ? 'Đấu Bot' : mode === 'boss' ? 'Đấu Trùm' : 'Phân tích'));
-    const whiteElo = Number.isFinite(payload.whiteElo) ? Math.round(payload.whiteElo) : null;
-    const blackElo = Number.isFinite(payload.blackElo) ? Math.round(payload.blackElo) : null;
-    const accuracy = Number.isFinite(payload.accuracy) ? Number(payload.accuracy) : null;
-    const movesCount = Number.isFinite(payload.movesCount) ? Math.max(0, Math.round(payload.movesCount)) : 0;
-    const outcome = ['win', 'loss', 'draw'].includes(payload.outcome) ? payload.outcome : 'draw';
+    const ownerId = String(userId || '').trim();
+    if (!ownerId) throw new Error('Chưa xác thực người dùng để lưu ván đấu.');
+    const clean = sanitizeIncomingMatchPayload(ownerId, payload, crypto.randomBytes(4).toString('hex'));
     db.prepare(`
-      INSERT OR REPLACE INTO matches (id, user_id, mode, time_label, white_name, black_name, white_elo, black_elo,
-        player_side, result, outcome, accuracy, moves_count, pgn, played_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, String(userId), mode, timeLabel, String(payload.whiteName || 'Trắng').trim(), String(payload.blackName || 'Đen').trim(), whiteElo, blackElo, payload.playerSide === 'b' ? 'b' : 'w', String(payload.result || '*'), outcome, accuracy, movesCount, String(payload.pgn ?? ''), String(payload.playedAt || new Date().toISOString()));
-    return rowToMatchRecord(db.prepare('SELECT * FROM matches WHERE id = ?').get(id));
+      INSERT INTO matches (id, user_id, mode, time_label, white_name, black_name, white_elo, black_elo,
+        player_side, result, outcome, accuracy, moves_count, pgn, played_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        time_label = excluded.time_label,
+        accuracy = COALESCE(excluded.accuracy, matches.accuracy),
+        pgn = excluded.pgn
+      WHERE matches.user_id = excluded.user_id
+    `).run(clean.id, ownerId, clean.mode, clean.timeLabel, clean.whiteName, clean.blackName, clean.whiteElo, clean.blackElo, clean.playerSide, clean.result, clean.outcome, clean.accuracy, clean.movesCount, clean.pgn, clean.playedAt);
+    const saved = db.prepare('SELECT * FROM matches WHERE id = ? AND user_id = ?').get(clean.id, ownerId);
+    if (!saved) {
+      const err = new Error('Không thể ghi đè ván đấu không thuộc quyền sở hữu của bạn.');
+      err.statusCode = 403;
+      throw err;
+    }
+    return rowToMatchRecord(saved);
   }
 
   function listMatches(userId, limit = 50) {
@@ -494,10 +654,110 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     return db.prepare('SELECT * FROM matches WHERE user_id = ? ORDER BY played_at DESC, rowid DESC LIMIT ?').all(String(userId), safeLimit).map(rowToMatchRecord);
   }
 
+  function getVoiceUnlocksForUser(userId) {
+    const uid = String(userId || '').trim();
+    if (!uid) return [];
+    return db
+      .prepare('SELECT voice_id, redeemed_at FROM voice_pack_redemptions WHERE user_id = ?')
+      .all(uid)
+      .map((r) => ({ voiceId: r.voice_id, redeemedAt: r.redeemed_at }));
+  }
+
+  function getVoiceUnlockForUser(userId, voiceId = 'mahiru') {
+    const uid = String(userId || '').trim();
+    const vid = String(voiceId || 'mahiru').trim();
+    if (!uid) return { unlocked: false, redeemedAt: null };
+    const row = db
+      .prepare(
+        'SELECT code_hash, redeemed_at FROM voice_pack_redemptions WHERE user_id = ? AND voice_id = ? LIMIT 1',
+      )
+      .get(uid, vid);
+    return {
+      unlocked: Boolean(row),
+      redeemedAt: row?.redeemed_at ?? null,
+    };
+  }
+
+  function redeemVoiceInviteCode(userId, codeHash, voiceId = 'mahiru') {
+    const uid = String(userId || '').trim();
+    const hash = String(codeHash || '').trim().toLowerCase();
+    const vid = voiceId === 'aatrox' ? 'aatrox' : voiceId === 'dopamine' ? 'dopamine' : 'mahiru';
+    const voiceLabelVi =
+      vid === 'aatrox'
+        ? 'Quỷ Kiếm Aatrox'
+        : vid === 'dopamine'
+          ? 'Full Thanh Đôpamine'
+          : 'Trợ Lý Mahiru';
+    if (!uid || hash.length !== 64) {
+      const err = new Error('Thông tin tài khoản hoặc mã nội bộ không hợp lệ.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const byCode = db
+      .prepare(
+        'SELECT user_id, voice_id, redeemed_at FROM voice_pack_redemptions WHERE code_hash = ? LIMIT 1',
+      )
+      .get(hash);
+    if (byCode) {
+      if (byCode.user_id !== uid) {
+        const err = new Error(
+          'Mã nội bộ này đã được sử dụng cho một tài khoản khác (mỗi mã chỉ dùng 1 lần duy nhất).',
+        );
+        err.statusCode = 403;
+        throw err;
+      }
+      return {
+        status: 'already_bound_to_this_account',
+        voiceId: vid,
+        redeemedAt: byCode.redeemed_at,
+        messageVi: `Đã khôi phục gói giọng ${voiceLabelVi} gắn với tài khoản của bạn!`,
+      };
+    }
+
+    const byUserAndVoice = db
+      .prepare(
+        'SELECT code_hash, redeemed_at FROM voice_pack_redemptions WHERE user_id = ? AND voice_id = ? LIMIT 1',
+      )
+      .get(uid, vid);
+    if (byUserAndVoice) {
+      return {
+        status: 'account_already_unlocked_code_preserved',
+        voiceId: vid,
+        redeemedAt: byUserAndVoice.redeemed_at,
+        messageVi: `Tài khoản của bạn đã mở khóa ${voiceLabelVi} từ trước — mã mới bạn vừa nhập chưa bị tiêu thụ và vẫn còn nguyên hiệu lực cho người khác.`,
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    db.prepare(
+      'INSERT OR IGNORE INTO voice_pack_redemptions (code_hash, voice_id, user_id, redeemed_at) VALUES (?, ?, ?, ?)',
+    ).run(hash, vid, uid, nowIso);
+
+    const verifyOwner = db
+      .prepare('SELECT user_id, redeemed_at FROM voice_pack_redemptions WHERE code_hash = ? LIMIT 1')
+      .get(hash);
+    if (!verifyOwner || verifyOwner.user_id !== uid) {
+      const err = new Error(
+        'Mã nội bộ này đã được sử dụng cho một tài khoản khác (mỗi mã chỉ dùng 1 lần duy nhất).',
+      );
+      err.statusCode = 403;
+      throw err;
+    }
+
+    return {
+      status: 'redeemed',
+      voiceId: vid,
+      redeemedAt: verifyOwner.redeemed_at,
+      messageVi: `Đã kích hoạt ${voiceLabelVi} thành công! Mã này đã được gắn vĩnh viễn cho riêng tài khoản của bạn.`,
+    };
+  }
+
   return {
-    db, close: () => db.close(), registerAccount, loginAccount, oauthOrQuickLogin, logoutSession,
-    getUserBySessionToken, getUserById, syncLocalUser, updateUserProfile, searchUsers, sendFriendRequest,
+    db, close: () => db.close(), registerAccount, loginAccount, oauthOrQuickLogin, changePassword, revokeAllSessions, logoutSession,
+    getUserBySessionToken, getUserById, syncLocalUser, updateUserProfile, applyProgressAction, searchUsers, sendFriendRequest,
     respondFriendRequest, getFriendshipOverview, recordMatch, listMatches,
+    getVoiceUnlocksForUser, getVoiceUnlockForUser, redeemVoiceInviteCode,
   };
 }
 

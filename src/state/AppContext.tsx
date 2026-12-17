@@ -8,16 +8,20 @@ import React, {
   useState,
 } from 'react';
 import {
+  apiApplyServerProgress,
+  apiChangePassword,
   apiFetchCurrentUser,
   apiLoginAccount,
   apiLoginOAuthOrQuick,
   apiLogoutSession,
   apiRecordMatch,
   apiRegisterAccount,
+  apiRevokeAllSessions,
   apiSyncLocalAccountSession,
   apiSyncUserProfile,
   apiUpdateAccountMeta,
-  getStoredSessionToken,
+  clearAllClientSessionStorage,
+  hasActiveSessionAuth,
   type CreateMatchPayload,
   type LoginPayload,
   type RegisterPayload,
@@ -26,10 +30,9 @@ import {
   CONSENT_VERSION_VN,
   getTierByElo,
   STORAGE_KEYS,
-  VALID_PRO_KEYS,
 } from '@/shared/constants';
+import { syncSpeechPreferences } from '@/utils/speech';
 import type {
-  AuthProviderType,
   BoardThemeId,
   EloPlacementResult,
   UserProfile,
@@ -50,14 +53,23 @@ interface AppContextValue {
   voiceMuted: boolean;
   voiceGender: VoiceGender;
   voiceRate: number;
+  internalVoiceCode: string | null;
+  voiceGrants: { mahiru: string | null; dopamine: string | null; aatrox: string | null };
+  isMahiruUnlocked: boolean;
+  isDopamineUnlocked: boolean;
+  isAatroxUnlocked: boolean;
   setVoiceVolume: (volume: number) => void;
   toggleVoiceMute: () => void;
   setVoiceGender: (gender: VoiceGender) => void;
   setVoiceRate: (rate: number) => void;
+  unlockInternalVoice: (
+    rawCode: string,
+  ) => Promise<{ ok: boolean; voiceId?: 'mahiru' | 'dopamine' | 'aatrox'; messageVi: string }>;
+  lockInternalVoice: (voiceId?: 'mahiru' | 'dopamine' | 'aatrox') => void;
   registerWithPassword: (payload: RegisterPayload) => Promise<void>;
   loginWithPassword: (payload: LoginPayload) => Promise<void>;
   loginWithProvider: (
-    provider: 'google' | 'facebook' | 'guest',
+    provider: 'guest',
     consent?: ConsentFlags,
   ) => Promise<void>;
   registerQuickAccount: (displayName: string, consent?: ConsentFlags) => Promise<void>;
@@ -65,7 +77,13 @@ interface AppContextValue {
     displayName?: string;
     bio?: string;
     username?: string;
+    currentPassword?: string;
   }) => Promise<void>;
+  changeAccountPassword: (params: {
+    currentPassword?: string;
+    newPassword: string;
+  }) => Promise<string>;
+  revokeOtherSessions: (keepCurrent?: boolean) => Promise<string>;
   recordCompletedMatch: (match: CreateMatchPayload) => Promise<void>;
   matchHistoryVersion: number;
   logout: () => void;
@@ -80,9 +98,16 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
-const AVATAR_COLORS = ['#10b981', '#0ea5e9', '#f59e0b', '#a855f7', '#ec4899'];
 const DEFAULT_VOICE_RATE = 1.3;
 const RATE_MIGRATION_KEY = 'chesstutor_rate_migrated_v23';
+const DEVICE_HIDE_PREFIX = 'duckchess_voice_hidden_';
+
+function normalizeVoiceGender(v?: string): VoiceGender {
+  if (v === 'mahiru' || v === 'dopamine' || v === 'aatrox' || v === 'male' || v === 'female') {
+    return v;
+  }
+  return 'female';
+}
 
 function clampVolume(v: number): number {
   if (!Number.isFinite(v)) return 0.85;
@@ -105,17 +130,17 @@ function slugifyUsername(name: string, fallbackSuffix: string): string {
   return base.length >= 3 ? `${base}_${fallbackSuffix}` : `kythu_${fallbackSuffix}`;
 }
 
-function generatePublicCode(): string {
-  const num = Math.floor(100000 + Math.random() * 900000);
-  return `DC-${num}`;
-}
-
-function normalizeUserProfile(raw: UserProfile, migrateLegacyRate = false): UserProfile {
+function normalizeUserProfile(
+  raw: UserProfile,
+  migrateLegacyRate = false,
+): UserProfile {
   const voiceMuted =
     typeof raw.voiceMuted === 'boolean' ? raw.voiceMuted : !raw.voiceEnabled;
-  let rate = raw.voiceRate ?? DEFAULT_VOICE_RATE;
-  if (migrateLegacyRate && Math.abs(rate - 1.2) < 0.01) {
-    rate = DEFAULT_VOICE_RATE;
+  const gender = normalizeVoiceGender(raw.voiceGender);
+  const isCustomVoice = gender === 'mahiru' || gender === 'dopamine' || gender === 'aatrox';
+  let rate = raw.voiceRate ?? (isCustomVoice ? 1.0 : DEFAULT_VOICE_RATE);
+  if (migrateLegacyRate && !isCustomVoice && Math.abs(rate - 1.2) < 0.01) {
+    rate = 1.3;
   }
   const suffix = raw.id.replace(/[^0-9]/g, '').slice(-4) || '1024';
   return {
@@ -123,10 +148,11 @@ function normalizeUserProfile(raw: UserProfile, migrateLegacyRate = false): User
     username: raw.username || slugifyUsername(raw.displayName || 'kythu', suffix),
     publicCode: raw.publicCode || `DC-${(raw.id.replace(/[^0-9]/g, '') + '104829').slice(0, 6)}`,
     bio: raw.bio ?? '',
+    isPro: true,
     voiceEnabled: !voiceMuted,
     voiceVolume: clampVolume(raw.voiceVolume ?? 0.85),
     voiceMuted,
-    voiceGender: raw.voiceGender === 'male' ? 'male' : 'female',
+    voiceGender: gender,
     voiceRate: clampRate(rate),
     completedBossStageIds: raw.completedBossStageIds ?? [],
   };
@@ -148,50 +174,6 @@ function writeUsersMap(map: Record<string, UserProfile>): void {
   } catch {
     // Ignore quota errors
   }
-}
-
-function createFreshProfile(params: {
-  id: string;
-  displayName: string;
-  provider: AuthProviderType;
-  username?: string;
-  termsAcceptedAt?: string;
-  privacyAcceptedAt?: string;
-}): UserProfile {
-  const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
-  const nowIso = new Date().toISOString();
-  const suffix = String(Date.now()).slice(-4);
-  return {
-    id: params.id,
-    username: params.username || slugifyUsername(params.displayName, suffix),
-    publicCode: generatePublicCode(),
-    bio: '',
-    displayName: params.displayName,
-    provider: params.provider,
-    avatarColor: color,
-    onboardingCompleted: false,
-    learnerTrack: null,
-    eloRating: 400,
-    tier: 'beginner',
-    xp: 0,
-    streak: 1,
-    isPro: false,
-    licenseKey: null,
-    voiceEnabled: true,
-    voiceVolume: 0.85,
-    voiceMuted: false,
-    voiceGender: 'female',
-    voiceRate: DEFAULT_VOICE_RATE,
-    recommendedStageId: 'stage-0',
-    unlockedStageIds: ['stage-0'],
-    completedLessonIds: [],
-    completedBossStageIds: [],
-    lastSkillScores: null,
-    termsAcceptedAt: params.termsAcceptedAt ?? nowIso,
-    privacyAcceptedAt: params.privacyAcceptedAt ?? nowIso,
-    consentVersion: CONSENT_VERSION_VN,
-    createdAt: nowIso,
-  };
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
@@ -217,6 +199,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [authLoading, setAuthLoading] = useState<boolean>(false);
   const [matchHistoryVersion, setMatchHistoryVersion] = useState<number>(0);
 
+  // Unlocked internal voice flags live strictly in React memory (grants are stored in HttpOnly cookies)
+  const [unlockedVoices, setUnlockedVoices] = useState<{
+    mahiru: boolean;
+    dopamine: boolean;
+    aatrox: boolean;
+  }>({
+    mahiru: false,
+    dopamine: false,
+    aatrox: false,
+  });
+
   const [user, setUser] = useState<UserProfile | null>(() => {
     try {
       const currentId = localStorage.getItem(STORAGE_KEYS.CURRENT_USER_ID);
@@ -230,6 +223,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return null;
     }
   });
+
+  const isMahiruUnlocked = Boolean(user && unlockedVoices.mahiru);
+  const isDopamineUnlocked = Boolean(user && unlockedVoices.dopamine);
+  const isAatroxUnlocked = Boolean(user && unlockedVoices.aatrox);
+
+  const voiceGrants = useMemo(
+    () => ({
+      mahiru: isMahiruUnlocked ? 'cookie-bound' : null,
+      dopamine: isDopamineUnlocked ? 'cookie-bound' : null,
+      aatrox: isAatroxUnlocked ? 'cookie-bound' : null,
+    }),
+    [isAatroxUnlocked, isDopamineUnlocked, isMahiruUnlocked],
+  );
+  const internalVoiceCode = voiceGrants.mahiru;
 
   const userRef = useRef<UserProfile | null>(user);
   userRef.current = user;
@@ -262,34 +269,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const voiceVolume = clampVolume(user ? (user.voiceVolume ?? 0.85) : anonVoice.volume);
   const voiceMuted = user ? (user.voiceMuted ?? !user.voiceEnabled) : anonVoice.muted;
-  const voiceGender: VoiceGender = user
-    ? user.voiceGender === 'male'
-      ? 'male'
-      : 'female'
+  const rawVoiceGender: VoiceGender = user
+    ? normalizeVoiceGender(user.voiceGender)
     : anonVoice.gender;
-  const voiceRate = clampRate(user ? (user.voiceRate ?? DEFAULT_VOICE_RATE) : anonVoice.rate);
+  const isSelectedCustomLocked =
+    (rawVoiceGender === 'mahiru' && !isMahiruUnlocked) ||
+    (rawVoiceGender === 'dopamine' && !isDopamineUnlocked) ||
+    (rawVoiceGender === 'aatrox' && !isAatroxUnlocked);
+  const voiceGender: VoiceGender = isSelectedCustomLocked ? 'female' : rawVoiceGender;
+  const voiceRate = clampRate(
+    user
+      ? isSelectedCustomLocked
+        ? DEFAULT_VOICE_RATE
+        : (user.voiceRate ?? DEFAULT_VOICE_RATE)
+      : anonVoice.rate,
+  );
 
   const persistUserLocalOnly = useCallback((next: UserProfile | null) => {
     const normalized = next ? normalizeUserProfile(next) : null;
+    userRef.current = normalized;
     setUser(normalized);
     try {
       if (!normalized) {
         localStorage.removeItem(STORAGE_KEYS.CURRENT_USER_ID);
         return;
       }
-      const map = readUsersMap();
-      map[normalized.id] = normalized;
-      writeUsersMap(map);
+      // Keep ONLY the active user in USERS_MAP so previous users' profiles never linger on shared devices
+      writeUsersMap({ [normalized.id]: normalized });
       localStorage.setItem(STORAGE_KEYS.CURRENT_USER_ID, normalized.id);
     } catch {
       // Ignore storage errors
     }
   }, []);
 
-  const persistUser = useCallback(
+  const persistUserPreferences = useCallback(
     (next: UserProfile | null) => {
       persistUserLocalOnly(next);
-      if (next && getStoredSessionToken()) {
+      if (next && hasActiveSessionAuth()) {
         void apiSyncUserProfile(normalizeUserProfile(next)).then((serverUser) => {
           if (serverUser) {
             persistUserLocalOnly(serverUser);
@@ -300,20 +316,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [persistUserLocalOnly],
   );
 
-  // Hydrate latest profile from SQLite backend, or auto-sync legacy browser account into SQLite session
+  // Hydrate latest profile from HttpOnly cookie session (`/api/db/me`), or bridge legacy guest session
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      if (getStoredSessionToken()) {
-        const remoteUser = await apiFetchCurrentUser();
-        if (!cancelled && remoteUser) {
-          persistUserLocalOnly(remoteUser);
-          return;
-        }
+      const remoteUser = await apiFetchCurrentUser();
+      if (!cancelled && remoteUser) {
+        const localCur = userRef.current;
+        const merged =
+          localCur?.id === remoteUser.id &&
+          (localCur.voiceGender === 'mahiru' ||
+            localCur.voiceGender === 'dopamine' ||
+            localCur.voiceGender === 'aatrox')
+            ? {
+                ...remoteUser,
+                voiceGender: localCur.voiceGender,
+                voiceRate: localCur.voiceRate ?? 1.0,
+              }
+            : remoteUser;
+        persistUserLocalOnly(merged);
+        return;
       }
-      // If session token is missing or expired while a local user exists, bridge them into SQLite
+
       const localProfile = userRef.current;
       if (!cancelled && localProfile) {
+        if (localProfile.provider === 'password') {
+          // Password session expired or revoked remotely -> clear stale local profile cleanly
+          clearAllClientSessionStorage();
+          persistUserLocalOnly(null);
+          return;
+        }
         const synced = await apiSyncLocalAccountSession(localProfile);
         if (!cancelled && synced?.user) {
           persistUserLocalOnly(synced.user);
@@ -325,12 +357,67 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [persistUserLocalOnly]);
 
+  // Auto-sync 1-Code-Per-Account voice unlock status (sets HttpOnly expiring grant cookies on server)
   useEffect(() => {
-    if (!user) return;
-    const map = readUsersMap();
-    map[user.id] = user;
-    writeUsersMap(map);
-  }, [user]);
+    const activeUserId = user?.id ?? null;
+    if (!activeUserId) {
+      setUnlockedVoices({ mahiru: false, dopamine: false, aatrox: false });
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const curProfile = userRef.current;
+        if (!hasActiveSessionAuth() && curProfile && curProfile.id === activeUserId && curProfile.provider !== 'password') {
+          await apiSyncLocalAccountSession(curProfile);
+        }
+        if (cancelled) return;
+
+        const res = await fetch('/api/voice/status', {
+          method: 'GET',
+          credentials: 'same-origin',
+        });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          userId?: string;
+          unlockedVoices?: string[];
+          grants?: Partial<Record<'mahiru' | 'dopamine' | 'aatrox', string>>;
+        };
+        if (cancelled || !data.ok || data.userId !== activeUserId) return;
+
+        let hideMahiru = false;
+        let hideDopamine = false;
+        let hideAatrox = false;
+        try {
+          hideMahiru = localStorage.getItem(`${DEVICE_HIDE_PREFIX}mahiru_${activeUserId}`) === '1';
+          hideDopamine =
+            localStorage.getItem(`${DEVICE_HIDE_PREFIX}dopamine_${activeUserId}`) === '1';
+          hideAatrox = localStorage.getItem(`${DEVICE_HIDE_PREFIX}aatrox_${activeUserId}`) === '1';
+        } catch {
+          // ignore
+        }
+
+        const list = Array.isArray(data.unlockedVoices) ? data.unlockedVoices : [];
+        const hasM = !hideMahiru && (list.includes('mahiru') || Boolean(data.grants?.mahiru));
+        const hasD = !hideDopamine && (list.includes('dopamine') || Boolean(data.grants?.dopamine));
+        const hasA = !hideAatrox && (list.includes('aatrox') || Boolean(data.grants?.aatrox));
+
+        setUnlockedVoices({
+          mahiru: hasM,
+          dopamine: hasD,
+          aatrox: hasA,
+        });
+      } catch {
+        // Offline
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
 
   const setVoiceVolume = useCallback(
     (rawVolume: number) => {
@@ -339,22 +426,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         lastNonZeroVolumeRef.current = vol;
       }
       const nextMuted = vol <= 0.001;
-      if (!user) {
+      const cur = userRef.current;
+      if (!cur) {
         setAnonVoice((prev) => ({ ...prev, volume: vol, muted: nextMuted }));
         return;
       }
-      persistUser({
-        ...user,
+      persistUserPreferences({
+        ...cur,
         voiceVolume: vol,
         voiceMuted: nextMuted,
         voiceEnabled: !nextMuted,
       });
     },
-    [persistUser, user],
+    [persistUserPreferences],
   );
 
   const toggleVoiceMute = useCallback(() => {
-    if (!user) {
+    const cur = userRef.current;
+    if (!cur) {
       setAnonVoice((prev) => {
         if (prev.muted || prev.volume <= 0.001) {
           const restored =
@@ -367,59 +456,180 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    const currentlyMuted = user.voiceMuted ?? !user.voiceEnabled;
-    if (currentlyMuted || (user.voiceVolume ?? 0.85) <= 0.001) {
+    const currentlyMuted = cur.voiceMuted ?? !cur.voiceEnabled;
+    if (currentlyMuted || (cur.voiceVolume ?? 0.85) <= 0.001) {
       const restored = lastNonZeroVolumeRef.current > 0.05 ? lastNonZeroVolumeRef.current : 0.85;
-      persistUser({
-        ...user,
+      persistUserPreferences({
+        ...cur,
         voiceMuted: false,
         voiceEnabled: true,
         voiceVolume: restored,
       });
     } else {
-      const currentVol = user.voiceVolume ?? 0.85;
+      const currentVol = cur.voiceVolume ?? 0.85;
       if (currentVol > 0.05) lastNonZeroVolumeRef.current = currentVol;
-      persistUser({
-        ...user,
+      persistUserPreferences({
+        ...cur,
         voiceMuted: true,
         voiceEnabled: false,
       });
     }
-  }, [persistUser, user]);
+  }, [persistUserPreferences]);
 
   const setVoiceGender = useCallback(
     (gender: VoiceGender) => {
-      if (!user) {
+      if (gender === 'mahiru' && !isMahiruUnlocked) return;
+      if (gender === 'dopamine' && !isDopamineUnlocked) return;
+      if (gender === 'aatrox' && !isAatroxUnlocked) return;
+      const cur = userRef.current;
+      if (!cur) {
         setAnonVoice((prev) => ({ ...prev, gender }));
         return;
       }
-      persistUser({
-        ...user,
+      persistUserPreferences({
+        ...cur,
         voiceGender: gender,
       });
     },
-    [persistUser, user],
+    [isAatroxUnlocked, isDopamineUnlocked, isMahiruUnlocked, persistUserPreferences],
+  );
+
+  const unlockInternalVoice = useCallback(
+    async (
+      rawCode: string,
+    ): Promise<{ ok: boolean; voiceId?: 'mahiru' | 'dopamine' | 'aatrox'; messageVi: string }> => {
+      const cleaned = rawCode.trim().toLowerCase();
+      if (!cleaned) {
+        return { ok: false, messageVi: 'Vui lòng nhập mã truy cập nội bộ.' };
+      }
+      const cur = userRef.current;
+      if (!cur) {
+        return {
+          ok: false,
+          messageVi: 'Vui lòng đăng nhập tài khoản trước khi kích hoạt mã nội bộ.',
+        };
+      }
+      if (cur.provider !== 'password') {
+        return {
+          ok: false,
+          messageVi:
+            'Vui lòng đặt mật khẩu bảo vệ tài khoản trong mục Hồ sơ (góc dưới bên trái) trước khi kích hoạt mã nội bộ dùng 1 lần, để không mất mã khi đăng xuất hoặc đổi máy.',
+        };
+      }
+      try {
+        const res = await fetch('/api/voice/unlock', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-DuckChess-Client': 'web-v1',
+          },
+          body: JSON.stringify({ code: cleaned }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          voiceId?: 'mahiru' | 'dopamine' | 'aatrox';
+          messageVi?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.ok) {
+          return {
+            ok: false,
+            messageVi: data.error || 'Mã nội bộ không hợp lệ hoặc đã được tài khoản khác sử dụng.',
+          };
+        }
+        const unlockedVoiceId: 'mahiru' | 'dopamine' | 'aatrox' =
+          data.voiceId === 'aatrox'
+            ? 'aatrox'
+            : data.voiceId === 'dopamine'
+              ? 'dopamine'
+              : 'mahiru';
+        try {
+          localStorage.removeItem(`${DEVICE_HIDE_PREFIX}${unlockedVoiceId}_${cur.id}`);
+        } catch {
+          // ignore
+        }
+        setUnlockedVoices((prev) => ({ ...prev, [unlockedVoiceId]: true }));
+        syncSpeechPreferences({
+          gender: unlockedVoiceId,
+          rate: 1.0,
+        });
+        persistUserPreferences({
+          ...cur,
+          voiceGender: unlockedVoiceId,
+          voiceRate: 1.0,
+        });
+        return {
+          ok: true,
+          voiceId: unlockedVoiceId,
+          messageVi:
+            data.messageVi ||
+            'Đã kích hoạt thành công! Mã này đã được gắn vĩnh viễn cho riêng tài khoản của bạn.',
+        };
+      } catch {
+        return {
+          ok: false,
+          messageVi: 'Không thể kết nối máy chủ để kiểm tra mã lúc này.',
+        };
+      }
+    },
+    [persistUserPreferences],
+  );
+
+  const lockInternalVoice = useCallback(
+    (targetVoiceId?: 'mahiru' | 'dopamine' | 'aatrox') => {
+      const cur = userRef.current;
+      const targets: Array<'mahiru' | 'dopamine' | 'aatrox'> = targetVoiceId
+        ? [targetVoiceId]
+        : ['mahiru', 'dopamine', 'aatrox'];
+      setUnlockedVoices((prev) => {
+        const next = { ...prev };
+        for (const vid of targets) {
+          next[vid] = false;
+          if (cur) {
+            try {
+              localStorage.setItem(`${DEVICE_HIDE_PREFIX}${vid}_${cur.id}`, '1');
+            } catch {
+              // ignore
+            }
+          }
+        }
+        return next;
+      });
+
+      if (cur && targets.includes(cur.voiceGender as 'mahiru' | 'dopamine' | 'aatrox')) {
+        syncSpeechPreferences({ gender: 'female', rate: 1.3 });
+        persistUserPreferences({
+          ...cur,
+          voiceGender: 'female',
+          voiceRate: 1.3,
+        });
+      }
+    },
+    [persistUserPreferences],
   );
 
   const setVoiceRate = useCallback(
     (rawRate: number) => {
       const rate = clampRate(rawRate);
-      if (!user) {
+      const cur = userRef.current;
+      if (!cur) {
         setAnonVoice((prev) => ({ ...prev, rate }));
         return;
       }
-      persistUser({
-        ...user,
+      persistUserPreferences({
+        ...cur,
         voiceRate: rate,
       });
     },
-    [persistUser, user],
+    [persistUserPreferences],
   );
 
   const registerWithPassword = useCallback(
     async (payload: RegisterPayload) => {
       setAuthLoading(true);
       try {
+        clearAllClientSessionStorage();
         const { user: registeredUser } = await apiRegisterAccount(payload);
         persistUserLocalOnly(registeredUser);
       } finally {
@@ -433,6 +643,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (payload: LoginPayload) => {
       setAuthLoading(true);
       try {
+        clearAllClientSessionStorage();
         const { user: loggedInUser } = await apiLoginAccount(payload);
         persistUserLocalOnly(loggedInUser);
       } finally {
@@ -444,47 +655,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const loginWithProvider = useCallback(
     async (
-      provider: 'google' | 'facebook' | 'guest',
+      provider: 'guest',
       consent: ConsentFlags = { acceptTerms: true, acceptPrivacy: true },
     ) => {
       setAuthLoading(true);
       try {
-        const map = readUsersMap();
-        const existingLocal = Object.values(map).find((u) => u.provider === provider);
-        try {
-          const { user: remoteUser } = await apiLoginOAuthOrQuick({
-            provider,
-            existingUserId: existingLocal?.id,
-            acceptTerms: consent.acceptTerms,
-            acceptPrivacy: consent.acceptPrivacy,
-            consentVersion: CONSENT_VERSION_VN,
-          });
-          persistUserLocalOnly(remoteUser);
-          return;
-        } catch (err) {
-          if (err instanceof Error && /điều khoản|dữ liệu cá nhân/i.test(err.message)) {
-            throw err;
-          }
-          // Offline fallback
-        }
-
-        if (existingLocal) {
-          persistUserLocalOnly(existingLocal);
-          return;
-        }
-        const defaultName =
-          provider === 'google'
-            ? 'Học viên Google'
-            : provider === 'facebook'
-              ? 'Học viên Facebook'
-              : 'Khách Trải Nghiệm';
-        persistUserLocalOnly(
-          createFreshProfile({
-            id: `${provider}_${Date.now()}`,
-            displayName: defaultName,
-            provider,
-          }),
-        );
+        clearAllClientSessionStorage();
+        const { user: remoteUser } = await apiLoginOAuthOrQuick({
+          provider,
+          acceptTerms: consent.acceptTerms,
+          acceptPrivacy: consent.acceptPrivacy,
+          consentVersion: CONSENT_VERSION_VN,
+        });
+        persistUserLocalOnly(remoteUser);
       } finally {
         setAuthLoading(false);
       }
@@ -499,29 +682,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ) => {
       setAuthLoading(true);
       try {
+        clearAllClientSessionStorage();
         const cleanName = displayName.trim() || 'Kỳ Thủ Mới';
-        try {
-          const { user: remoteUser } = await apiLoginOAuthOrQuick({
-            provider: 'quick',
-            displayName: cleanName,
-            acceptTerms: consent.acceptTerms,
-            acceptPrivacy: consent.acceptPrivacy,
-            consentVersion: CONSENT_VERSION_VN,
-          });
-          persistUserLocalOnly(remoteUser);
-          return;
-        } catch (err) {
-          if (err instanceof Error && /điều khoản|dữ liệu cá nhân/i.test(err.message)) {
-            throw err;
-          }
-        }
-
-        const profile = createFreshProfile({
-          id: `quick_${Date.now()}`,
-          displayName: cleanName,
+        const { user: remoteUser } = await apiLoginOAuthOrQuick({
           provider: 'quick',
+          displayName: cleanName,
+          acceptTerms: consent.acceptTerms,
+          acceptPrivacy: consent.acceptPrivacy,
+          consentVersion: CONSENT_VERSION_VN,
         });
-        persistUserLocalOnly(profile);
+        persistUserLocalOnly(remoteUser);
       } finally {
         setAuthLoading(false);
       }
@@ -530,21 +700,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateAccountMeta = useCallback(
-    async (params: { displayName?: string; bio?: string; username?: string }) => {
+    async (params: {
+      displayName?: string;
+      bio?: string;
+      username?: string;
+      currentPassword?: string;
+    }) => {
       if (!user) return;
-      if (getStoredSessionToken()) {
-        const updated = await apiUpdateAccountMeta(params);
-        persistUserLocalOnly(updated);
-        return;
-      }
-      persistUserLocalOnly({
-        ...user,
-        displayName: params.displayName?.trim() || user.displayName,
-        bio: params.bio !== undefined ? params.bio.trim() : user.bio,
-        username: params.username?.trim() || user.username,
-      });
+      const updated = await apiUpdateAccountMeta(params);
+      persistUserLocalOnly(updated);
     },
     [persistUserLocalOnly, user],
+  );
+
+  const changeAccountPassword = useCallback(
+    async (params: { currentPassword?: string; newPassword: string }): Promise<string> => {
+      const { user: updated, messageVi } = await apiChangePassword(params);
+      persistUserLocalOnly(updated);
+      return messageVi;
+    },
+    [persistUserLocalOnly],
+  );
+
+  const revokeOtherSessions = useCallback(
+    async (keepCurrent = true): Promise<string> => {
+      const { messageVi } = await apiRevokeAllSessions(keepCurrent);
+      if (!keepCurrent) {
+        clearAllClientSessionStorage();
+        persistUserLocalOnly(null);
+      }
+      return messageVi;
+    },
+    [persistUserLocalOnly],
   );
 
   const recordCompletedMatch = useCallback(
@@ -557,13 +744,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(() => {
+    clearAllClientSessionStorage();
+    setUnlockedVoices({ mahiru: false, dopamine: false, aatrox: false });
+    syncSpeechPreferences({
+      internalVoiceCode: null,
+      voiceGrants: { mahiru: null, dopamine: null, aatrox: null },
+      gender: 'female',
+      rate: 1.3,
+    });
     void apiLogoutSession();
     persistUserLocalOnly(null);
   }, [persistUserLocalOnly]);
 
   const chooseZeroBeginnerTrack = useCallback(() => {
     if (!user) return;
-    persistUser({
+    persistUserLocalOnly({
       ...user,
       onboardingCompleted: true,
       learnerTrack: 'zero',
@@ -572,7 +767,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       recommendedStageId: 'stage-0',
       unlockedStageIds: ['stage-0'],
     });
-  }, [persistUser, user]);
+    void apiApplyServerProgress({ action: 'choose_zero_track' }).then((srv) => {
+      if (srv) persistUserLocalOnly(srv);
+    });
+  }, [persistUserLocalOnly, user]);
 
   const applyEloTestResult = useCallback(
     (result: EloPlacementResult, newlyAnsweredIds?: string[]) => {
@@ -585,12 +783,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ? Array.from(new Set([...prevSeen, ...newlyAnsweredIds])).slice(-24)
         : prevSeen;
 
-      persistUser({
+      const boundedElo = Math.max(250, Math.min(1650, Math.round(result.estimatedElo)));
+      const { tier } = getTierByElo(boundedElo);
+      persistUserLocalOnly({
         ...user,
         onboardingCompleted: true,
         learnerTrack: 'tested',
-        eloRating: result.estimatedElo,
-        tier: result.tier,
+        eloRating: boundedElo,
+        tier,
         recommendedStageId: result.recommendedStageId,
         unlockedStageIds: mergedUnlocked,
         lastSkillScores: result.skillScores,
@@ -599,17 +799,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         recentEloQuestionIds: mergedSeen,
         xp: user.xp + 60,
       });
+
+      void apiApplyServerProgress({
+        action: 'complete_elo_test',
+        estimatedElo: boundedElo,
+        skillScores: result.skillScores,
+        pillarScores: result.pillarScores ?? null,
+        ratingDeviation: result.ratingDeviation,
+        recentEloQuestionIds: mergedSeen,
+      }).then((srv) => {
+        if (srv) persistUserLocalOnly(srv);
+      });
     },
-    [persistUser, user],
+    [persistUserLocalOnly, user],
   );
 
   const resetOnboardingToRetakeTest = useCallback(() => {
     if (!user) return;
-    persistUser({
+    persistUserLocalOnly({
       ...user,
       onboardingCompleted: false,
     });
-  }, [persistUser, user]);
+    void apiApplyServerProgress({ action: 'reset_onboarding' }).then((srv) => {
+      if (srv) persistUserLocalOnly(srv);
+    });
+  }, [persistUserLocalOnly, user]);
 
   const completeLesson = useCallback(
     (lessonId: string, xpReward: number, stageId: string) => {
@@ -624,7 +838,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ? user.unlockedStageIds
         : [...user.unlockedStageIds, stageId];
 
-      persistUser({
+      persistUserLocalOnly({
         ...user,
         completedLessonIds: nextCompleted,
         xp: alreadyDone ? user.xp : user.xp + xpReward,
@@ -632,8 +846,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         tier,
         unlockedStageIds: nextUnlocked,
       });
+
+      void apiApplyServerProgress({
+        action: 'complete_lesson',
+        lessonId,
+        stageId,
+      }).then((srv) => {
+        if (srv) persistUserLocalOnly(srv);
+      });
     },
-    [persistUser, user],
+    [persistUserLocalOnly, user],
   );
 
   const completeStageBoss = useCallback(
@@ -647,7 +869,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const nextUnlocked = new Set([...user.unlockedStageIds, stageId]);
       if (nextStageId) nextUnlocked.add(nextStageId);
 
-      persistUser({
+      persistUserLocalOnly({
         ...user,
         completedBossStageIds: nextBoss,
         xp: alreadyBeat ? user.xp : user.xp + xpReward,
@@ -656,32 +878,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         recommendedStageId: nextStageId ?? user.recommendedStageId,
         unlockedStageIds: Array.from(nextUnlocked),
       });
+
+      void apiApplyServerProgress({
+        action: 'complete_boss',
+        stageId,
+      }).then((srv) => {
+        if (srv) persistUserLocalOnly(srv);
+      });
     },
-    [persistUser, user],
+    [persistUserLocalOnly, user],
   );
 
   const activateProKey = useCallback(
-    (rawKey: string) => {
-      if (!user) return { ok: false, messageVi: 'Bạn cần đăng nhập trước khi kích hoạt.' };
-      const normalized = rawKey.trim().toUpperCase();
-      const matched = VALID_PRO_KEYS[normalized];
-      if (!matched) {
-        return {
-          ok: false,
-          messageVi: 'Mã Key không hợp lệ. Dùng thử: DUCKCHESS-VIP-2027',
-        };
-      }
-      persistUser({
-        ...user,
-        isPro: true,
-        licenseKey: normalized,
-      });
+    (_rawKey: string) => {
       return {
         ok: true,
-        messageVi: `Kích hoạt thành công ${matched.label} (${matched.tierName})!`,
+        messageVi: 'Toàn bộ 56 bài học và tính năng phân tích trên DuckChess hiện đang miễn phí 100%!',
       };
     },
-    [persistUser, user],
+    [],
   );
 
   const toggleVoice = useCallback(() => {
@@ -698,15 +913,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       voiceMuted,
       voiceGender,
       voiceRate,
+      internalVoiceCode,
+      voiceGrants,
+      isMahiruUnlocked,
+      isDopamineUnlocked,
+      isAatroxUnlocked,
       setVoiceVolume,
       toggleVoiceMute,
       setVoiceGender,
       setVoiceRate,
+      unlockInternalVoice,
+      lockInternalVoice,
       registerWithPassword,
       loginWithPassword,
       loginWithProvider,
       registerQuickAccount,
       updateAccountMeta,
+      changeAccountPassword,
+      revokeOtherSessions,
       recordCompletedMatch,
       matchHistoryVersion,
       logout,
@@ -727,15 +951,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       voiceMuted,
       voiceGender,
       voiceRate,
+      internalVoiceCode,
+      voiceGrants,
+      isMahiruUnlocked,
+      isDopamineUnlocked,
+      isAatroxUnlocked,
       setVoiceVolume,
       toggleVoiceMute,
       setVoiceGender,
       setVoiceRate,
+      unlockInternalVoice,
+      lockInternalVoice,
       registerWithPassword,
       loginWithPassword,
       loginWithProvider,
       registerQuickAccount,
       updateAccountMeta,
+      changeAccountPassword,
+      revokeOtherSessions,
       recordCompletedMatch,
       matchHistoryVersion,
       logout,

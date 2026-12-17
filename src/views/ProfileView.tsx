@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Award, BookOpen, Check, Copy, Edit3, Flame, Loader2, RefreshCw,
+  Award, BookOpen, Check, Copy, Edit3, Flame, KeyRound, Loader2, LogOut, RefreshCw,
   Search, Send, Shield, Swords, Trophy, UserCheck, UserMinus, UserPlus, Users, X,
 } from 'lucide-react';
 import {
@@ -29,11 +29,24 @@ const formatScoreLines = (result: string): [string, string] => {
 };
 
 export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) => {
-  const { user, updateAccountMeta, matchHistoryVersion } = useApp();
+  const { user, updateAccountMeta, changeAccountPassword, revokeOtherSessions, matchHistoryVersion } = useApp();
   const [subTab, setSubTab] = useState<'overview' | 'friends'>('overview');
   const [copiedId, setCopiedId] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
-  const [editForm, setEditForm] = useState({ displayName: '', username: '', bio: '' });
+  const [securityOpen, setSecurityOpen] = useState(false);
+  const [pwdForm, setPwdForm] = useState({
+    currentPassword: '',
+    newPassword: '',
+    confirmPassword: '',
+  });
+  const [securityBusy, setSecurityBusy] = useState(false);
+  const [securityMsg, setSecurityMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [editForm, setEditForm] = useState({
+    displayName: '',
+    username: '',
+    bio: '',
+    currentPassword: '',
+  });
   const [savingMeta, setSavingMeta] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
 
@@ -86,7 +99,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) =>
   };
 
   const openEditProfile = () => {
-    setEditForm({ displayName: user.displayName, username: user.username || '', bio: user.bio || '' });
+    setEditForm({
+      displayName: user.displayName,
+      username: user.username || '',
+      bio: user.bio || '',
+      currentPassword: '',
+    });
     setEditError(null); setEditOpen(true);
   };
 
@@ -95,10 +113,62 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) =>
     if (savingMeta) return;
     setSavingMeta(true); setEditError(null);
     try {
-      await updateAccountMeta({ displayName: editForm.displayName.trim(), username: editForm.username.trim(), bio: editForm.bio.trim() });
+      await updateAccountMeta({
+        displayName: editForm.displayName.trim(),
+        username: editForm.username.trim(),
+        bio: editForm.bio.trim(),
+        ...(editForm.currentPassword ? { currentPassword: editForm.currentPassword } : {}),
+      });
       setEditOpen(false);
     } catch (err) { setEditError(err instanceof Error ? err.message : 'Không thể cập nhật hồ sơ.'); }
     finally { setSavingMeta(false); }
+  };
+
+  const openSecurityModal = () => {
+    setPwdForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+    setSecurityMsg(null);
+    setSecurityOpen(true);
+  };
+
+  const handleChangePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (securityBusy) return;
+    if (pwdForm.newPassword.length < 6) {
+      setSecurityMsg({ ok: false, text: 'Mật khẩu mới cần tối thiểu 6 ký tự.' });
+      return;
+    }
+    if (pwdForm.newPassword !== pwdForm.confirmPassword) {
+      setSecurityMsg({ ok: false, text: 'Mật khẩu xác nhận không trùng khớp.' });
+      return;
+    }
+    setSecurityBusy(true);
+    setSecurityMsg(null);
+    try {
+      const msg = await changeAccountPassword({
+        ...(user.provider === 'password' ? { currentPassword: pwdForm.currentPassword } : {}),
+        newPassword: pwdForm.newPassword,
+      });
+      setPwdForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      setSecurityMsg({ ok: true, text: msg });
+    } catch (err) {
+      setSecurityMsg({ ok: false, text: err instanceof Error ? err.message : 'Đổi mật khẩu thất bại.' });
+    } finally {
+      setSecurityBusy(false);
+    }
+  };
+
+  const handleRevokeOtherDevices = async () => {
+    if (securityBusy) return;
+    setSecurityBusy(true);
+    setSecurityMsg(null);
+    try {
+      const msg = await revokeOtherSessions(true);
+      setSecurityMsg({ ok: true, text: msg });
+    } catch (err) {
+      setSecurityMsg({ ok: false, text: err instanceof Error ? err.message : 'Không thể thu hồi phiên đăng nhập.' });
+    } finally {
+      setSecurityBusy(false);
+    }
   };
 
   const refreshSearch = async () => {
@@ -232,7 +302,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) =>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <p className="truncate text-xs font-bold text-white">{f.displayName}</p>
-                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#81B64C]"><span className="h-1.5 w-1.5 rounded-full bg-[#81B64C]" /> Đang trực tuyến</span>
+                      <span className="inline-flex items-center gap-1 rounded bg-[#81B64C]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#9fd367]">Bạn bè</span>
                     </div>
                     <p className="truncate font-mono text-[11px] text-[#A7A6A2]">@{f.username} · {f.publicCode} · <span className="text-[#F5C563]">{f.eloRating} Elo</span></p>
                   </div>
@@ -279,7 +349,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) =>
               </div>
             </div>
           </div>
-          <button type="button" onClick={openEditProfile} className="btn-chess-secondary shrink-0 self-start text-xs sm:text-sm"><Edit3 className="h-3.5 w-3.5" /> Chỉnh sửa hồ sơ</button>
+          <div className="flex flex-wrap gap-2 shrink-0 self-start">
+            <button type="button" onClick={openSecurityModal} className="btn-chess-secondary text-xs sm:text-sm">
+              <KeyRound className="h-3.5 w-3.5 text-[#F5C563]" />
+              {user.provider === 'password' ? 'Bảo mật & Mật khẩu' : 'Đặt mật khẩu bảo vệ'}
+            </button>
+            <button type="button" onClick={openEditProfile} className="btn-chess-secondary text-xs sm:text-sm"><Edit3 className="h-3.5 w-3.5" /> Chỉnh sửa hồ sơ</button>
+          </div>
         </div>
 
         <div className="flex gap-6 border-t border-[#3B3936] bg-[#21201D]/70 px-6">
@@ -290,6 +366,90 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) =>
           </button>
         </div>
       </div>
+
+      {securityOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onClick={() => setSecurityOpen(false)}>
+          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-md space-y-4 rounded-xl border border-[#3B3936] bg-[#262421] p-5 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#3B3936] pb-2.5">
+              <h3 className="text-base font-extrabold text-white">
+                {user.provider === 'password' ? 'Bảo mật tài khoản & Phiên đăng nhập' : 'Đặt mật khẩu bảo vệ tài khoản'}
+              </h3>
+              <button type="button" onClick={() => setSecurityOpen(false)} className="text-[#A7A6A2] hover:text-white"><X className="h-4 w-4" /></button>
+            </div>
+
+            {securityMsg && (
+              <p className={`rounded-lg border px-3 py-2 text-xs ${securityMsg.ok ? 'border-[#81B64C]/40 bg-[#81B64C]/15 text-[#b8e68b]' : 'border-[#FA412D]/40 bg-[#FA412D]/15 text-[#ff8f82]'}`}>
+                {securityMsg.text}
+              </p>
+            )}
+
+            <form onSubmit={(e) => void handleChangePasswordSubmit(e)} className="space-y-3">
+              {user.provider === 'password' ? (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#D4D3CF]">Mật khẩu hiện tại</label>
+                  <input
+                    type="password"
+                    required
+                    maxLength={128}
+                    value={pwdForm.currentPassword}
+                    onChange={(e) => setPwdForm((f) => ({ ...f, currentPassword: e.target.value }))}
+                    placeholder="Nhập mật khẩu hiện tại..."
+                    className="w-full rounded-lg border border-[#3B3936] bg-[#302E2B] px-3 py-2 text-sm text-white focus:border-[#81B64C] focus:outline-none"
+                  />
+                </div>
+              ) : (
+                <p className="rounded-lg border border-[#F5C563]/30 bg-[#F5C563]/10 px-3 py-2 text-xs text-[#F5C563]">
+                  Tài khoản <strong>@{user.username}</strong> hiện chưa có mật khẩu. Đặt mật khẩu giúp bạn đăng nhập lại trên mọi thiết bị và mở khóa mã giọng đọc nội bộ an toàn.
+                </p>
+              )}
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#D4D3CF]">Mật khẩu mới (tối thiểu 6 ký tự)</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  maxLength={128}
+                  value={pwdForm.newPassword}
+                  onChange={(e) => setPwdForm((f) => ({ ...f, newPassword: e.target.value }))}
+                  placeholder="Nhập mật khẩu mới..."
+                  className="w-full rounded-lg border border-[#3B3936] bg-[#302E2B] px-3 py-2 text-sm text-white focus:border-[#81B64C] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#D4D3CF]">Xác nhận mật khẩu mới</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  maxLength={128}
+                  value={pwdForm.confirmPassword}
+                  onChange={(e) => setPwdForm((f) => ({ ...f, confirmPassword: e.target.value }))}
+                  placeholder="Nhập lại mật khẩu mới..."
+                  className="w-full rounded-lg border border-[#3B3936] bg-[#302E2B] px-3 py-2 text-sm text-white focus:border-[#81B64C] focus:outline-none"
+                />
+              </div>
+
+              <button type="submit" disabled={securityBusy} className="btn-chess-primary w-full py-2 text-xs">
+                {securityBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
+                {user.provider === 'password' ? 'Cập nhật mật khẩu & Thu hồi phiên cũ' : 'Lưu mật khẩu bảo vệ tài khoản'}
+              </button>
+            </form>
+
+            <div className="border-t border-[#3B3936] pt-3">
+              <button
+                type="button"
+                disabled={securityBusy}
+                onClick={() => void handleRevokeOtherDevices()}
+                className="btn-chess-secondary w-full py-2 text-xs text-[#ff958a] hover:border-[#FA412D]/60"
+              >
+                <LogOut className="h-3.5 w-3.5" /> Đăng xuất khỏi toàn bộ thiết bị khác
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {editOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onClick={() => setEditOpen(false)}>
@@ -307,6 +467,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) =>
               <label className="mb-1 block text-xs font-semibold text-[#D4D3CF]">Username (@)</label>
               <input type="text" maxLength={24} value={editForm.username} onChange={(e) => setEditForm((f) => ({ ...f, username: e.target.value }))} className="w-full rounded-lg border border-[#3B3936] bg-[#302E2B] px-3 py-2 font-mono text-sm text-white focus:border-[#81B64C] focus:outline-none" />
             </div>
+            {user.provider === 'password' &&
+              editForm.username.trim().toLowerCase() !== (user.username || '').toLowerCase() && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#F5C563]">
+                    Mật khẩu hiện tại (xác nhận đổi @username)
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    maxLength={128}
+                    value={editForm.currentPassword}
+                    onChange={(e) =>
+                      setEditForm((f) => ({ ...f, currentPassword: e.target.value }))
+                    }
+                    placeholder="Nhập mật khẩu để xác nhận..."
+                    className="w-full rounded-lg border border-[#F5C563]/50 bg-[#302E2B] px-3 py-2 text-sm text-white focus:border-[#81B64C] focus:outline-none"
+                  />
+                </div>
+              )}
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#D4D3CF]">Trạng thái / Tiểu sử</label>
               <input type="text" maxLength={120} value={editForm.bio} onChange={(e) => setEditForm((f) => ({ ...f, bio: e.target.value }))} placeholder="Đăng trạng thái học cờ của bạn..." className="w-full rounded-lg border border-[#3B3936] bg-[#302E2B] px-3 py-2 text-sm text-white focus:border-[#81B64C] focus:outline-none" />

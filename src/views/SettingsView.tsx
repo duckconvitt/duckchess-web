@@ -1,0 +1,934 @@
+import React, { useEffect, useState } from 'react';
+import {
+  CheckCircle2,
+  Flame,
+  Gauge,
+  KeyRound,
+  Lock,
+  Mic2,
+  Palette,
+  Play,
+  Settings,
+  Smartphone,
+  Sparkles,
+  Square,
+  Swords,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { BOARD_THEMES } from '@/shared/constants';
+import type { BoardThemeId, VoiceGender } from '@/shared/types';
+import { useApp } from '@/state/AppContext';
+import {
+  getProtectedCoachAssetUrl,
+  prefetchVietnameseTts,
+  speakVietnamese,
+  stopSpeech,
+  updateLiveSpeechVolume,
+  useIsSpeaking,
+} from '@/utils/speech';
+
+const SPEED_OPTIONS = [
+  { value: 0.9, label: '0.9x', hint: 'Chậm rõ' },
+  { value: 1.0, label: '1.0x', hint: 'Chuẩn tự nhiên' },
+  { value: 1.15, label: '1.15x', hint: 'Hơi nhanh' },
+  { value: 1.3, label: '1.3x', hint: 'Nhanh' },
+  { value: 1.5, label: '1.5x', hint: 'Tốc độ cao' },
+] as const;
+
+const SAMPLE_LINES: Array<{
+  id: string;
+  badge: string;
+  mood: 'celebrate' | 'happy' | 'thinking' | 'warning';
+  text: string;
+}> = [
+  {
+    id: 'welcome',
+    badge: 'Chào mừng',
+    mood: 'happy',
+    text: 'Chào mừng bạn đến với học viện cờ vua DuckChess, hôm nay chúng ta sẽ cùng rèn luyện tư duy chiến thuật nhé.',
+  },
+  {
+    id: 'brilliant',
+    badge: '!! Thiên tài',
+    mood: 'celebrate',
+    text: 'Nước đi thiên tài! Bạn táo bạo thí Xe ở [f2] để mở toang thế tấn công quyết định vào Vua đối phương.',
+  },
+  {
+    id: 'tactic',
+    badge: 'Chiến thuật',
+    mood: 'thinking',
+    text: 'Hãy quan sát thật kỹ, Tượng [b5] đang ghim chặt Mã [c6] vào Vua ở [e8] phía sau, bạn sẽ đi đâu tiếp theo?',
+  },
+  {
+    id: 'blunder',
+    badge: '?? Sai lầm',
+    mood: 'warning',
+    text: 'Sai lầm nghiêm trọng! Sau nước Tượng ăn [d1], Hậu của bạn ở [h5] bị bỏ không mà không có quân nào bảo vệ.',
+  },
+];
+
+export const SettingsView: React.FC = () => {
+  const {
+    boardTheme,
+    setBoardTheme,
+    voiceGender,
+    setVoiceGender,
+    voiceVolume,
+    setVoiceVolume,
+    voiceMuted,
+    toggleVoiceMute,
+    voiceRate,
+    setVoiceRate,
+    voiceGrants,
+    isMahiruUnlocked,
+    isDopamineUnlocked,
+    isAatroxUnlocked,
+    unlockInternalVoice,
+    lockInternalVoice,
+  } = useApp();
+
+  const isSpeaking = useIsSpeaking();
+  const [customPrompt, setCustomPrompt] = useState<string>(
+    'Quá xuất sắc! Đòn chĩa đôi bằng Mã ở c7 buộc đối thủ phải mất Hậu hoặc mất Xe ngay lập tức.',
+  );
+  const [activePreviewId, setActivePreviewId] = useState<string | null>(null);
+
+  const [inviteCodeInput, setInviteCodeInput] = useState<string>('');
+  const [unlockLoading, setUnlockLoading] = useState<boolean>(false);
+  const [unlockFeedback, setUnlockFeedback] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    prefetchVietnameseTts(
+      [...SAMPLE_LINES.map((s) => s.text), customPrompt],
+      { gender: voiceGender, rate: voiceRate, muted: voiceMuted },
+    );
+  }, [voiceGender]);
+
+  useEffect(() => {
+    if (!isSpeaking) {
+      setActivePreviewId(null);
+    }
+  }, [isSpeaking]);
+
+  const effectivelyMuted = voiceMuted || voiceVolume <= 0.001;
+  const volumePct = effectivelyMuted ? 0 : Math.round(voiceVolume * 100);
+  const isCustomVoiceSelected =
+    voiceGender === 'mahiru' || voiceGender === 'dopamine' || voiceGender === 'aatrox';
+
+  const handleChooseVoice = (
+    nextVoice: VoiceGender,
+    sampleText: string,
+    mood: 'happy' | 'celebrate' = 'happy',
+  ) => {
+    setVoiceGender(nextVoice);
+    const nextIsCustom =
+      nextVoice === 'mahiru' || nextVoice === 'dopamine' || nextVoice === 'aatrox';
+    const nextRate =
+      nextIsCustom && voiceRate > 1.05
+        ? 1.0
+        : !nextIsCustom && Math.abs(voiceRate - 1.0) < 0.02
+          ? 1.3
+          : voiceRate;
+    if (nextRate !== voiceRate) {
+      setVoiceRate(nextRate);
+    }
+    const vol = voiceVolume > 0.02 ? voiceVolume : 0.85;
+    if (voiceMuted) {
+      toggleVoiceMute();
+    }
+    setActivePreviewId(`voice-${nextVoice}`);
+    speakVietnamese(sampleText, {
+      gender: nextVoice,
+      rate: nextRate,
+      volume: vol,
+      muted: false,
+      force: true,
+      mood,
+    });
+  };
+
+  const handlePlayLine = (
+    id: string,
+    text: string,
+    mood: 'celebrate' | 'happy' | 'thinking' | 'warning' = 'happy',
+  ) => {
+    if (!text.trim()) return;
+    if (isSpeaking && activePreviewId === id) {
+      stopSpeech();
+      setActivePreviewId(null);
+      return;
+    }
+    const vol = voiceVolume > 0.02 ? voiceVolume : 0.85;
+    if (voiceMuted) {
+      toggleVoiceMute();
+    }
+    setActivePreviewId(id);
+    speakVietnamese(text, {
+      gender: voiceGender,
+      rate: voiceRate,
+      volume: vol,
+      muted: false,
+      force: true,
+      mood,
+    });
+  };
+
+  const handleVolumeInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const pct = Number(e.target.value);
+    const nextVol = Math.max(0, Math.min(1, pct / 100));
+    setVoiceVolume(nextVol);
+    updateLiveSpeechVolume(nextVol, nextVol <= 0.001);
+  };
+
+  const handleSubmitInviteCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (unlockLoading) return;
+    setUnlockLoading(true);
+    setUnlockFeedback(null);
+    try {
+      const res = await unlockInternalVoice(inviteCodeInput);
+      setUnlockFeedback({ ok: res.ok, text: res.messageVi });
+      if (res.ok) {
+        setInviteCodeInput('');
+        const targetVoice: VoiceGender =
+          res.voiceId === 'aatrox'
+            ? 'aatrox'
+            : res.voiceId === 'dopamine'
+              ? 'dopamine'
+              : 'mahiru';
+        const vol = voiceVolume > 0.02 ? voiceVolume : 0.85;
+        if (voiceMuted) toggleVoiceMute();
+        speakVietnamese(
+          'Chào mừng bạn đến với học viện cờ vua DuckChess, hôm nay chúng ta sẽ cùng rèn luyện tư duy chiến thuật nhé.',
+          {
+            gender: targetVoice,
+            rate: 1.0,
+            volume: vol,
+            muted: false,
+            force: true,
+            mood: 'celebrate',
+          },
+        );
+      }
+    } finally {
+      setUnlockLoading(false);
+    }
+  };
+
+  const handleLockVoice = (targetVoice: 'mahiru' | 'dopamine' | 'aatrox') => {
+    stopSpeech();
+    lockInternalVoice(targetVoice);
+    setUnlockFeedback({
+      ok: true,
+      text: 'Đã tạm ẩn gói giọng nội bộ trên trình duyệt này.',
+    });
+  };
+
+  const unlockedInternalCount =
+    Number(isMahiruUnlocked) + Number(isDopamineUnlocked) + Number(isAatroxUnlocked);
+  const anyInternalUnlocked = unlockedInternalCount > 0;
+  const currentVoiceLabel =
+    isAatroxUnlocked && voiceGender === 'aatrox'
+      ? 'Quỷ Kiếm Aatrox'
+      : isDopamineUnlocked && voiceGender === 'dopamine'
+        ? 'Full Thanh Đôpamine'
+        : isMahiruUnlocked && voiceGender === 'mahiru'
+          ? 'Trợ lý Mahiru'
+          : voiceGender === 'male'
+            ? 'Thầy Nam Minh'
+            : 'Cô Hoài My';
+
+  return (
+    <div className="mx-auto w-full max-w-5xl space-y-5 py-2 pb-10">
+      {/* Header Banner */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#383531] bg-[#24221F] px-5 py-4 shadow-lg">
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#81B64C]/15 text-[#9FD367] ring-1 ring-[#81B64C]/30">
+            <Settings className="h-6 w-6" />
+          </div>
+          <div>
+            <h1 className="text-lg sm:text-xl font-black tracking-tight text-white">
+              Cài Đặt Giọng Đọc & Giao Diện
+            </h1>
+            <p className="text-xs sm:text-sm text-[#A7A6A2]">
+              Tùy chỉnh giọng huấn luyện viên, tốc độ đọc lời giảng và màu sắc bàn cờ.
+            </p>
+          </div>
+        </div>
+
+        {anyInternalUnlocked && (
+          <div className="inline-flex items-center gap-2 rounded-xl border border-[#E5B869]/30 bg-[#1B1917] px-3 py-1.5 text-xs font-bold text-[#F2CE88]">
+            <Smartphone className="h-3.5 w-3.5 text-[#E5B869]" />
+            <span>Gói nội bộ 24/7 • Mobile & Web đã mở khóa</span>
+          </div>
+        )}
+      </div>
+
+      {/* Section 1: Voice Character Cards */}
+      <section className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Mic2 className="h-4 w-4 text-[#81B64C]" />
+            <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
+              1. Chọn Giọng Huấn Luyện Viên
+            </h2>
+          </div>
+          <span className="text-xs font-semibold text-[#9E9B95]">
+            Áp dụng đồng bộ cho Học Vượt Ải, Đấu Bot, Định Vị Elo & Phân Tích Ván
+          </span>
+        </div>
+
+        {/* Unlocked Internal Voice Cards (Only visible to accounts with redeemed invite codes!) */}
+        {anyInternalUnlocked && (
+          <div
+            className={`grid grid-cols-1 gap-4 ${
+              unlockedInternalCount >= 2 ? 'lg:grid-cols-2' : 'lg:grid-cols-1'
+            }`}
+          >
+            {isAatroxUnlocked && (
+              <div
+                data-testid="settings-voice-card-aatrox"
+                onClick={() =>
+                  handleChooseVoice(
+                    'aatrox',
+                    'Nước đi thiên tài! Bạn táo bạo thí Xe ở f2 để mở toang thế tấn công quyết định vào Vua đối phương.',
+                    'celebrate',
+                  )
+                }
+                className={`group relative cursor-pointer overflow-hidden rounded-2xl border-2 p-4 sm:p-5 transition-all ${
+                  voiceGender === 'aatrox'
+                    ? 'border-[#EF4444] bg-gradient-to-br from-[#341618] via-[#241618] to-[#181314] shadow-[0_0_28px_rgba(239,68,68,0.20)]'
+                    : 'border-[#36332F] bg-[#1E1C1A] hover:border-[#6E3235] hover:bg-[#251E1F]'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-5">
+                  <div className="relative flex h-44 w-36 shrink-0 items-end justify-center rounded-2xl bg-gradient-to-b from-[#4B191D]/70 to-[#161213]/90 p-2 ring-1 ring-white/10">
+                    <img
+                      src={getProtectedCoachAssetUrl('aatrox.png', voiceGrants.aatrox)}
+                      alt="Quỷ Kiếm Aatrox Voice"
+                      className={`h-full w-full object-contain select-none drop-shadow-[0_8px_16px_rgba(0,0,0,0.75)] transition-transform duration-300 ${
+                        voiceGender === 'aatrox' && isSpeaking
+                          ? 'scale-105'
+                          : 'group-hover:scale-[1.03]'
+                      }`}
+                    />
+                    {voiceGender === 'aatrox' && isSpeaking && (
+                      <div className="absolute bottom-2 right-2 flex h-5 items-end gap-[2px] rounded-md border border-[#EF4444]/75 bg-[#181314]/90 px-1.5 py-1 shadow">
+                        <span className="h-2 w-[2.5px] animate-bounce rounded-full bg-[#EF4444] [animation-duration:500ms]" />
+                        <span className="h-3 w-[2.5px] animate-bounce rounded-full bg-[#FCA5A5] [animation-delay:110ms] [animation-duration:440ms]" />
+                        <span className="h-2.5 w-[2.5px] animate-bounce rounded-full bg-[#EF4444] [animation-delay:210ms] [animation-duration:560ms]" />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex-1 space-y-2.5 text-center sm:text-left">
+                    <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#EF4444]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#FCA5A5] ring-1 ring-[#EF4444]/40">
+                        <Swords className="h-3 w-3" />
+                        Nội bộ riêng tư • 24/7
+                      </span>
+                      {voiceGender === 'aatrox' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#81B64C]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#A7DC74]">
+                          <CheckCircle2 className="h-3 w-3" />
+                          Đang chọn
+                        </span>
+                      )}
+                    </div>
+
+                    <h3 className="text-lg font-black text-white">Quỷ Kiếm Aatrox</h3>
+                    <p className="text-xs leading-relaxed text-[#B9B6B0]">
+                      Giọng chiến tướng trầm hùng, đanh thép và uy lực trên từng nước cờ — hoạt động
+                      24/7 trên cả điện thoại và máy tính.
+                    </p>
+
+                    <div className="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleChooseVoice(
+                            'aatrox',
+                            'Nước đi thiên tài! Bạn táo bạo thí Xe ở f2 để mở toang thế tấn công quyết định vào Vua đối phương.',
+                            'celebrate',
+                          );
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+                          voiceGender === 'aatrox'
+                            ? 'bg-[#DC2626] text-white shadow hover:bg-[#EF4444]'
+                            : 'bg-[#312E2A] text-white hover:bg-[#3E3A35]'
+                        }`}
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        {voiceGender === 'aatrox' ? 'Nghe thử Aatrox' : 'Chọn & Nghe thử'}
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="settings-lock-aatrox-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleLockVoice('aatrox');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-[#3D3A35] bg-[#1C1A17] px-3 py-2 text-xs font-bold text-[#A7A6A2] transition hover:border-[#5C5850] hover:text-white"
+                        title="Tạm ẩn gói giọng này trên thiết bị hiện tại"
+                      >
+                        <Lock className="h-3.5 w-3.5" />
+                        Khóa lại
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {isDopamineUnlocked && (
+              <div
+                data-testid="settings-voice-card-dopamine"
+                onClick={() =>
+                  handleChooseVoice(
+                    'dopamine',
+                    'Nước đi thiên tài! Bạn táo bạo thí Xe ở f2 để mở toang thế tấn công quyết định vào Vua đối phương.',
+                    'celebrate',
+                  )
+                }
+                className={`group relative cursor-pointer overflow-hidden rounded-2xl border-2 p-4 sm:p-5 transition-all ${
+                  voiceGender === 'dopamine'
+                    ? 'border-[#FF9F43] bg-gradient-to-br from-[#33261A] via-[#26201B] to-[#1B1916] shadow-[0_0_28px_rgba(255,159,67,0.18)]'
+                    : 'border-[#36332F] bg-[#1E1C1A] hover:border-[#6A523B] hover:bg-[#25221E]'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-5">
+                  <div className="relative flex h-44 w-36 shrink-0 items-end justify-center rounded-2xl bg-gradient-to-b from-[#45311E]/65 to-[#181614]/85 p-2 ring-1 ring-white/10">
+                    <img
+                      src={getProtectedCoachAssetUrl('dopamine.png', voiceGrants.dopamine)}
+                      alt="Full Thanh Dopamine Voice"
+                      className={`h-full w-full object-contain select-none drop-shadow-[0_8px_16px_rgba(0,0,0,0.65)] transition-transform duration-300 ${
+                        voiceGender === 'dopamine' && isSpeaking
+                          ? 'scale-105'
+                          : 'group-hover:scale-[1.03]'
+                      }`}
+                    />
+                    {voiceGender === 'dopamine' && isSpeaking && (
+                      <div className="absolute bottom-2 right-2 flex h-5 items-end gap-[2px] rounded-md border border-[#FF9F43]/75 bg-[#181715]/90 px-1.5 py-1 shadow">
+                        <span className="h-2 w-[2.5px] animate-bounce rounded-full bg-[#FF9F43] [animation-duration:500ms]" />
+                        <span className="h-3 w-[2.5px] animate-bounce rounded-full bg-[#FFC37D] [animation-delay:110ms] [animation-duration:440ms]" />
+                        <span className="h-2.5 w-[2.5px] animate-bounce rounded-full bg-[#FF9F43] [animation-delay:210ms] [animation-duration:560ms]" />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex-1 space-y-2.5 text-center sm:text-left">
+                    <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#FF9F43]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#FFC078] ring-1 ring-[#FF9F43]/40">
+                        <Flame className="h-3 w-3" />
+                        Nội bộ riêng tư • 24/7
+                      </span>
+                      {voiceGender === 'dopamine' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#81B64C]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#A7DC74]">
+                          <CheckCircle2 className="h-3 w-3" />
+                          Đang chọn
+                        </span>
+                      )}
+                    </div>
+
+                    <h3 className="text-lg font-black text-white">Full Thanh Đôpamine</h3>
+                    <p className="text-xs leading-relaxed text-[#B9B6B0]">
+                      Giọng bình luận bùng nổ năng lượng, hoạt động 24/7 trên cả điện thoại và máy
+                      tính không cần bật PC nhà.
+                    </p>
+
+                    <div className="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleChooseVoice(
+                            'dopamine',
+                            'Nước đi thiên tài! Bạn táo bạo thí Xe ở f2 để mở toang thế tấn công quyết định vào Vua đối phương.',
+                            'celebrate',
+                          );
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+                          voiceGender === 'dopamine'
+                            ? 'bg-[#FF9F43] text-[#1D140B] shadow hover:bg-[#FFB063]'
+                            : 'bg-[#312E2A] text-white hover:bg-[#3E3A35]'
+                        }`}
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        {voiceGender === 'dopamine' ? 'Nghe thử Đôpamine' : 'Chọn & Nghe thử'}
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="settings-lock-dopamine-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleLockVoice('dopamine');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-[#3D3A35] bg-[#1C1A17] px-3 py-2 text-xs font-bold text-[#A7A6A2] transition hover:border-[#5C5850] hover:text-white"
+                        title="Tạm ẩn gói giọng này trên thiết bị hiện tại"
+                      >
+                        <Lock className="h-3.5 w-3.5" />
+                        Khóa lại
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {isMahiruUnlocked && (
+              <div
+                data-testid="settings-voice-card-mahiru"
+                onClick={() =>
+                  handleChooseVoice(
+                    'mahiru',
+                    'Chào mừng bạn đến với học viện cờ vua DuckChess, hôm nay chúng ta sẽ cùng rèn luyện tư duy chiến thuật nhé.',
+                    'celebrate',
+                  )
+                }
+                className={`group relative cursor-pointer overflow-hidden rounded-2xl border-2 p-4 sm:p-5 transition-all ${
+                  voiceGender === 'mahiru'
+                    ? 'border-[#E5B869] bg-gradient-to-br from-[#2E2922] via-[#25221E] to-[#1C1A17] shadow-[0_0_28px_rgba(229,184,105,0.16)]'
+                    : 'border-[#36332F] bg-[#1E1C1A] hover:border-[#57524A] hover:bg-[#252320]'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-5">
+                  <div className="relative flex h-44 w-36 shrink-0 items-end justify-center rounded-2xl bg-gradient-to-b from-[#3A3229]/60 to-[#181614]/80 p-2 ring-1 ring-white/10">
+                    <img
+                      src={getProtectedCoachAssetUrl('mahiru.png', voiceGrants.mahiru)}
+                      alt="Mahiru Internal Voice"
+                      className={`h-full w-full object-contain select-none drop-shadow-[0_8px_16px_rgba(0,0,0,0.65)] transition-transform duration-300 ${
+                        voiceGender === 'mahiru' && isSpeaking
+                          ? 'scale-105'
+                          : 'group-hover:scale-[1.03]'
+                      }`}
+                    />
+                    {voiceGender === 'mahiru' && isSpeaking && (
+                      <div className="absolute bottom-2 right-2 flex h-5 items-end gap-[2px] rounded-md border border-[#E5B869]/70 bg-[#181715]/90 px-1.5 py-1 shadow">
+                        <span className="h-2 w-[2.5px] animate-bounce rounded-full bg-[#E5B869] [animation-duration:500ms]" />
+                        <span className="h-3 w-[2.5px] animate-bounce rounded-full bg-[#F7D996] [animation-delay:110ms] [animation-duration:440ms]" />
+                        <span className="h-2.5 w-[2.5px] animate-bounce rounded-full bg-[#E5B869] [animation-delay:210ms] [animation-duration:560ms]" />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex-1 space-y-2.5 text-center sm:text-left">
+                    <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#E5B869]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#F5D28B] ring-1 ring-[#E5B869]/40">
+                        <Sparkles className="h-3 w-3" />
+                        Nội bộ riêng tư • 24/7
+                      </span>
+                      {voiceGender === 'mahiru' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#81B64C]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#A7DC74]">
+                          <CheckCircle2 className="h-3 w-3" />
+                          Đang chọn
+                        </span>
+                      )}
+                    </div>
+
+                    <h3 className="text-lg font-black text-white">
+                      Trợ Lý Mahiru (Gói Giọng Nội Bộ)
+                    </h3>
+                    <p className="text-xs leading-relaxed text-[#B9B6B0]">
+                      Hoạt động 24/7 trên cả điện thoại và máy tính không cần bật PC nhà, phủ trọn
+                      vẹn Học Vượt Ải, Định Vị Elo, Đấu Bot và Phân Tích Ván.
+                    </p>
+
+                    <div className="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleChooseVoice(
+                            'mahiru',
+                            'Nước đi thiên tài! Bạn táo bạo thí Xe ở f2 để mở toang thế tấn công quyết định vào Vua đối phương.',
+                            'celebrate',
+                          );
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+                          voiceGender === 'mahiru'
+                            ? 'bg-[#E5B869] text-[#1A1610] shadow hover:bg-[#F0C77B]'
+                            : 'bg-[#312E2A] text-white hover:bg-[#3E3A35]'
+                        }`}
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        {voiceGender === 'mahiru' ? 'Nghe thử giọng Mahiru' : 'Chọn & Nghe thử'}
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="settings-lock-internal-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleLockVoice('mahiru');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-[#3D3A35] bg-[#1C1A17] px-3 py-2 text-xs font-bold text-[#A7A6A2] transition hover:border-[#5C5850] hover:text-white"
+                        title="Tạm ẩn gói giọng này trên thiết bị hiện tại"
+                      >
+                        <Lock className="h-3.5 w-3.5" />
+                        Khóa lại
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Standard Legal Voices (Always visible) */}
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+          <div
+            data-testid="settings-voice-card-female"
+            onClick={() =>
+              handleChooseVoice(
+                'female',
+                'Đúng bài sách khai cuộc, bạn đưa Mã lên c3 và Tượng lên c4 giúp kiểm soát trung tâm rất nhanh.',
+              )
+            }
+            className={`flex cursor-pointer items-center justify-between gap-3 rounded-2xl border-2 p-4 transition ${
+              voiceGender === 'female'
+                ? 'border-[#81B64C] bg-[#262A22]'
+                : 'border-[#36332F] bg-[#1E1C1A] hover:border-[#4D4943]'
+            }`}
+          >
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-extrabold text-white">Cô Hoài My (Nữ)</span>
+                {voiceGender === 'female' && (
+                  <span className="rounded-full bg-[#81B64C]/20 px-2 py-0.5 text-[10px] font-bold text-[#9FD367]">
+                    Đang chọn
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-[#9E9B95]">
+                Giọng nữ Neural tiêu chuẩn, phát âm rõ ràng, tốc độ phản hồi tức thì.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleChooseVoice(
+                  'female',
+                  'Đúng bài sách khai cuộc, bạn đưa Mã lên c3 và Tượng lên c4 giúp kiểm soát trung tâm rất nhanh.',
+                );
+              }}
+              className="shrink-0 rounded-xl bg-[#2E2C28] px-3.5 py-2 text-xs font-bold text-[#EBEBEB] transition hover:bg-[#3C3934]"
+            >
+              Chọn
+            </button>
+          </div>
+
+          <div
+            data-testid="settings-voice-card-male"
+            onClick={() =>
+              handleChooseVoice(
+                'male',
+                'Trong tàn cuộc Vua và Tốt, việc đưa Vua chiếm thế đối diện ở ô e6 sẽ quyết định kết quả ván đấu.',
+              )
+            }
+            className={`flex cursor-pointer items-center justify-between gap-3 rounded-2xl border-2 p-4 transition ${
+              voiceGender === 'male'
+                ? 'border-[#81B64C] bg-[#262A22]'
+                : 'border-[#36332F] bg-[#1E1C1A] hover:border-[#4D4943]'
+            }`}
+          >
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-extrabold text-white">Thầy Nam Minh (Nam)</span>
+                {voiceGender === 'male' && (
+                  <span className="rounded-full bg-[#81B64C]/20 px-2 py-0.5 text-[10px] font-bold text-[#9FD367]">
+                    Đang chọn
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-[#9E9B95]">
+                Giọng nam trầm ổn định, phù hợp phân tích chiến lược và tàn cuộc.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleChooseVoice(
+                  'male',
+                  'Trong tàn cuộc Vua và Tốt, việc đưa Vua chiếm thế đối diện ở ô e6 sẽ quyết định kết quả ván đấu.',
+                );
+              }}
+              className="shrink-0 rounded-xl bg-[#2E2C28] px-3.5 py-2 text-xs font-bold text-[#EBEBEB] transition hover:bg-[#3C3934]"
+            >
+              Chọn
+            </button>
+          </div>
+        </div>
+
+        {/* Discreet Internal Invite Code Unlock Box (shown until all internal packs are unlocked) */}
+        {(!isMahiruUnlocked || !isDopamineUnlocked || !isAatroxUnlocked) && (
+          <form
+            onSubmit={handleSubmitInviteCode}
+            className="rounded-xl border border-[#32302C] bg-[#1B1A18] p-3.5"
+          >
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#B5B2AC]">
+                <KeyRound className="h-4 w-4 shrink-0 text-[#8E8C88]" />
+                <span>
+                  {anyInternalUnlocked
+                    ? 'Mở khóa thêm gói giọng nội bộ khác (1 mã / 1 tài khoản duy nhất):'
+                    : 'Mã mở khóa gói giọng nội bộ (1 mã / 1 tài khoản duy nhất • tự đồng bộ điện thoại & web):'}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="password"
+                  data-testid="internal-voice-code-input"
+                  value={inviteCodeInput}
+                  onChange={(e) => setInviteCodeInput(e.target.value)}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  placeholder="Nhập mã nội bộ..."
+                  className="w-full sm:w-56 rounded-xl border border-[#383531] bg-[#131210] px-3 py-1.5 text-xs text-white placeholder-[#6A6762] focus:border-[#81B64C] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  data-testid="internal-voice-unlock-btn"
+                  disabled={unlockLoading || !inviteCodeInput.trim()}
+                  className="shrink-0 rounded-xl bg-[#2F2D29] px-3.5 py-1.5 text-xs font-extrabold text-white transition hover:bg-[#3E3B36] disabled:opacity-50"
+                >
+                  {unlockLoading ? 'Đang kiểm tra...' : 'Mở khóa'}
+                </button>
+              </div>
+            </div>
+            {unlockFeedback && (
+              <p
+                className={`mt-2 text-xs font-semibold ${
+                  unlockFeedback.ok ? 'text-[#9FD367]' : 'text-[#FF7E70]'
+                }`}
+              >
+                {unlockFeedback.text}
+              </p>
+            )}
+          </form>
+        )}
+      </section>
+
+      {/* Section 2: Volume, Speed & Live Voice Playground */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <section className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg space-y-5 lg:col-span-5">
+          <div className="flex items-center gap-2">
+            <Gauge className="h-4 w-4 text-[#81B64C]" />
+            <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
+              2. Âm Lượng & Tốc Độ Đọc
+            </h2>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-[#32302C] bg-[#1C1B19] p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[#CFCBC4]">Âm lượng lời giảng</span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs font-extrabold text-[#9FD367]">
+                  {volumePct}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!effectivelyMuted) stopSpeech();
+                    toggleVoiceMute();
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                    effectivelyMuted
+                      ? 'bg-[#FA412D]/20 text-[#FF7E70]'
+                      : 'bg-[#2C2A27] text-[#CFCBC4] hover:text-white'
+                  }`}
+                >
+                  {effectivelyMuted ? (
+                    <>
+                      <VolumeX className="h-3.5 w-3.5" /> Đang tắt
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="h-3.5 w-3.5 text-[#81B64C]" /> Đang bật
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={volumePct}
+              onChange={handleVolumeInput}
+              className="h-2 w-full cursor-pointer accent-[#81B64C]"
+            />
+          </div>
+
+          <div className="space-y-2.5 rounded-xl border border-[#32302C] bg-[#1C1B19] p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[#CFCBC4]">Tốc độ phát giọng</span>
+              <span className="text-[11px] font-semibold text-[#9FD367]">
+                {isCustomVoiceSelected ? 'Khuyên dùng: 1.0x' : 'Khuyên dùng: 1.3x'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-5 gap-1.5">
+              {SPEED_OPTIONS.map((opt) => {
+                const active = Math.abs(voiceRate - opt.value) < 0.03;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setVoiceRate(opt.value)}
+                    title={opt.hint}
+                    className={`flex flex-col items-center rounded-xl border py-2 text-xs font-extrabold transition ${
+                      active
+                        ? 'border-[#81B64C] bg-[#81B64C]/20 text-white'
+                        : 'border-[#2E2C28] bg-[#252320] text-[#9E9B95] hover:text-white'
+                    }`}
+                  >
+                    <span className="font-mono">{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg space-y-4 lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Volume2 className="h-4 w-4 text-[#81B64C]" />
+              <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
+                3. Nghe Thử Lời Giảng Mẫu
+              </h2>
+            </div>
+            <span className="rounded-lg bg-[#1A1917] px-2.5 py-1 text-[11px] font-bold text-[#CFCBC4]">
+              Giọng hiện tại: <span className="text-[#9FD367]">{currentVoiceLabel}</span>
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {SAMPLE_LINES.map((item) => {
+              const playingThis = isSpeaking && activePreviewId === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handlePlayLine(item.id, item.text, item.mood)}
+                  className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition ${
+                    playingThis
+                      ? 'border-[#81B64C] bg-[#252A20]'
+                      : 'border-[#32302C] bg-[#1C1B19] hover:border-[#4A4741] hover:bg-[#22201D]'
+                  }`}
+                >
+                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#2C2A26] text-[#9FD367]">
+                    {playingThis ? (
+                      <Square className="h-3.5 w-3.5 fill-current" />
+                    ) : (
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11px] font-extrabold text-[#9FD367]">{item.badge}</div>
+                    <div className="line-clamp-2 text-xs text-[#D5D2CC]">{item.text}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-[#32302C] bg-[#1C1B19] p-3.5">
+            <label
+              htmlFor="custom-voice-test-input"
+              className="block text-xs font-bold text-[#CFCBC4]"
+            >
+              Thử câu tình huống cờ vua (hỗ trợ ký hiệu như Qxf7#, Rxf2!!, O-O):
+            </label>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                id="custom-voice-test-input"
+                type="text"
+                value={customPrompt}
+                onChange={(e) => setCustomPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    handlePlayLine('custom', customPrompt, 'happy');
+                  }
+                }}
+                placeholder="Nhập tình huống cờ vua muốn nghe thử..."
+                className="flex-1 rounded-xl border border-[#383531] bg-[#141311] px-3.5 py-2 text-xs sm:text-sm text-white placeholder-[#6F6C66] focus:border-[#81B64C] focus:outline-none"
+              />
+              <button
+                type="button"
+                data-testid="settings-play-custom-btn"
+                onClick={() => handlePlayLine('custom', customPrompt, 'happy')}
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#81B64C] px-4 py-2 text-xs font-extrabold text-[#141E0D] shadow transition hover:bg-[#91C859]"
+              >
+                {isSpeaking && activePreviewId === 'custom' ? (
+                  <>
+                    <Square className="h-3.5 w-3.5 fill-current" /> Dừng đọc
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3.5 w-3.5 fill-current" /> Đọc thử ngay
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* Section 3: Board Color Theme */}
+      <section className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg space-y-3.5">
+        <div className="flex items-center gap-2">
+          <Palette className="h-4 w-4 text-[#81B64C]" />
+          <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
+            4. Chủ Đề Màu Bàn Cờ
+          </h2>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {(Object.keys(BOARD_THEMES) as BoardThemeId[]).map((id) => {
+            const t = BOARD_THEMES[id];
+            const active = boardTheme === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setBoardTheme(id)}
+                className={`flex items-center gap-3 rounded-xl border-2 p-3 text-left transition ${
+                  active
+                    ? 'border-[#81B64C] bg-[#2A2D25] text-white'
+                    : 'border-[#34312D] bg-[#1C1B19] text-[#A7A6A2] hover:text-white'
+                }`}
+              >
+                <div className="grid h-10 w-10 shrink-0 grid-cols-2 overflow-hidden rounded-lg shadow">
+                  <div style={{ backgroundColor: t.lightHex }} />
+                  <div style={{ backgroundColor: t.darkHex }} />
+                  <div style={{ backgroundColor: t.darkHex }} />
+                  <div style={{ backgroundColor: t.lightHex }} />
+                </div>
+                <div>
+                  <div className="text-xs font-extrabold text-white">{t.labelVi}</div>
+                  <div className="font-mono text-[10px] text-[#8E8C88]">
+                    {t.lightHex} • {t.darkHex}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+};

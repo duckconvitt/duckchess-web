@@ -3,10 +3,11 @@ import type { VoiceGender } from '@/shared/types';
 
 export interface SpeakOptions {
   gender?: VoiceGender;
-  rate?: number;            // default 1.3
+  rate?: number;            // default 1.0 for mahiru, 1.3 for standard
   volume?: number;          // 0..1 default 0.85
   muted?: boolean;          // default false
   force?: boolean;
+  mood?: 'happy' | 'thinking' | 'warning' | 'celebrate';
   /**
    * When true, if an utterance is currently loading or speaking, do NOT interrupt
    * or cut off the active voice — instead queue this utterance in a 1-slot buffer
@@ -20,6 +21,12 @@ interface LivePreferences {
   rate: number;
   volume: number;
   muted: boolean;
+  internalVoiceCode: string | null;
+  voiceGrants: {
+    mahiru: string | null;
+    dopamine: string | null;
+    aatrox: string | null;
+  };
 }
 
 const DEFAULT_VOICE_RATE = 1.3;
@@ -38,6 +45,7 @@ let isAudioLoading = false;
 let pendingQueuedSpeech: { text: string; opts: SpeakOptions } | null = null;
 let activeCleanup: (() => void) | null = null;
 let activeLoadWatchdog: ReturnType<typeof setTimeout> | null = null;
+let activeSequenceNextHandler: (() => boolean) | null = null;
 
 function clearLoadWatchdog(): void {
   if (activeLoadWatchdog !== null) {
@@ -62,7 +70,32 @@ const livePrefs: LivePreferences = {
   rate: DEFAULT_VOICE_RATE,
   volume: 0.85,
   muted: false,
+  internalVoiceCode: null,
+  voiceGrants: {
+    mahiru: null,
+    dopamine: null,
+    aatrox: null,
+  },
 };
+
+export type ProtectedCoachAssetFile =
+  | 'mahiru.png'
+  | 'mahiru-avatar.png'
+  | 'dopamine.png'
+  | 'dopamine-avatar.png'
+  | 'aatrox.png'
+  | 'aatrox-avatar.png';
+
+/**
+ * Protected coach portrait endpoint — authenticated strictly via Same-Origin HttpOnly session
+ * & expiring HttpOnly voice-grant cookies (NEVER exposes grant tokens in URL query strings).
+ */
+export function getProtectedCoachAssetUrl(
+  fileName: ProtectedCoachAssetFile,
+  _legacyUnused?: string | null,
+): string {
+  return `/api/voice/asset/${fileName}`;
+}
 
 function clampVolume(v: number): number {
   if (!Number.isFinite(v)) return 0.85;
@@ -97,6 +130,9 @@ function getSharedAudio(): HTMLAudioElement | null {
     });
     sharedAudio.addEventListener('play', () => setSpeaking(true));
     sharedAudio.addEventListener('ended', () => {
+      if (activeSequenceNextHandler && activeSequenceNextHandler()) {
+        return;
+      }
       isAudioLoading = false;
       setSpeaking(false);
       flushQueuedSpeechIfAny();
@@ -157,7 +193,8 @@ function checkSuffixToSpokenVi(mark?: string): string {
 }
 
 export function cleanTextForVietnameseSpeech(raw: string): string {
-  let out = raw;
+  // 0. Strip parenthetical move-quality symbols like (!!), (!), (?), (??) so they don't split clauses mid-sentence
+  let out = raw.replace(/\(\s*[!?]+\s*\)/g, '');
 
   // 1. Strip move-number prefixes right before SAN/coordinates (e.g. 1.e4, 3...g6, 2.Nf3)
   out = out.replace(
@@ -264,10 +301,13 @@ export function cleanTextForVietnameseSpeech(raw: string): string {
 
   // 11. Phonetic Vietnamese pronunciation for common chess loanwords & technical abbreviations
   const LOANWORD_PHONETICS: Array<[RegExp, string]> = [
+    [/\bDuckChess\b/gi, 'đắc chét'],
     [/\bCaro-Kann\b/gi, 'ca rô can'],
     [/\bSicily\b/gi, 'xi xi li'],
+    [/\bSicilia\b/gi, 'xi xi li a'],
     [/\bLondon\b/gi, 'luân đôn'],
     [/\bGambit\b/gi, 'gam bít'],
+    [/\bBoss\b/gi, 'trùm cuối'],
     [/\bElo\b/gi, 'ê lô'],
     [/\bBot\b/gi, 'bót'],
     [/\bPro\b/gi, 'prô'],
@@ -285,8 +325,36 @@ export function cleanTextForVietnameseSpeech(raw: string): string {
     .trim();
 }
 
-function buildTtsUrl(cleanText: string, gender: VoiceGender, prefetch = false): string {
-  const base = `/api/tts?text=${encodeURIComponent(cleanText)}&gender=${encodeURIComponent(gender)}`;
+function applyAudioPlaybackSettings(
+  audio: HTMLAudioElement,
+  url: string,
+  rate: number,
+  volume: number,
+  muted: boolean,
+): void {
+  audio.src = url;
+  audio.volume = muted ? 0 : volume;
+  const anyAudio = audio as HTMLAudioElement & {
+    preservesPitch?: boolean;
+    mozPreservesPitch?: boolean;
+    webkitPreservesPitch?: boolean;
+  };
+  if ('preservesPitch' in anyAudio) anyAudio.preservesPitch = true;
+  if ('mozPreservesPitch' in anyAudio) anyAudio.mozPreservesPitch = true;
+  if ('webkitPreservesPitch' in anyAudio) anyAudio.webkitPreservesPitch = true;
+  audio.playbackRate = rate;
+}
+
+function buildTtsUrl(
+  cleanText: string,
+  gender: VoiceGender,
+  prefetch = false,
+  mood?: SpeakOptions['mood'],
+): string {
+  let base = `/api/tts?text=${encodeURIComponent(cleanText)}&gender=${encodeURIComponent(gender)}`;
+  if (mood) {
+    base += `&mood=${encodeURIComponent(mood)}`;
+  }
   return prefetch ? `${base}&prefetch=1` : base;
 }
 
@@ -380,6 +448,7 @@ export function stopSpeech(): void {
   clearLoadWatchdog();
   isAudioLoading = false;
   pendingQueuedSpeech = null;
+  activeSequenceNextHandler = null;
 
   if (activeCleanup) {
     try {
@@ -415,9 +484,32 @@ export function stopSpeech(): void {
 export const stopSpeaking = stopSpeech;
 
 export function syncSpeechPreferences(
-  prefs: Partial<Pick<SpeakOptions, 'gender' | 'rate' | 'volume' | 'muted'>>,
+  prefs: Partial<Pick<SpeakOptions, 'gender' | 'rate' | 'volume' | 'muted'>> & {
+    internalVoiceCode?: string | null;
+    voiceGrants?: Partial<Record<'mahiru' | 'dopamine' | 'aatrox', string | null>>;
+  },
 ): void {
-  if (prefs.gender === 'male' || prefs.gender === 'female') {
+  if (prefs.internalVoiceCode !== undefined) {
+    livePrefs.internalVoiceCode = prefs.internalVoiceCode;
+  }
+  if (prefs.voiceGrants) {
+    if (prefs.voiceGrants.mahiru !== undefined) {
+      livePrefs.voiceGrants.mahiru = prefs.voiceGrants.mahiru;
+    }
+    if (prefs.voiceGrants.dopamine !== undefined) {
+      livePrefs.voiceGrants.dopamine = prefs.voiceGrants.dopamine;
+    }
+    if (prefs.voiceGrants.aatrox !== undefined) {
+      livePrefs.voiceGrants.aatrox = prefs.voiceGrants.aatrox;
+    }
+  }
+  if (
+    prefs.gender === 'male' ||
+    prefs.gender === 'female' ||
+    prefs.gender === 'mahiru' ||
+    prefs.gender === 'dopamine' ||
+    prefs.gender === 'aatrox'
+  ) {
     livePrefs.gender = prefs.gender;
   }
   if (typeof prefs.rate === 'number') {
@@ -472,7 +564,7 @@ function drainPrefetchQueue(): void {
     const url = prefetchQueue.shift();
     if (!url) continue;
     activePrefetchCount += 1;
-    fetch(url, { priority: 'low' as RequestPriority })
+    fetch(url, { credentials: 'same-origin', priority: 'low' as RequestPriority })
       .then((res) => (res.ok ? res.arrayBuffer() : undefined))
       .catch(() => {
         prefetchedUrls.delete(url);
@@ -575,65 +667,218 @@ export function speakVietnamese(
     return;
   }
 
-  const url = buildTtsUrl(clean, gender, false);
-  prefetchedUrls.add(url);
+  // Deliver a single seamless MP3 stream per utterance for 100% iOS Safari & Android Chrome compatibility
+  const chunks = [clean];
+  const firstUrl = buildTtsUrl(chunks[0], gender, false, opts.mood);
+  prefetchedUrls.add(firstUrl);
 
+  const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const createdBlobUrls: string[] = [];
+  const preloadedNextUrls: Array<Promise<string>> = [];
+
+  if (chunks.length > 1 && typeof fetch === 'function' && typeof URL.createObjectURL === 'function') {
+    for (let i = 1; i < chunks.length; i += 1) {
+      const chunkUrl = buildTtsUrl(chunks[i], gender, false, opts.mood);
+      prefetchedUrls.add(chunkUrl);
+      const p = fetch(
+        chunkUrl,
+        abortCtrl
+          ? { credentials: 'same-origin', signal: abortCtrl.signal }
+          : { credentials: 'same-origin' },
+      )
+        .then(async (res) => {
+          if (!res.ok) return chunkUrl;
+          const blob = await res.blob();
+          if (requestId !== activeRequestId) return chunkUrl;
+          const bUrl = URL.createObjectURL(blob);
+          createdBlobUrls.push(bUrl);
+          return bUrl;
+        })
+        .catch(() => chunkUrl);
+      preloadedNextUrls.push(p);
+    }
+  }
+
+  let chunkIdx = 0;
   let settled = false;
+
+  const revokeAllBlobs = () => {
+    while (createdBlobUrls.length > 0) {
+      const u = createdBlobUrls.pop();
+      if (u) {
+        try {
+          URL.revokeObjectURL(u);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  };
+
   const cleanupListeners = () => {
     clearLoadWatchdog();
     audio.removeEventListener('error', onError);
     audio.removeEventListener('playing', onPlaying);
   };
 
+  const fullAbortCleanup = () => {
+    cleanupListeners();
+    activeSequenceNextHandler = null;
+    if (abortCtrl) {
+      try {
+        abortCtrl.abort();
+      } catch {
+        // ignore
+      }
+    }
+    revokeAllBlobs();
+  };
+
   const onPlaying = () => {
     settled = true;
     isAudioLoading = false;
-    cleanupListeners();
+    clearLoadWatchdog();
     if (requestId === activeRequestId) {
       setSpeaking(true);
     }
   };
 
   const onError = () => {
+    if (settled && chunkIdx > 0) {
+      fullAbortCleanup();
+      if (requestId === activeRequestId) {
+        setSpeaking(false);
+        flushQueuedSpeechIfAny();
+      }
+      return;
+    }
     if (settled) return;
     settled = true;
     isAudioLoading = false;
-    cleanupListeners();
+    fullAbortCleanup();
     if (requestId !== activeRequestId) return;
     setSpeaking(false);
     fallbackBrowserSpeech(clean, { gender, rate, volume, muted }, requestId);
   };
 
+  if (chunks.length > 1) {
+    activeSequenceNextHandler = () => {
+      if (requestId !== activeRequestId) return false;
+      const nextIndex = chunkIdx + 1;
+      if (nextIndex >= chunks.length) {
+        fullAbortCleanup();
+        return false;
+      }
+      chunkIdx = nextIndex;
+      const preloadPromise = preloadedNextUrls[nextIndex - 1];
+      const fallbackDirectUrl = buildTtsUrl(chunks[nextIndex], gender, false, opts.mood);
+
+      if (preloadPromise) {
+        void preloadPromise.then((resolvedUrl) => {
+          if (requestId !== activeRequestId) return;
+          applyAudioPlaybackSettings(
+            audio,
+            resolvedUrl,
+            livePrefs.rate,
+            livePrefs.volume,
+            livePrefs.muted,
+          );
+          const p = audio.play();
+          if (p && typeof p.catch === 'function') {
+            p.catch(() => {
+              if (requestId === activeRequestId) {
+                fullAbortCleanup();
+                setSpeaking(false);
+                flushQueuedSpeechIfAny();
+              }
+            });
+          }
+        });
+      } else {
+        applyAudioPlaybackSettings(
+          audio,
+          fallbackDirectUrl,
+          livePrefs.rate,
+          livePrefs.volume,
+          livePrefs.muted,
+        );
+        void audio.play();
+      }
+      return true;
+    };
+  } else {
+    activeSequenceNextHandler = null;
+  }
+
   audio.addEventListener('error', onError);
   audio.addEventListener('playing', onPlaying);
-  activeCleanup = cleanupListeners;
+  activeCleanup = fullAbortCleanup;
 
   // Guard against hung network / silent autoplay stalls so isAudioLoading can never stick true
+  const watchdogMs = gender === 'mahiru' ? 14000 : 6500;
   activeLoadWatchdog = setTimeout(() => {
     if (!settled && requestId === activeRequestId && isAudioLoading) {
       onError();
     }
-  }, 6500);
+  }, watchdogMs);
 
-  // Pitch-preserving client time-stretch (like YouTube 1.3x) so both cached Neural & fast GTX play at exact rate!
-  audio.src = url;
-  audio.volume = muted ? 0 : volume;
-  const anyAudio = audio as HTMLAudioElement & {
-    preservesPitch?: boolean;
-    mozPreservesPitch?: boolean;
-    webkitPreservesPitch?: boolean;
-  };
-  if ('preservesPitch' in anyAudio) anyAudio.preservesPitch = true;
-  if ('mozPreservesPitch' in anyAudio) anyAudio.mozPreservesPitch = true;
-  if ('webkitPreservesPitch' in anyAudio) anyAudio.webkitPreservesPitch = true;
-  audio.playbackRate = rate;
+  applyAudioPlaybackSettings(audio, firstUrl, rate, volume, muted);
 
   const playPromise = audio.play();
   if (playPromise && typeof playPromise.then === 'function') {
-    playPromise.catch(() => {
+    playPromise.catch((err: unknown) => {
       if (settled || requestId !== activeRequestId) return;
+
+      // Browser autoplay gate on fresh page load (before any user click/key gesture):
+      // keep the audio ready and trigger playback automatically on the user's very first interaction!
+      const errName =
+        err && typeof err === 'object' && 'name' in err
+          ? String((err as { name?: unknown }).name)
+          : '';
+      if (errName === 'NotAllowedError' && typeof window !== 'undefined') {
+        isAudioLoading = false;
+        const resumeOnFirstGesture = () => {
+          window.removeEventListener('pointerdown', resumeOnFirstGesture);
+          window.removeEventListener('click', resumeOnFirstGesture);
+          window.removeEventListener('keydown', resumeOnFirstGesture);
+          setTimeout(() => {
+            if (requestId !== activeRequestId || livePrefs.muted || livePrefs.volume <= 0.001) {
+              return;
+            }
+            applyAudioPlaybackSettings(
+              audio,
+              firstUrl,
+              livePrefs.rate,
+              livePrefs.volume,
+              livePrefs.muted,
+            );
+            audio.load();
+            const retry = audio.play();
+            if (retry && typeof retry.catch === 'function') {
+              retry.catch(() => {
+                if (!settled && requestId === activeRequestId) {
+                  settled = true;
+                  fullAbortCleanup();
+                }
+              });
+            }
+          }, 0);
+        };
+        window.addEventListener('pointerdown', resumeOnFirstGesture, { once: true });
+        window.addEventListener('click', resumeOnFirstGesture, { once: true });
+        window.addEventListener('keydown', resumeOnFirstGesture, { once: true });
+        const prevCleanup = activeCleanup;
+        activeCleanup = () => {
+          window.removeEventListener('pointerdown', resumeOnFirstGesture);
+          window.removeEventListener('click', resumeOnFirstGesture);
+          window.removeEventListener('keydown', resumeOnFirstGesture);
+          prevCleanup?.();
+        };
+        return;
+      }
+
       settled = true;
-      cleanupListeners();
+      fullAbortCleanup();
       fallbackBrowserSpeech(clean, { gender, rate, volume, muted }, requestId);
     });
   }

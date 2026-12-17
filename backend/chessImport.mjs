@@ -540,43 +540,81 @@ export async function resolveChessImportQuery(rawQuery, options = {}) {
   );
 }
 
+import {
+  enforceMemoryRateLimit,
+  extractClientIp,
+  SECURITY_HEADERS,
+  toSafePublicErrorMessage,
+} from '../cloudflare/securityGuard.mjs';
+
+const MAX_CHESS_IMPORT_BODY_BYTES = 36_864; // 36 KB strict cap
+
 export async function handleChessImportHttpRequest(req, res) {
   try {
+    const clientIp = extractClientIp(
+      (h) => req.headers?.[h.toLowerCase()] ?? req.headers?.[h],
+      req.socket?.remoteAddress || '127.0.0.1',
+      { trustProxy: process.env.TRUST_PROXY === '1' },
+    );
+    enforceMemoryRateLimit(`node_chess_import:${clientIp}`, 15, 60_000);
+
     let query = '';
     let knownUsernames = [];
     if (req.method === 'GET') {
       const parsedUrl = new URL(req.url || '/', 'http://localhost');
-      query = parsedUrl.searchParams.get('q') || '';
-      const rawKnown = parsedUrl.searchParams.get('knownUsernames') || '';
+      query = (parsedUrl.searchParams.get('q') || '').slice(0, 32_000);
+      const rawKnown = (parsedUrl.searchParams.get('knownUsernames') || '').slice(0, 512);
       if (rawKnown) {
-        knownUsernames = rawKnown.split(',').map((s) => s.trim()).filter(Boolean);
+        knownUsernames = rawKnown
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 8);
       }
     } else if (req.method === 'POST') {
       const chunks = [];
+      let totalBytes = 0;
       for await (const chunk of req) {
-        chunks.push(chunk);
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+        totalBytes += buf.length;
+        if (totalBytes > MAX_CHESS_IMPORT_BODY_BYTES) {
+          const err = new Error('Dữ liệu biên bản ván đấu vượt quá giới hạn 36KB cho phép.');
+          err.statusCode = 413;
+          throw err;
+        }
+        chunks.push(buf);
       }
-      const bodyStr = Buffer.concat(chunks).toString('utf8');
+      const bodyStr = Buffer.concat(chunks).toString('utf8').trim();
       const json = bodyStr ? JSON.parse(bodyStr) : {};
-      query = json.query || json.q || '';
+      query = String(json.query || json.q || '').slice(0, 32_000);
       if (Array.isArray(json.knownUsernames)) {
-        knownUsernames = json.knownUsernames.filter((x) => typeof x === 'string');
+        knownUsernames = json.knownUsernames.filter((x) => typeof x === 'string').slice(0, 8);
       }
     }
 
     const payload = await resolveChessImportQuery(query, { knownUsernames });
     res.statusCode = 200;
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+      res.setHeader(k, v);
+    }
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
     res.end(JSON.stringify(payload));
   } catch (err) {
+    const status = typeof err?.statusCode === 'number' ? err.statusCode : 400;
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+      res.setHeader(k, v);
+    }
+    if (status === 429 && err?.retryAfterSec) {
+      res.setHeader('Retry-After', String(err.retryAfterSec));
+    }
     const msg =
       err instanceof Error
         ? err.name === 'AbortError'
           ? 'Kết nối tới máy chủ cờ vua quá thời gian. Vui lòng thử lại.'
-          : err.message
+          : toSafePublicErrorMessage(err, 'Không thể tải ván đấu lúc này.')
         : 'Không thể tải ván đấu lúc này.';
-    res.statusCode = 400;
+    res.statusCode = status;
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.end(JSON.stringify({ ok: false, error: msg }));
   }

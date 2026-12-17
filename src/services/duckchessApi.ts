@@ -1,5 +1,7 @@
 import { CONSENT_VERSION_VN, STORAGE_KEYS } from '@/shared/constants';
 import type {
+  EloPillarScores,
+  EloSkillScores,
   FriendshipOverview,
   FriendUserSummary,
   MatchGameMode,
@@ -25,13 +27,33 @@ export interface LoginPayload {
 }
 
 export interface OAuthLoginPayload {
-  provider: 'google' | 'facebook' | 'quick' | 'guest';
+  provider: 'quick' | 'guest';
   displayName?: string;
-  existingUserId?: string;
   acceptTerms: boolean;
   acceptPrivacy: boolean;
   consentVersion?: string;
 }
+
+export type ServerProgressPayload =
+  | { action: 'choose_zero_track' }
+  | { action: 'reset_onboarding' }
+  | {
+      action: 'complete_elo_test';
+      estimatedElo: number;
+      skillScores?: EloSkillScores | null;
+      pillarScores?: EloPillarScores | null;
+      ratingDeviation?: number;
+      recentEloQuestionIds?: string[];
+    }
+  | {
+      action: 'complete_lesson';
+      lessonId: string;
+      stageId?: string;
+    }
+  | {
+      action: 'complete_boss';
+      stageId: string;
+    };
 
 export interface CreateMatchPayload {
   id?: string;
@@ -50,23 +72,69 @@ export interface CreateMatchPayload {
   playedAt?: string;
 }
 
-export function getStoredSessionToken(): string | null {
+/**
+ * Volatile in-memory token ONLY (never persisted to `localStorage` to prevent XSS token theft).
+ * Browser persistence across page reloads relies on the `HttpOnly; Secure; SameSite=Lax` `dc_session` cookie.
+ */
+let volatileSessionToken: string | null = null;
+let hasCookieAuthenticatedSession = false;
+
+function purgeLegacyLocalStorageSecrets(): void {
   try {
-    return localStorage.getItem(STORAGE_KEYS.SESSION_TOKEN);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(STORAGE_KEYS.SESSION_TOKEN);
+      localStorage.removeItem(STORAGE_KEYS.INTERNAL_VOICE_CODE);
+      localStorage.removeItem(STORAGE_KEYS.INTERNAL_VOICE_GRANTS);
+    }
   } catch {
-    return null;
+    // Ignore storage access errors
   }
 }
 
+purgeLegacyLocalStorageSecrets();
+
+export function getStoredSessionToken(): string | null {
+  purgeLegacyLocalStorageSecrets();
+  return volatileSessionToken;
+}
+
+export function hasActiveSessionAuth(): boolean {
+  return hasCookieAuthenticatedSession || Boolean(volatileSessionToken);
+}
+
 export function setStoredSessionToken(token: string | null): void {
+  volatileSessionToken = token ? token.trim() : null;
+  hasCookieAuthenticatedSession = Boolean(volatileSessionToken);
+  purgeLegacyLocalStorageSecrets();
+}
+
+export function clearAllClientSessionStorage(): void {
+  volatileSessionToken = null;
+  hasCookieAuthenticatedSession = false;
   try {
-    if (!token) {
-      localStorage.removeItem(STORAGE_KEYS.SESSION_TOKEN);
-    } else {
-      localStorage.setItem(STORAGE_KEYS.SESSION_TOKEN, token);
+    if (typeof localStorage === 'undefined') return;
+    localStorage.removeItem(STORAGE_KEYS.CURRENT_USER_ID);
+    localStorage.removeItem(STORAGE_KEYS.USERS_MAP);
+    localStorage.removeItem(STORAGE_KEYS.LOCAL_MATCHES_FALLBACK);
+    localStorage.removeItem(STORAGE_KEYS.LAST_CHESS_USERNAME);
+    localStorage.removeItem(STORAGE_KEYS.SESSION_TOKEN);
+    localStorage.removeItem(STORAGE_KEYS.INTERNAL_VOICE_CODE);
+    localStorage.removeItem(STORAGE_KEYS.INTERNAL_VOICE_GRANTS);
+
+    const keysToDelete: string[] = [];
+    if (typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('duckchess_voice_hidden_')) {
+          keysToDelete.push(k);
+        }
+      }
+    }
+    for (const k of keysToDelete) {
+      localStorage.removeItem(k);
     }
   } catch {
-    // Ignore quota errors
+    // Ignore storage errors
   }
 }
 
@@ -77,15 +145,22 @@ async function apiFetch<T>(
   const token = getStoredSessionToken();
   const headers: Record<string, string> = {
     Accept: 'application/json',
+    'X-DuckChess-Client': 'web-v1',
     ...(options.body ? { 'Content-Type': 'application/json' } : {}),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...((options.headers as Record<string, string> | undefined) ?? {}),
   };
 
   const res = await fetch(path, {
+    credentials: 'same-origin',
     ...options,
     headers,
   });
+
+  if (res.status === 401) {
+    volatileSessionToken = null;
+    hasCookieAuthenticatedSession = false;
+  }
 
   let data: (T & { ok?: boolean; error?: string }) | null = null;
   try {
@@ -120,6 +195,7 @@ export async function apiRegisterAccount(
     },
   );
   setStoredSessionToken(data.token);
+  hasCookieAuthenticatedSession = true;
   return { token: data.token, user: data.user };
 }
 
@@ -134,6 +210,7 @@ export async function apiLoginAccount(
     },
   );
   setStoredSessionToken(data.token);
+  hasCookieAuthenticatedSession = true;
   return { token: data.token, user: data.user };
 }
 
@@ -151,14 +228,13 @@ export async function apiLoginOAuthOrQuick(
     },
   );
   setStoredSessionToken(data.token);
+  hasCookieAuthenticatedSession = true;
   return { token: data.token, user: data.user };
 }
 
 export async function apiLogoutSession(): Promise<void> {
   try {
-    if (getStoredSessionToken()) {
-      await apiFetch<{ ok: true }>('/api/db/auth/logout', { method: 'POST' });
-    }
+    await apiFetch<{ ok: true }>('/api/db/auth/logout', { method: 'POST' });
   } catch {
     // Ignore offline logout
   } finally {
@@ -166,10 +242,48 @@ export async function apiLogoutSession(): Promise<void> {
   }
 }
 
+export async function apiChangePassword(params: {
+  currentPassword?: string;
+  newPassword: string;
+}): Promise<{ user: UserProfile; messageVi: string }> {
+  const data = await apiFetch<{
+    ok: true;
+    token: string;
+    user: UserProfile;
+    messageVi: string;
+  }>('/api/db/auth/password', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+  setStoredSessionToken(data.token);
+  hasCookieAuthenticatedSession = true;
+  return { user: data.user, messageVi: data.messageVi };
+}
+
+export async function apiRevokeAllSessions(
+  keepCurrent = true,
+): Promise<{ messageVi: string }> {
+  const data = await apiFetch<{
+    ok: true;
+    token?: string;
+    messageVi: string;
+  }>('/api/db/auth/revoke-sessions', {
+    method: 'POST',
+    body: JSON.stringify({ keepCurrent }),
+  });
+  if (keepCurrent && data.token) {
+    setStoredSessionToken(data.token);
+    hasCookieAuthenticatedSession = true;
+  } else if (!keepCurrent) {
+    setStoredSessionToken(null);
+  }
+  return { messageVi: data.messageVi };
+}
+
 export async function apiFetchCurrentUser(): Promise<UserProfile | null> {
-  if (!getStoredSessionToken()) return null;
   try {
     const data = await apiFetch<{ ok: true; user: UserProfile }>('/api/db/me');
+    hasCookieAuthenticatedSession = true;
     return data.user;
   } catch {
     return null;
@@ -215,9 +329,47 @@ function upsertLocalMatchFallback(record: MatchHistoryRecord): void {
   writeLocalMatchesFallback(deduped);
 }
 
+function adoptServerAssignedProfile(previousId: string, serverUser: UserProfile): void {
+  try {
+    const newId = serverUser?.id;
+    if (!newId) return;
+
+    const rawMap = localStorage.getItem(STORAGE_KEYS.USERS_MAP);
+    const map = rawMap ? (JSON.parse(rawMap) as Record<string, UserProfile>) : {};
+    if (previousId && previousId !== newId) {
+      delete map[previousId];
+    }
+    map[newId] = serverUser;
+    localStorage.setItem(STORAGE_KEYS.USERS_MAP, JSON.stringify(map));
+
+    const currentActiveId = localStorage.getItem(STORAGE_KEYS.CURRENT_USER_ID);
+    if (!currentActiveId || currentActiveId === previousId) {
+      localStorage.setItem(STORAGE_KEYS.CURRENT_USER_ID, newId);
+    }
+
+    // Migrate ONLY matches explicitly belonging to `previousId` (NEVER adopt anonymous `local_user`!)
+    if (previousId && previousId !== newId && previousId !== 'local_user') {
+      const localMatches = readLocalMatchesFallback();
+      let changed = false;
+      for (const m of localMatches) {
+        if (m.userId === previousId) {
+          m.userId = newId;
+          changed = true;
+        }
+      }
+      if (changed) {
+        writeLocalMatchesFallback(localMatches);
+      }
+    }
+  } catch {
+    // Ignore storage synchronization errors
+  }
+}
+
 export async function apiSyncLocalAccountSession(
   profile: UserProfile,
 ): Promise<{ token: string; user: UserProfile } | null> {
+  if (profile.provider === 'password') return null;
   try {
     const data = await apiFetch<{ ok: true; token: string; user: UserProfile }>(
       '/api/db/auth/sync',
@@ -229,6 +381,10 @@ export async function apiSyncLocalAccountSession(
     if (data.token) {
       setStoredSessionToken(data.token);
     }
+    hasCookieAuthenticatedSession = true;
+    if (data.user) {
+      adoptServerAssignedProfile(profile.id, data.user);
+    }
     return { token: data.token, user: data.user };
   } catch {
     return null;
@@ -238,11 +394,37 @@ export async function apiSyncLocalAccountSession(
 export async function apiSyncUserProfile(
   profile: Partial<UserProfile>,
 ): Promise<UserProfile | null> {
-  if (!getStoredSessionToken()) return null;
+  if (!hasActiveSessionAuth()) return null;
   try {
     const data = await apiFetch<{ ok: true; user: UserProfile }>('/api/db/profile', {
       method: 'PUT',
-      body: JSON.stringify({ profile }),
+      body: JSON.stringify({
+        profile: {
+          displayName: profile.displayName,
+          bio: profile.bio,
+          avatarColor: profile.avatarColor,
+          voiceEnabled: profile.voiceEnabled,
+          voiceMuted: profile.voiceMuted,
+          voiceVolume: profile.voiceVolume,
+          voiceGender: profile.voiceGender,
+          voiceRate: profile.voiceRate,
+        },
+      }),
+    });
+    return data.user;
+  } catch {
+    return null;
+  }
+}
+
+export async function apiApplyServerProgress(
+  payload: ServerProgressPayload,
+): Promise<UserProfile | null> {
+  if (!hasActiveSessionAuth()) return null;
+  try {
+    const data = await apiFetch<{ ok: true; user: UserProfile }>('/api/db/progress', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
     return data.user;
   } catch {
@@ -254,6 +436,7 @@ export async function apiUpdateAccountMeta(params: {
   displayName?: string;
   bio?: string;
   username?: string;
+  currentPassword?: string;
 }): Promise<UserProfile> {
   const data = await apiFetch<{ ok: true; user: UserProfile }>('/api/db/profile', {
     method: 'PUT',
@@ -263,61 +446,67 @@ export async function apiUpdateAccountMeta(params: {
 }
 
 export async function apiFetchMatchHistory(userId?: string): Promise<MatchHistoryRecord[]> {
-  const activeProfile = readCurrentLocalUserProfile();
-  const effectiveUserId = (userId && userId.trim()) || activeProfile?.id || '';
+  const requestedId = (userId && userId.trim()) || '';
+  let activeProfile = readCurrentLocalUserProfile();
 
-  const allLocal = readLocalMatchesFallback();
-  let migratedLegacyLocal = false;
-  const userLocalMatches: MatchHistoryRecord[] = [];
-
-  for (const item of allLocal) {
-    if (!effectiveUserId) {
-      userLocalMatches.push(item);
-    } else if (item.userId === effectiveUserId) {
-      userLocalMatches.push(item);
-    } else if (item.userId === 'local_user' && activeProfile?.id === effectiveUserId) {
-      // Adopt matches recorded before user ID hydration
-      item.userId = effectiveUserId;
-      migratedLegacyLocal = true;
-      userLocalMatches.push(item);
+  if (!hasActiveSessionAuth() && activeProfile && activeProfile.provider !== 'password') {
+    const synced = await apiSyncLocalAccountSession(activeProfile);
+    if (synced?.user) {
+      activeProfile = synced.user;
     }
   }
 
-  if (migratedLegacyLocal) {
+  const effectiveUserId = activeProfile?.id || requestedId;
+
+  // Strictly isolate matches by exact `effectiveUserId` (NEVER adopt `local_user` or another user's matches!)
+  const allLocal = readLocalMatchesFallback();
+  let migratedSameGuestId = false;
+  const userLocalMatches: MatchHistoryRecord[] = [];
+
+  if (effectiveUserId && effectiveUserId !== 'local_user') {
+    for (const item of allLocal) {
+      if (item.userId === effectiveUserId) {
+        userLocalMatches.push(item);
+      } else if (
+        requestedId &&
+        requestedId !== 'local_user' &&
+        item.userId === requestedId &&
+        activeProfile?.id === effectiveUserId &&
+        activeProfile?.provider !== 'password'
+      ) {
+        item.userId = effectiveUserId;
+        migratedSameGuestId = true;
+        userLocalMatches.push(item);
+      }
+    }
+  }
+
+  if (migratedSameGuestId) {
     writeLocalMatchesFallback(allLocal);
   }
 
   try {
-    const qs = effectiveUserId ? `?userId=${encodeURIComponent(effectiveUserId)}` : '';
-    const data = await apiFetch<{ ok: true; matches: MatchHistoryRecord[] }>(
-      `/api/db/matches${qs}`,
-    );
+    const data = await apiFetch<{ ok: true; matches: MatchHistoryRecord[] }>('/api/db/matches');
+    hasCookieAuthenticatedSession = true;
     const serverMatches = Array.isArray(data.matches) ? data.matches : [];
     const serverIds = new Set(serverMatches.map((m) => m.id));
 
     const unsyncedLocal = userLocalMatches.filter((lm) => !serverIds.has(lm.id));
-    if (unsyncedLocal.length > 0 && effectiveUserId) {
-      // Automatically backfill any cached local matches into SQLite in the background
+    if (unsyncedLocal.length > 0 && effectiveUserId && effectiveUserId !== 'local_user') {
       void (async () => {
         for (const lm of unsyncedLocal) {
           try {
-            const resp = await apiFetch<{
+            await apiFetch<{
               ok: true;
               match: MatchHistoryRecord;
-              token?: string;
             }>('/api/db/matches', {
               method: 'POST',
               body: JSON.stringify({
                 match: lm,
-                userId: effectiveUserId,
-                userProfile: activeProfile,
               }),
             });
-            if (resp.token) {
-              setStoredSessionToken(resp.token);
-            }
           } catch {
-            // Keep safely in localStorage for future retry
+            // Keep safely in localStorage for future retry by the same owner
           }
         }
       })();
@@ -336,11 +525,10 @@ export async function apiRecordMatch(
   match: CreateMatchPayload,
   fallbackUserId = 'local_user',
 ): Promise<MatchHistoryRecord | null> {
-  const activeProfile = readCurrentLocalUserProfile();
-  const effectiveUserId =
-    (fallbackUserId && fallbackUserId !== 'local_user' ? fallbackUserId : null) ??
+  let activeProfile = readCurrentLocalUserProfile();
+  let effectiveUserId =
     activeProfile?.id ??
-    fallbackUserId ??
+    (fallbackUserId && fallbackUserId !== 'local_user' ? fallbackUserId : null) ??
     'local_user';
 
   const matchId = match.id ?? `match_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -353,7 +541,6 @@ export async function apiRecordMatch(
         ? 'Đấu Trùm'
         : 'Phân tích');
 
-  // 1. Write synchronously to localStorage FIRST so even an immediate F5 reload never loses the match
   const optimisticRecord: MatchHistoryRecord = {
     id: matchId,
     userId: effectiveUserId,
@@ -371,14 +558,24 @@ export async function apiRecordMatch(
     pgn: match.pgn,
     playedAt,
   };
-  upsertLocalMatchFallback(optimisticRecord);
+  if (effectiveUserId !== 'local_user') {
+    upsertLocalMatchFallback(optimisticRecord);
+  }
 
-  // 2. Persist to SQLite (auto-syncing local user profile if session token was missing or expired)
+  if (!hasActiveSessionAuth() && activeProfile && activeProfile.provider !== 'password') {
+    const synced = await apiSyncLocalAccountSession(activeProfile);
+    if (synced?.user) {
+      activeProfile = synced.user;
+      effectiveUserId = synced.user.id;
+      optimisticRecord.userId = effectiveUserId;
+      upsertLocalMatchFallback(optimisticRecord);
+    }
+  }
+
   try {
     const data = await apiFetch<{
       ok: true;
       match: MatchHistoryRecord;
-      token?: string;
     }>('/api/db/matches', {
       method: 'POST',
       body: JSON.stringify({
@@ -388,13 +585,9 @@ export async function apiRecordMatch(
           timeLabel,
           playedAt,
         },
-        userId: effectiveUserId,
-        userProfile: activeProfile,
       }),
     });
-    if (data.token) {
-      setStoredSessionToken(data.token);
-    }
+    hasCookieAuthenticatedSession = true;
     upsertLocalMatchFallback(data.match);
     return data.match;
   } catch {

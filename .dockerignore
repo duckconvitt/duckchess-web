@@ -6,5 +6,15 @@ data
 .env
 .env.*
 !.env.example
+.dev.vars
+.dev.vars.*
+PRIVATE_INVITE_CODES.txt
+*INVITE_CODES*
+backend/voices
+public/_mahiru_pack
+public/_dopamine_pack
+public/_aatrox_pack
+public/_*_pack
 *.log
 src/tests
+src/**/__tests__

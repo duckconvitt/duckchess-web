@@ -58,6 +58,7 @@ export const HumanCoachHeader: React.FC<HumanCoachHeaderProps> = ({
       volume: effectiveVol,
       muted: false,
       force: true,
+      mood,
     });
   };
 
@@ -111,7 +112,7 @@ export const HumanCoachHeader: React.FC<HumanCoachHeaderProps> = ({
             </span>
           ) : (
             <span className="text-xs font-extrabold text-[#457536]">
-              Huấn luyện viên Cờ Vua
+              {voiceGender === 'mahiru' ? 'Trợ lý Cờ Vua Mahiru' : 'Huấn luyện viên Cờ Vua'}
             </span>
           )}
 

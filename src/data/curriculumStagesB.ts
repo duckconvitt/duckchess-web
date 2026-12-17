@@ -27,6 +27,8 @@ export const CURRICULUM_STAGES_B: StageMetadata[] = [
       victorySpeechVi:
         'Xuất sắc! Bạn đã đánh bại Bot 1300 Elo bằng khai cuộc bài bản — Chặng 5 Tuyệt Kỹ Chiếu Hết đang chờ!',
       xpReward: 220,
+      initialTimeSec: 300,
+      incrementSec: 1,
     },
     lessons: [
       {
@@ -416,6 +418,8 @@ export const CURRICULUM_STAGES_B: StageMetadata[] = [
       victorySpeechVi:
         'Tuyệt vời! Bạn đã hạ gục Bot 1450 Elo bằng kỹ năng sát cuộc sắc bén — sẵn sàng bước vào Chặng 6 Chiến Lược Trung Cuộc!',
       xpReward: 250,
+      initialTimeSec: 300,
+      incrementSec: 1,
     },
     lessons: [
       {
@@ -785,6 +789,8 @@ export const CURRICULUM_STAGES_B: StageMetadata[] = [
       victorySpeechVi:
         'Đẳng cấp cao thủ! Bạn đã vượt qua Bot 1600 Elo — chỉ còn Chặng 7 Tinh Hoa Tàn Cuộc cuối cùng!',
       xpReward: 280,
+      initialTimeSec: 300,
+      incrementSec: 1,
     },
     lessons: [
       {
@@ -1078,6 +1084,8 @@ export const CURRICULUM_STAGES_B: StageMetadata[] = [
       victorySpeechVi:
         'Chúc mừng nhà vô địch Học Viện ChessTutor! Bạn đã hoàn thành xuất sắc toàn bộ 8 Chặng, 56 Bài học và 8 trận Boss đỉnh cao!',
       xpReward: 400,
+      initialTimeSec: 300,
+      incrementSec: 1,
     },
     lessons: [
       {

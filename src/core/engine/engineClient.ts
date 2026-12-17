@@ -138,7 +138,7 @@ export async function analyzeMoveOffThread(
   fenAfter: string,
 ): Promise<{ analysis: CoachMoveAnalysis | null; evalAfterCp: number }> {
   try {
-    return await analyzeSingleMoveWithStockfish(fenBefore, uci);
+    return await analyzeSingleMoveWithStockfish(fenBefore, uci, { liveFast: true });
   } catch {
     // Fall back to local engine Web Worker below if Stockfish WASM is unavailable
   }

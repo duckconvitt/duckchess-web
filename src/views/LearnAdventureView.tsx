@@ -35,6 +35,12 @@ import {
   getStepHintPieceSpeechVi,
   moveToUci,
 } from '@/core/chess/boardUtils';
+import {
+  applyMoveClockIncrement,
+  formatBossClockMs,
+  hasSufficientMatingMaterial,
+  resolveBossClockSpec,
+} from '@/core/chess/bossClock';
 import { shouldCommentateLiveMatchMove } from '@/core/coach/coachCommentary';
 import {
   buildAdventureMapProgression,
@@ -67,6 +73,7 @@ function buildBossMatchPgn(params: {
   blackName: string;
   whiteElo: number;
   blackElo: number;
+  timeControlHeader: string;
   result: '1-0' | '0-1' | '1/2-1/2';
   movesSan: string[];
 }): string {
@@ -75,6 +82,7 @@ function buildBossMatchPgn(params: {
     `[Event "DuckChess Stage Boss Battle"]`,
     `[Site "DuckChess Academy"]`,
     `[Date "${dateStr}"]`,
+    `[TimeControl "${params.timeControlHeader}"]`,
     `[White "${params.whiteName.replace(/"/g, "'")}"]`,
     `[Black "${params.blackName.replace(/"/g, "'")}"]`,
     `[WhiteElo "${params.whiteElo}"]`,
@@ -216,26 +224,43 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
   const [solvedCelebration, setSolvedCelebration] = useState<SolvedCelebration | null>(null);
   const [levelCompleteBanner, setLevelCompleteBanner] = useState<LevelCompleteBanner | null>(null);
 
-  // Boss Battle State
+  // Boss Battle State & 5p + 1s Fischer Clock
+  const bossClockSpec = useMemo(() => resolveBossClockSpec(stage.boss), [stage.boss]);
   const [bossFen, setBossFen] = useState(new Chess().fen());
   const [bossMovesSan, setBossMovesSan] = useState<string[]>([]);
   const [bossLastUci, setBossLastUci] = useState<string | null>(null);
   const [bossThinking, setBossThinking] = useState(false);
   const [bossFinished, setBossFinished] = useState<'win' | 'loss' | 'draw' | null>(null);
-  const [bossUndoSnapshot, setBossUndoSnapshot] = useState<{ fen: string; moves: string[] } | null>(null);
+  const [bossUndoSnapshot, setBossUndoSnapshot] = useState<{
+    fen: string;
+    moves: string[];
+    whiteMaxMsOnUndo: number;
+  } | null>(null);
+  const [bossWhiteDisplayMs, setBossWhiteDisplayMs] = useState<number>(bossClockSpec.initialTimeMs);
+  const [bossBlackDisplayMs, setBossBlackDisplayMs] = useState<number>(bossClockSpec.initialTimeMs);
+  const [bossIncrementFlashSide, setBossIncrementFlashSide] = useState<'w' | 'b' | null>(null);
 
   const timerRef = useRef<number | null>(null);
   const choreoTimersRef = useRef<number[]>([]);
   const isAnimatingHopRef = useRef(false);
   const bossSeqRef = useRef<number>(0);
   const bossRecordedRef = useRef<boolean>(false);
+  const bossWhiteBaseMsRef = useRef<number>(bossClockSpec.initialTimeMs);
+  const bossBlackBaseMsRef = useRef<number>(bossClockSpec.initialTimeMs);
+  const bossTurnStartedAtRef = useRef<number>(0);
+  const bossActiveClockSideRef = useRef<'w' | 'b' | null>(null);
+  const bossFenRef = useRef<string>(bossFen);
+  bossFenRef.current = bossFen;
+  const bossMovesSanRef = useRef<string[]>(bossMovesSan);
+  bossMovesSanRef.current = bossMovesSan;
   const [currentEvalCp, setCurrentEvalCp] = useState<number>(0);
 
   const recordBossMatchOutcome = (
     outcome: 'win' | 'loss' | 'draw',
     movesSan: string[],
+    allowZeroMoveTimeout = false,
   ) => {
-    if (bossRecordedRef.current || movesSan.length === 0) return;
+    if (bossRecordedRef.current || (movesSan.length === 0 && !allowZeroMoveTimeout)) return;
     bossRecordedRef.current = true;
     const result: '1-0' | '0-1' | '1/2-1/2' =
       outcome === 'win' ? '1-0' : outcome === 'loss' ? '0-1' : '1/2-1/2';
@@ -248,12 +273,13 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
       blackName,
       whiteElo,
       blackElo,
+      timeControlHeader: bossClockSpec.pgnHeader,
       result,
       movesSan,
     });
     void recordCompletedMatch({
       mode: 'boss',
-      timeLabel: 'Đấu Trùm',
+      timeLabel: `Đấu Trùm (${bossClockSpec.shortLabelVi})`,
       whiteName,
       blackName,
       whiteElo,
@@ -294,6 +320,98 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
     return id;
   };
 
+  const handleBossTimeout = (expiredSide: 'w' | 'b') => {
+    bossActiveClockSideRef.current = null;
+    bossSeqRef.current += 1;
+    setBossThinking(false);
+    setBossUndoSnapshot(null);
+
+    let liveChess: Chess;
+    try {
+      liveChess = new Chess(bossFenRef.current);
+    } catch {
+      liveChess = new Chess();
+    }
+
+    if (expiredSide === 'w') {
+      setBossWhiteDisplayMs(0);
+      if (!hasSufficientMatingMaterial(liveChess, 'b')) {
+        setBossFinished('draw');
+        setCoachMood('thinking');
+        const drawMsg =
+          'Hết giờ nhưng Boss không còn đủ quân để chiếu hết — ván đấu được xử Hòa!';
+        setCoachText(drawMsg);
+        speakCoach(drawMsg);
+        recordBossMatchOutcome('draw', bossMovesSanRef.current, true);
+        return;
+      }
+      playMoveSound('wrong');
+      setBossFinished('loss');
+      setCoachMood('warning');
+      const lossMsg =
+        'Hết giờ thi đấu (5 phút + 1 giây/nước)! Đừng nản — bấm "Đấu lại" để phục thù nhanh và quyết đoán hơn nhé.';
+      setCoachText(lossMsg);
+      speakCoach(lossMsg);
+      recordBossMatchOutcome('loss', bossMovesSanRef.current, true);
+      return;
+    }
+
+    // Boss ('b') ran out of time
+    setBossBlackDisplayMs(0);
+    if (!hasSufficientMatingMaterial(liveChess, 'w')) {
+      setBossFinished('draw');
+      setCoachMood('thinking');
+      const drawMsg = 'Boss hết giờ nhưng bên Trắng không đủ quân chiếu hết — ván đấu Hòa!';
+      setCoachText(drawMsg);
+      speakCoach(drawMsg);
+      recordBossMatchOutcome('draw', bossMovesSanRef.current, true);
+      return;
+    }
+    playMoveSound('success');
+    setBossFinished('win');
+    setLevelCompleteBanner({
+      badgeNumber: '🏆',
+      titleVi: `Thắng Giờ ${stage.boss.nameVi}!`,
+      subtitleVi: `+${stage.boss.xpReward} XP · Mở khóa Chặng sau`,
+      xpGain: stage.boss.xpReward,
+    });
+    setCoachMood('celebrate');
+    setCoachText(stage.boss.victorySpeechVi);
+    speakCoach(stage.boss.victorySpeechVi);
+    const nextStage = CURRICULUM_STAGES[stageIndex + 1];
+    completeStageBoss(stage.id, stage.boss.xpReward, nextStage?.id);
+    recordBossMatchOutcome('win', bossMovesSanRef.current, true);
+  };
+
+  useEffect(() => {
+    if (mode !== 'boss' || bossFinished) return undefined;
+    const id = window.setInterval(() => {
+      const activeSide = bossActiveClockSideRef.current;
+      if (!activeSide) return;
+      const elapsed = Math.max(0, performance.now() - bossTurnStartedAtRef.current);
+      if (activeSide === 'w') {
+        const rem = Math.max(0, bossWhiteBaseMsRef.current - elapsed);
+        setBossWhiteDisplayMs(rem);
+        if (rem <= 0) {
+          handleBossTimeout('w');
+        }
+      } else {
+        const rem = Math.max(0, bossBlackBaseMsRef.current - elapsed);
+        setBossBlackDisplayMs(rem);
+        if (rem <= 0) {
+          handleBossTimeout('b');
+        }
+      }
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [mode, bossFinished, stage.id, stageIndex]);
+
+  useEffect(() => {
+    if (!bossIncrementFlashSide) return undefined;
+    const id = window.setTimeout(() => setBossIncrementFlashSide(null), 750);
+    return () => window.clearTimeout(id);
+  }, [bossIncrementFlashSide, bossMovesSan.length]);
+
   useEffect(() => {
     if (mode === 'solve' && !solvePassed) {
       timerRef.current = window.setInterval(() => {
@@ -308,6 +426,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
 
   useEffect(
     () => () => {
+      bossActiveClockSideRef.current = null;
       clearChoreoTimers();
       stopSpeech();
       if (timerRef.current) window.clearInterval(timerRef.current);
@@ -344,6 +463,18 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
     });
   }, [activeLesson?.id, localIdx, stage.id, voiceGender, voiceRate, voiceMuted]);
 
+  const didSpeakInitialMapRef = useRef(false);
+  const initialMapTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (initialMapTimerRef.current !== null) {
+        window.clearTimeout(initialMapTimerRef.current);
+      }
+    },
+    [],
+  );
+
   // Sync map board preview ONLY when manually browsing nodes (skip right after solving a lesson while celebrating / waiting for "Ải tiếp theo >")
   useEffect(() => {
     if (
@@ -358,13 +489,15 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
     if (!node) return;
     const s = CURRICULUM_STAGES[node.stageIndex ?? 0] ?? CURRICULUM_STAGES[0];
     const lIdx = node.localLessonIndex ?? 0;
+    let nextMapSpeech = '';
     if (node.kind === 'boss') {
       setBoardOrientation('white');
       setBoardFen(new Chess().fen());
       setLastMoveUci(null);
       setStepFootprints([]);
       setCoachMood('thinking');
-      setCoachText(s.boss.introSpeechVi);
+      nextMapSpeech = s.boss.introSpeechVi;
+      setCoachText(nextMapSpeech);
     } else if (s.lessons[lIdx]) {
       const lesson = s.lessons[lIdx];
       const cleanTitle = stripLeadingNodePrefix(lesson.titleVi);
@@ -373,9 +506,18 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
       setLastMoveUci(null);
       setStepFootprints([]);
       setCoachMood('happy');
-      setCoachText(
-        `Ải ${node.index}: ${cleanTitle}. Bấm nút xanh bên dưới để vào giải ngay!`,
-      );
+      nextMapSpeech = `Ải ${node.index}: ${cleanTitle}. Bấm nút xanh bên dưới để vào giải ngay!`;
+      setCoachText(nextMapSpeech);
+    }
+    if (nextMapSpeech && !didSpeakInitialMapRef.current) {
+      if (initialMapTimerRef.current !== null) {
+        window.clearTimeout(initialMapTimerRef.current);
+      }
+      initialMapTimerRef.current = window.setTimeout(() => {
+        didSpeakInitialMapRef.current = true;
+        initialMapTimerRef.current = null;
+        speakCoach(nextMapSpeech, false);
+      }, 60);
     }
   }, [mode, safeGlobalIdx, lastSolvedGlobalIdx]);
 
@@ -436,9 +578,17 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
     setDisplayPawnIdx(globalIdx);
 
     if (node.kind === 'boss') {
+      const targetSpec = resolveBossClockSpec(s.boss);
       bossSeqRef.current += 1;
       bossRecordedRef.current = false;
       const fresh = new Chess().fen();
+      bossWhiteBaseMsRef.current = targetSpec.initialTimeMs;
+      bossBlackBaseMsRef.current = targetSpec.initialTimeMs;
+      bossTurnStartedAtRef.current = performance.now();
+      bossActiveClockSideRef.current = 'w';
+      setBossWhiteDisplayMs(targetSpec.initialTimeMs);
+      setBossBlackDisplayMs(targetSpec.initialTimeMs);
+      setBossIncrementFlashSide(null);
       setBoardOrientation('white');
       setBossFen(fresh);
       setBossThinking(false);
@@ -453,6 +603,8 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
       speakCoach(s.boss.introSpeechVi);
       return;
     }
+
+    bossActiveClockSideRef.current = null;
 
     const lesson = s.lessons[lIdx];
     if (!lesson) return;
@@ -656,9 +808,23 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
     }, 420);
   };
 
-  // Stage Boss Battle Move Handler (Off-Thread Web Worker Analysis & Bot Search — 0ms UI lag!)
+  // Stage Boss Battle Move Handler (5p + 1s Fischer Clock + Off-Thread Web Worker Search)
   const handleBossPlayerMove = (from: Square, to: Square, promotion?: PieceSymbol) => {
     if (mode !== 'boss' || bossThinking || bossFinished) return;
+    if (bossActiveClockSideRef.current !== 'w') return;
+
+    const nowMs = performance.now();
+    const playerElapsedMs = Math.max(0, nowMs - bossTurnStartedAtRef.current);
+    const wClock = applyMoveClockIncrement(
+      bossWhiteBaseMsRef.current,
+      playerElapsedMs,
+      bossClockSpec.incrementMs,
+    );
+    if (wClock.expired) {
+      handleBossTimeout('w');
+      return;
+    }
+
     const chess = new Chess(bossFen);
     if (chess.turn() !== 'w' || chess.isGameOver()) return;
 
@@ -668,17 +834,30 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
     const moved = applyUciMove(chess, uci);
     if (!moved) return;
 
+    const whiteRemainingBeforeIncrement = Math.max(
+      1,
+      bossWhiteBaseMsRef.current - Math.round(playerElapsedMs),
+    );
+
     // 1. Apply player move immediately on Frame 0 (<0.1ms) for silky 144 FPS glide
     const nextFen = chess.fen();
     const seq = ++bossSeqRef.current;
     const updatedPlayerMoves = [...prevMoves, moved.san];
-    setBossUndoSnapshot({ fen: prevFen, moves: prevMoves });
+    bossFenRef.current = nextFen;
+    bossMovesSanRef.current = updatedPlayerMoves;
+    setBossUndoSnapshot({
+      fen: prevFen,
+      moves: prevMoves,
+      whiteMaxMsOnUndo: whiteRemainingBeforeIncrement,
+    });
     setBossFen(nextFen);
     setBossMovesSan(updatedPlayerMoves);
     setBossLastUci(moveToUci(moved));
     setSolvedCelebration(null);
 
     if (chess.isCheckmate()) {
+      bossActiveClockSideRef.current = null;
+      setBossWhiteDisplayMs(whiteRemainingBeforeIncrement);
       playMoveSound('success');
       setCurrentEvalCp(90000);
       setBossFinished('win');
@@ -706,6 +885,8 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
     }
 
     if (chess.isDraw()) {
+      bossActiveClockSideRef.current = null;
+      setBossWhiteDisplayMs(whiteRemainingBeforeIncrement);
       setCurrentEvalCp(0);
       setBossFinished('draw');
       const drawMsg = 'Ván đấu hòa! Bạn đã giữ vững thế trận trước Boss.';
@@ -714,6 +895,15 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
       recordBossMatchOutcome('draw', updatedPlayerMoves);
       return;
     }
+
+    // Player completed legal move within time -> grant +1s Fischer increment & start Boss clock!
+    bossWhiteBaseMsRef.current = wClock.nextRemainingMs;
+    setBossWhiteDisplayMs(wClock.nextRemainingMs);
+    if (bossClockSpec.incrementMs > 0) {
+      setBossIncrementFlashSide('w');
+    }
+    bossTurnStartedAtRef.current = nowMs;
+    bossActiveClockSideRef.current = 'b';
 
     // 2. Run Coach commentary analysis & Boss search in parallel on the background Web Worker!
     setBossThinking(true);
@@ -741,7 +931,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
           });
           setCoachMood(isBrilliant ? 'celebrate' : 'warning');
           setCoachText(analysis.coachSpeechVi);
-          speakCoach(analysis.coachSpeechVi, true);
+          speakCoach(analysis.coachSpeechVi, false);
         }
       })
       .catch(() => {});
@@ -753,7 +943,19 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
 
     Promise.all([botPromise, delayPromise])
       .then(([{ candidate: botPick, evalAfterCp }]) => {
-        if (seq !== bossSeqRef.current) return;
+        if (seq !== bossSeqRef.current || bossActiveClockSideRef.current !== 'b') return;
+        const botNowMs = performance.now();
+        const botElapsedMs = Math.max(0, botNowMs - bossTurnStartedAtRef.current);
+        const bClock = applyMoveClockIncrement(
+          bossBlackBaseMsRef.current,
+          botElapsedMs,
+          bossClockSpec.incrementMs,
+        );
+        if (bClock.expired) {
+          handleBossTimeout('b');
+          return;
+        }
+
         if (botPick) {
           const botChess = new Chess(nextFen);
           const botMoved = applyUciMove(botChess, botPick.uci);
@@ -764,26 +966,47 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
             else playMoveSound('move');
 
             const updatedBossMoves = [...updatedPlayerMoves, botMoved.san];
-            setBossFen(botChess.fen());
+            const botNextFen = botChess.fen();
+            bossFenRef.current = botNextFen;
+            bossMovesSanRef.current = updatedBossMoves;
+            setBossFen(botNextFen);
             setCurrentEvalCp(evalAfterCp);
             setBossMovesSan(updatedBossMoves);
             setBossLastUci(botPick.uci);
 
             if (botChess.isCheckmate()) {
+              bossActiveClockSideRef.current = null;
+              setBossBlackDisplayMs(Math.max(1, bossBlackBaseMsRef.current - Math.round(botElapsedMs)));
               setBossFinished('loss');
               const lossMsg = 'Bot vừa chiếu hết! Đừng nản — bấm "Đấu lại" để phục thù ngay nhé.';
               setCoachMood('warning');
               setCoachText(lossMsg);
               speakCoach(lossMsg, true);
               recordBossMatchOutcome('loss', updatedBossMoves);
-            } else if (botChess.isDraw()) {
+              setBossThinking(false);
+              return;
+            }
+            if (botChess.isDraw()) {
+              bossActiveClockSideRef.current = null;
+              setBossBlackDisplayMs(Math.max(1, bossBlackBaseMsRef.current - Math.round(botElapsedMs)));
               setBossFinished('draw');
               const drawMsg = 'Ván đấu kết thúc hòa!';
               setCoachMood('thinking');
               setCoachText(drawMsg);
               speakCoach(drawMsg, true);
               recordBossMatchOutcome('draw', updatedBossMoves);
+              setBossThinking(false);
+              return;
             }
+
+            // Boss move completed -> grant +1s Fischer increment to Boss & hand clock back to Player!
+            bossBlackBaseMsRef.current = bClock.nextRemainingMs;
+            setBossBlackDisplayMs(bClock.nextRemainingMs);
+            if (bossClockSpec.incrementMs > 0) {
+              setBossIncrementFlashSide('b');
+            }
+            bossTurnStartedAtRef.current = botNowMs;
+            bossActiveClockSideRef.current = 'w';
           }
         }
         setBossThinking(false);
@@ -908,6 +1131,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
               <button
                 type="button"
                 onClick={() => {
+                  bossActiveClockSideRef.current = null;
                   clearChoreoTimers();
                   stopSpeech();
                   isAnimatingHopRef.current = false;
@@ -935,7 +1159,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
               </div>
               <div className="text-[11px] font-bold text-white/80">
                 {mode === 'boss'
-                  ? `Thực chiến Tốt nghiệp · ${stage.boss.elo} Elo`
+                  ? `Thực chiến Tốt nghiệp · ${stage.boss.elo} Elo · ⏱ ${bossClockSpec.shortLabelVi}`
                   : `${stage.eloRangeLabel} · ${totalCompletedNodes}/${allNodes.length} ải toàn khóa`}
               </div>
             </div>
@@ -1097,10 +1321,83 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
 
         {mode === 'boss' && (
           <div className="flex flex-1 flex-col justify-between bg-[#262421] p-3.5 min-h-0 overflow-hidden">
+            {/* Dual 5p + 1s Fischer Digital Chess Clocks (Boss Black vs Player White) */}
+            <div className="mb-2.5 grid grid-cols-2 gap-2 shrink-0" data-testid="boss-dual-clocks">
+              {/* Boss (Black) Clock */}
+              <div
+                className={`flex flex-col justify-between rounded-lg border px-3 py-2 transition ${
+                  !bossFinished && bossThinking
+                    ? bossBlackDisplayMs < 30_000
+                      ? 'border-[#FA412D] bg-[#FA412D]/15 ring-1 ring-[#FA412D]/50'
+                      : 'border-[#E5B869]/70 bg-[#2E2B27] ring-1 ring-[#E5B869]/30'
+                    : 'border-[#3B3936] bg-[#1E1D1A] opacity-80'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="inline-flex items-center gap-1.5 truncate text-[11px] font-bold text-[#C2BFBA]">
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-sm border border-white/30 bg-[#141311]" />
+                    <span className="truncate">Boss {stage.boss.elo}</span>
+                  </span>
+                  {bossIncrementFlashSide === 'b' && (
+                    <span className="rounded bg-[#81B64C]/25 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[#A9E06E]">
+                      +{Math.round(bossClockSpec.incrementMs / 1000)}s
+                    </span>
+                  )}
+                </div>
+                <div
+                  className={`mt-0.5 flex items-center gap-1.5 font-mono text-lg font-black tracking-tight tabular-nums ${
+                    !bossFinished && bossBlackDisplayMs < 30_000
+                      ? 'text-[#FF8A7A]'
+                      : !bossFinished && bossThinking
+                        ? 'text-[#F5C563]'
+                        : 'text-[#D5D3CE]'
+                  }`}
+                >
+                  <Clock className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                  <span>{formatBossClockMs(bossBlackDisplayMs)}</span>
+                </div>
+              </div>
+
+              {/* Player (White) Clock */}
+              <div
+                className={`flex flex-col justify-between rounded-lg border px-3 py-2 transition ${
+                  !bossFinished && !bossThinking
+                    ? bossWhiteDisplayMs < 30_000
+                      ? 'border-[#FA412D] bg-[#FA412D]/15 ring-1 ring-[#FA412D]/60 animate-pulse'
+                      : 'border-[#81B64C] bg-[#2B3324] ring-1 ring-[#81B64C]/40'
+                    : 'border-[#3B3936] bg-[#1E1D1A] opacity-85'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="inline-flex items-center gap-1.5 truncate text-[11px] font-bold text-white">
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-sm border border-black/40 bg-[#F4F3EF]" />
+                    <span className="truncate">Bạn ({bossClockSpec.shortLabelVi})</span>
+                  </span>
+                  {bossIncrementFlashSide === 'w' && (
+                    <span className="rounded bg-[#81B64C]/30 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[#B7F07B]">
+                      +{Math.round(bossClockSpec.incrementMs / 1000)}s
+                    </span>
+                  )}
+                </div>
+                <div
+                  className={`mt-0.5 flex items-center gap-1.5 font-mono text-lg font-black tracking-tight tabular-nums ${
+                    !bossFinished && bossWhiteDisplayMs < 30_000
+                      ? 'text-[#FF8A7A]'
+                      : !bossFinished && !bossThinking
+                        ? 'text-white'
+                        : 'text-[#D5D3CE]'
+                  }`}
+                >
+                  <Clock className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                  <span>{formatBossClockMs(bossWhiteDisplayMs)}</span>
+                </div>
+              </div>
+            </div>
+
             <div className="flex-1 overflow-y-auto rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
               {bossMovesSan.length === 0 ? (
                 <div className="flex h-full items-center justify-center text-xs text-[#787570] text-center px-4">
-                  Bạn cầm Trắng đi trước — hãy đấu sòng phẳng với Bot {stage.boss.elo} Elo! (Có thể đặt nước đi trước khi Bot đang nghĩ)
+                  Bạn cầm Trắng đi trước — thể thức {bossClockSpec.shortLabelVi} (5 phút, mỗi nước +1 giây) với Bot {stage.boss.elo} Elo!
                 </div>
               ) : (
                 <div className="space-y-0.5 font-mono text-xs">
@@ -1126,6 +1423,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
               <button
                 type="button"
                 onClick={() => {
+                  bossActiveClockSideRef.current = null;
                   playMoveSound('success');
                   setBossFinished('win');
                   setLevelCompleteBanner({
@@ -1151,6 +1449,20 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
             {bossFinished === 'win' && (
               <div className="mt-2.5 rounded-lg border border-[#81B64C]/60 bg-[#81B64C]/15 p-2.5 text-center text-xs font-extrabold text-[#b7e488]">
                 {stage.boss.victorySpeechVi}
+              </div>
+            )}
+
+            {bossFinished === 'loss' && (
+              <div className="mt-2.5 rounded-lg border border-[#FA412D]/60 bg-[#FA412D]/15 p-2.5 text-center text-xs font-extrabold text-[#FF9B8E]">
+                {bossWhiteDisplayMs <= 0
+                  ? '⏰ Hết giờ thi đấu (5p + 1s)! Bấm "Đấu lại" bên dưới để phục thù Boss ngay.'
+                  : '⚔️ Boss đã giành chiến thắng ván này — bấm "Đấu lại" để thử lại nhé!'}
+              </div>
+            )}
+
+            {bossFinished === 'draw' && (
+              <div className="mt-2.5 rounded-lg border border-[#E5B869]/50 bg-[#E5B869]/12 p-2.5 text-center text-xs font-extrabold text-[#F5C563]">
+                🤝 Ván đấu Hòa — bạn cần Chiến thắng trước Boss để mở khóa Chặng kế tiếp!
               </div>
             )}
           </div>
@@ -1196,6 +1508,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                         stages: CURRICULUM_STAGES,
                         targetStageId: s.id,
                       });
+                      bossActiveClockSideRef.current = null;
                       isAnimatingHopRef.current = false;
                       setLastSolvedGlobalIdx(null);
                       setSelectedGlobalIdx(targetGlobal);
@@ -1220,7 +1533,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                       <div className="min-w-0">
                         <div className="truncate text-xs font-extrabold text-white">{s.titleVi}</div>
                         <div className="text-[11px] text-[#A7A6A2]">
-                          Ải {firstNum}–{lastLessonNum} + ⚔️ Bot {s.boss.elo} Elo
+                          Ải {firstNum}–{lastLessonNum} + ⚔️ Bot {s.boss.elo} Elo ({resolveBossClockSpec(s.boss).shortLabelVi})
                         </div>
                         {s.sourceRef && (
                           <div className="truncate text-[10px] font-semibold text-[#81B64C]">
@@ -1301,7 +1614,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                   {selectedNode?.kind === 'boss' ? (
                     <>
                       <Swords className="h-4 w-4" />
-                      Đấu Bot {stage.boss.elo} Elo
+                      Đấu Boss {stage.boss.elo} Elo ({bossClockSpec.shortLabelVi})
                     </>
                   ) : lastSolvedGlobalIdx !== null ? (
                     <>
@@ -1384,7 +1697,24 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                   onClick={() => {
                     bossSeqRef.current += 1;
                     setBossThinking(false);
+                    const nowPerf = performance.now();
+                    const liveWhiteMs =
+                      bossActiveClockSideRef.current === 'w'
+                        ? bossWhiteBaseMsRef.current -
+                          Math.max(0, nowPerf - bossTurnStartedAtRef.current)
+                        : bossWhiteBaseMsRef.current;
+                    const clampedWhiteMs = Math.max(
+                      500,
+                      Math.min(Math.round(liveWhiteMs), bossUndoSnapshot.whiteMaxMsOnUndo),
+                    );
+                    bossWhiteBaseMsRef.current = clampedWhiteMs;
+                    setBossWhiteDisplayMs(clampedWhiteMs);
+                    bossTurnStartedAtRef.current = nowPerf;
+                    bossActiveClockSideRef.current = 'w';
+                    setBossIncrementFlashSide(null);
                     const restoredFen = bossUndoSnapshot.fen;
+                    bossFenRef.current = restoredFen;
+                    bossMovesSanRef.current = bossUndoSnapshot.moves;
                     setBossFen(restoredFen);
                     setBossMovesSan(bossUndoSnapshot.moves);
                     setBossLastUci(null);

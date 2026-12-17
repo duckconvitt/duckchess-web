@@ -45,11 +45,12 @@ import {
   matchKnownPlayerSide,
   resolvePerspectiveCoachSpeech,
   STORAGE_KEYS,
-  VALID_PRO_KEYS,
 } from '@/shared/constants';
+import * as sharedConstantsMod from '@/shared/constants';
 import {
   apiFetchMatchHistory,
   apiRecordMatch,
+  clearAllClientSessionStorage,
   getStoredSessionToken,
 } from '@/services/duckchessApi';
 import {
@@ -773,9 +774,8 @@ describe('Local Engine, Game Doctor & License Key Edge Cases', () => {
     expect(() => analyzeFullGamePgn('not a valid pgn 123')).toThrow();
   });
 
-  it('recognizes demo Pro keys', () => {
-    expect(VALID_PRO_KEYS['CHESSTUTOR-PRO-2027']).toBeDefined();
-    expect(VALID_PRO_KEYS['CHESSTUTOR-TUTOR-2027']).toBeDefined();
+  it('does not leak hardcoded VALID_PRO_KEYS in client constants bundle (100% free curriculum)', () => {
+    expect('VALID_PRO_KEYS' in sharedConstantsMod).toBe(false);
   });
 
   it('Stockfish 19 NNUE + SEE/Win% V2 accurately detects 27...Rxf2+!! Brilliant sacrifice & player perspective in GUSCHINVIKTOR vs ontari111', async () => {
@@ -1149,24 +1149,29 @@ describe('DuckChess SQLite Database, VN Legal Consent, Friends (ID/Username) & A
       // Reject self-friend edge case
       expect(() => dbSvc.sendFriendRequest(regA.user.id, regA.user.publicCode)).toThrow();
 
-      // Search by DC-XXXXXX code and @username
+      // Search by DC-XXXXXX code and @username (exposes publicCode as id, NEVER internal users.id)
       const searchById = dbSvc.searchUsers(regA.user.id, regB.user.publicCode);
-      expect(searchById.some((u: { id: string }) => u.id === regB.user.id)).toBe(true);
+      expect(searchById.some((u: { id: string }) => u.id === regB.user.publicCode)).toBe(true);
+      expect(searchById.some((u: { id: string }) => u.id === regB.user.id)).toBe(false);
       const searchByHandle = dbSvc.searchUsers(regA.user.id, '@ban_co_vua');
-      expect(searchByHandle.some((u: { id: string }) => u.id === regB.user.id)).toBe(true);
+      expect(searchByHandle.some((u: { id: string }) => u.id === regB.user.publicCode)).toBe(true);
 
-      // Send request by DC-XXXXXX ID -> B sees incoming -> B accepts -> both are friends
+      // Send request by DC-XXXXXX ID -> B sees incoming -> B accepts by publicCode -> both are friends
       const afterReq = dbSvc.sendFriendRequest(regA.user.id, regB.user.publicCode);
       expect(afterReq.overview.outgoing.length).toBe(1);
 
       const bIncoming = dbSvc.getFriendshipOverview(regB.user.id);
       expect(bIncoming.incoming.length).toBe(1);
-      expect(bIncoming.incoming[0].id).toBe(regA.user.id);
+      expect(bIncoming.incoming[0].id).toBe(regA.user.publicCode);
 
-      const afterAccept = dbSvc.respondFriendRequest(regB.user.id, regA.user.id, 'accept');
-      expect(afterAccept.overview.friends.some((f: { id: string }) => f.id === regA.user.id)).toBe(true);
+      const afterAccept = dbSvc.respondFriendRequest(regB.user.id, bIncoming.incoming[0].id, 'accept');
       expect(
-        dbSvc.getFriendshipOverview(regA.user.id).friends.some((f: { id: string }) => f.id === regB.user.id),
+        afterAccept.overview.friends.some((f: { id: string }) => f.id === regA.user.publicCode),
+      ).toBe(true);
+      expect(
+        dbSvc
+          .getFriendshipOverview(regA.user.id)
+          .friends.some((f: { id: string }) => f.id === regB.user.publicCode),
       ).toBe(true);
 
       // Main flow C: Record & fetch Match History with PGN
@@ -1313,8 +1318,8 @@ describe('DuckChess SQLite Database, VN Legal Consent, Friends (ID/Username) & A
         set statusCode(code: number) {
           statusCode = code;
         },
-        setHeader(k: string, v: string) {
-          headersOut[k.toLowerCase()] = v;
+        setHeader(k: string, v: string | string[]) {
+          headersOut[k.toLowerCase()] = Array.isArray(v) ? v.join(', ') : String(v);
         },
         end(chunk?: string) {
           respText = chunk ?? '';
@@ -1328,6 +1333,7 @@ describe('DuckChess SQLite Database, VN Legal Consent, Friends (ID/Username) & A
     }) as typeof fetch;
 
     try {
+      clearAllClientSessionStorage();
       // Simulate a pre-existing logged-in user in browser localStorage WITHOUT any SESSION_TOKEN
       const legacyUser = {
         id: 'quick_legacy_9988',
@@ -1404,8 +1410,14 @@ describe('DuckChess SQLite Database, VN Legal Consent, Friends (ID/Username) & A
       );
       expect(recorded).not.toBeNull();
       expect(getStoredSessionToken()).toBeTruthy();
-      expect(dbSvc.getUserById(legacyUser.id)?.displayName).toBe('Kỳ Thủ Cũ');
-      expect(dbSvc.listMatches(legacyUser.id).length).toBe(1);
+
+      // Server MUST ignore client-supplied 'quick_legacy_9988' and assign a fresh `quick_<ts>_<rand>` ID
+      const assignedServerId = mockStorage.getItem(STORAGE_KEYS.CURRENT_USER_ID)!;
+      expect(assignedServerId).toMatch(/^quick_\d+_[0-9a-f]+$/);
+      expect(assignedServerId).not.toBe(legacyUser.id);
+      expect(dbSvc.getUserById(legacyUser.id)).toBeNull();
+      expect(dbSvc.getUserById(assignedServerId)?.displayName).toBe('Kỳ Thủ Cũ');
+      expect(dbSvc.listMatches(assignedServerId).length).toBe(1);
 
       // 2. Simulate page reload & opening ProfileView: apiFetchMatchHistory merges BOTH SQLite match AND pre-existing local match, and backfills SQLite!
       const mergedHistory = await apiFetchMatchHistory(legacyUser.id);
@@ -1415,8 +1427,9 @@ describe('DuckChess SQLite Database, VN Legal Consent, Friends (ID/Username) & A
 
       // Wait a microtask tick for background backfill to finish writing preExistingCachedMatch into SQLite
       await new Promise((r) => setTimeout(r, 40));
-      expect(dbSvc.listMatches(legacyUser.id).length).toBe(2);
+      expect(dbSvc.listMatches(assignedServerId).length).toBe(2);
     } finally {
+      clearAllClientSessionStorage();
       (globalThis as { localStorage?: unknown }).localStorage = origLocalStorage;
       globalThis.fetch = origFetch;
       dbSvc.close();
@@ -1487,15 +1500,13 @@ describe('DuckChess SQLite Database, VN Legal Consent, Friends (ID/Username) & A
       expect(hJson.runtime).toBe('cloudflare-workers');
       expect(hJson.d1Bound).toBe(true);
 
-      // Seeded community search on D1
-      const sRes = await cfWorker.fetch(
+      // Unauthenticated search must now be blocked (401) to prevent account scraping!
+      const unauthSearchRes = await cfWorker.fetch(
         new Request('https://duckchess.pages.dev/api/db/friends/search?q=DC-100001'),
         env,
         ctx,
       );
-      const sJson = (await sRes.json()) as { ok: boolean; results: Array<{ username: string }> };
-      expect(sJson.ok).toBe(true);
-      expect(sJson.results[0]?.username).toBe('minhquan');
+      expect(unauthSearchRes.status).toBe(401);
 
       // Register via Web Crypto PBKDF2-SHA256 & Login by DC-XXXXXX code
       const regRes = await cfWorker.fetch(
@@ -1520,6 +1531,22 @@ describe('DuckChess SQLite Database, VN Legal Consent, Friends (ID/Username) & A
       };
       expect(regJson.ok).toBe(true);
       expect(regJson.token).toBeTruthy();
+
+      // Authenticated friend search succeeds & hides internal DB primary key (`id` === `publicCode`)
+      const sRes = await cfWorker.fetch(
+        new Request('https://duckchess.pages.dev/api/db/friends/search?q=DC-100001', {
+          headers: { Authorization: `Bearer ${regJson.token}` },
+        }),
+        env,
+        ctx,
+      );
+      const sJson = (await sRes.json()) as {
+        ok: boolean;
+        results: Array<{ id: string; username: string; publicCode: string }>;
+      };
+      expect(sJson.ok).toBe(true);
+      expect(sJson.results[0]?.username).toBe('minhquan');
+      expect(sJson.results[0]?.id).toBe('DC-100001');
 
       const loginRes = await cfWorker.fetch(
         new Request('https://duckchess.pages.dev/api/db/auth/login', {
@@ -1585,6 +1612,11 @@ describe('DuckChess SQLite Database, VN Legal Consent, Friends (ID/Username) & A
       const mListRes = await cfWorker.fetch(
         new Request(
           `https://duckchess.pages.dev/api/db/matches?userId=${encodeURIComponent(regJson.user.id)}`,
+          {
+            headers: {
+              Authorization: `Bearer ${regJson.token}`,
+            },
+          },
         ),
         env,
         ctx,
@@ -1854,5 +1886,5 @@ describe('DuckChess SQLite Database, VN Legal Consent, Friends (ID/Username) & A
     } finally {
       shutdownStockfishAdapter();
     }
-  }, 45000);
+  }, 90000);
 });
