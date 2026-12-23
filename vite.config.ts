@@ -70,4 +70,35 @@ export default defineConfig({
     port: 5173,
     host: true,
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(rawId) {
+          const id = rawId.replace(/\\/g, '/');
+          if (id.includes('node_modules/react') || id.includes('node_modules/scheduler')) {
+            return 'vendor-react';
+          }
+          if (id.includes('node_modules/chess.js')) {
+            return 'vendor-chess';
+          }
+          if (id.includes('node_modules/lucide-react')) {
+            return 'vendor-icons';
+          }
+          if (id.includes('/src/data/curriculum')) {
+            return 'data-curriculum';
+          }
+          if (id.includes('/src/data/eloQuestions')) {
+            return 'data-elo';
+          }
+          if (
+            id.includes('/src/data/tacticalPuzzles') ||
+            id.includes('/src/data/openingRepertoire') ||
+            id.includes('/src/data/endgameDrills')
+          ) {
+            return 'data-practice';
+          }
+        },
+      },
+    },
+  },
 });

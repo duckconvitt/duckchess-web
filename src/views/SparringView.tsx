@@ -1,15 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import {
+  Activity,
   ArrowUpDown,
+  BookOpen,
   Bot,
+  Check,
+  Clock,
+  Copy,
   Flag,
+  Lightbulb,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
   Trophy,
   Undo2,
+  X,
 } from 'lucide-react';
+import { CapturedMaterialStrip } from '@/components/CapturedMaterialStrip';
 import { ChessPieceSvg } from '@/components/ChessPieces';
 import { EvalBar } from '@/components/EvalBar';
 import { HumanCoachHeader } from '@/components/HumanCoachHeader';
@@ -20,6 +28,11 @@ import {
   getMaterialBalanceCp,
   moveToUci,
 } from '@/core/chess/boardUtils';
+import {
+  applyMoveClockIncrement,
+  formatBossClockMs,
+  hasSufficientMatingMaterial,
+} from '@/core/chess/bossClock';
 import { prewarmLivePositionWithStockfish } from '@/core/chesscom/chessComService';
 import { shouldCommentateLiveMatchMove } from '@/core/coach/coachCommentary';
 import {
@@ -27,51 +40,109 @@ import {
   chooseBotMoveOffThread,
   evaluateFenOffThread,
 } from '@/core/engine/engineClient';
-import { BOT_SPEED_MS } from '@/shared/constants';
-import type { BotSpeed } from '@/shared/types';
+import {
+  BOT_PERSONALITIES,
+  BOT_SPEED_MS,
+  SPARRING_TIME_CONTROLS,
+} from '@/shared/constants';
+import type {
+  BotPersonalityId,
+  ExternalSparringRequest,
+  SparringTimeControlId,
+} from '@/shared/types';
 import { useApp } from '@/state/AppContext';
 import { playMoveSound } from '@/utils/chessSounds';
+import { detectEcoOpeningFromMoves } from '@/utils/ecoOpeningDetector';
 import { prefetchVietnameseTts, speakVietnamese, stopSpeech } from '@/utils/speech';
+
+export interface SparringViewProps {
+  externalSparringRequest?: ExternalSparringRequest | null;
+  onReviewCompletedMatch?: (pgn: string, playerSide: 'w' | 'b') => void;
+}
+
+const STANDARD_START_FEN = new Chess().fen();
 
 const ELO_PRESETS = [
   { label: '450 · Tập sự', value: 450 },
   { label: '750 · Cơ bản', value: 750 },
   { label: '1050 · Trung cấp', value: 1050 },
   { label: '1350 · Khá', value: 1350 },
-  { label: '1600 · CLB', value: 1600 },
+  { label: '1600 · CLB (SF)', value: 1600 },
+  { label: '1900 · Cao thủ (SF)', value: 1900 },
+  { label: '2200 · Kiện tướng (SF19)', value: 2200 },
 ];
 
+interface UndoSnapshot {
+  fen: string;
+  movesSan: string[];
+  lastMoveUci: string | null;
+}
+
 function buildSparringPgn(params: {
+  startFen: string;
   whiteName: string;
   blackName: string;
   whiteElo: number;
   blackElo: number;
+  timeControlPgn: string;
   result: '1-0' | '0-1' | '1/2-1/2';
   movesSan: string[];
 }): string {
   const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '.');
-  const headers = [
-    `[Event "DuckChess Sparring"]`,
-    `[Site "DuckChess Academy"]`,
-    `[Date "${dateStr}"]`,
-    `[White "${params.whiteName.replace(/"/g, "'")}"]`,
-    `[Black "${params.blackName.replace(/"/g, "'")}"]`,
-    `[WhiteElo "${params.whiteElo}"]`,
-    `[BlackElo "${params.blackElo}"]`,
-    `[Result "${params.result}"]`,
-  ];
-  const moveTokens: string[] = [];
-  for (let i = 0; i < params.movesSan.length; i += 2) {
-    const moveNum = Math.floor(i / 2) + 1;
-    const wMove = params.movesSan[i];
-    const bMove = params.movesSan[i + 1];
-    moveTokens.push(bMove ? `${moveNum}. ${wMove} ${bMove}` : `${moveNum}. ${wMove}`);
+  const isCustomFen = params.startFen !== STANDARD_START_FEN;
+
+  try {
+    const builder = new Chess(params.startFen);
+    for (const san of params.movesSan) {
+      builder.move(san);
+    }
+    const headers: string[] = [
+      `[Event "DuckChess Sparring"]`,
+      `[Site "DuckChess Academy"]`,
+      `[Date "${dateStr}"]`,
+      `[White "${params.whiteName.replace(/"/g, "'")}"]`,
+      `[Black "${params.blackName.replace(/"/g, "'")}"]`,
+      `[WhiteElo "${params.whiteElo}"]`,
+      `[BlackElo "${params.blackElo}"]`,
+      ...(params.timeControlPgn !== '-' ? [`[TimeControl "${params.timeControlPgn}"]`] : []),
+      ...(isCustomFen ? [`[SetUp "1"]`, `[FEN "${params.startFen}"]`] : []),
+      `[Result "${params.result}"]`,
+    ];
+
+    const rawPgn = builder.pgn();
+    const bodyOnly = rawPgn.replace(/^\[[^\]]*\]\s*/gm, '').trim();
+    const cleanBody = bodyOnly
+      ? `${bodyOnly.replace(/\s+(?:1-0|0-1|1\/2-1\/2|\*)\s*$/, '')} ${params.result}`
+      : params.result;
+    return `${headers.join('\n')}\n\n${cleanBody}`;
+  } catch {
+    const fallbackHeaders = [
+      `[Event "DuckChess Sparring"]`,
+      `[Site "DuckChess Academy"]`,
+      `[Date "${dateStr}"]`,
+      `[White "${params.whiteName.replace(/"/g, "'")}"]`,
+      `[Black "${params.blackName.replace(/"/g, "'")}"]`,
+      `[WhiteElo "${params.whiteElo}"]`,
+      `[BlackElo "${params.blackElo}"]`,
+      `[Result "${params.result}"]`,
+    ];
+    const moveTokens: string[] = [];
+    for (let i = 0; i < params.movesSan.length; i += 2) {
+      const moveNum = Math.floor(i / 2) + 1;
+      const wMove = params.movesSan[i];
+      const bMove = params.movesSan[i + 1];
+      moveTokens.push(bMove ? `${moveNum}. ${wMove} ${bMove}` : `${moveNum}. ${wMove}`);
+    }
+    const body =
+      moveTokens.length > 0 ? `${moveTokens.join(' ')} ${params.result}` : params.result;
+    return `${fallbackHeaders.join('\n')}\n\n${body}`;
   }
-  const body = moveTokens.length > 0 ? `${moveTokens.join(' ')} ${params.result}` : params.result;
-  return `${headers.join('\n')}\n\n${body}`;
 }
 
-export const SparringView: React.FC = () => {
+export const SparringView: React.FC<SparringViewProps> = ({
+  externalSparringRequest,
+  onReviewCompletedMatch,
+}) => {
   const {
     user,
     recordCompletedMatch,
@@ -80,14 +151,21 @@ export const SparringView: React.FC = () => {
     voiceVolume,
     voiceMuted,
   } = useApp();
-  const [fen, setFen] = useState(new Chess().fen());
+
+  const [startFen, setStartFen] = useState<string>(STANDARD_START_FEN);
+  const [customScenarioLabel, setCustomScenarioLabel] = useState<string | null>(null);
+  const [fen, setFen] = useState<string>(STANDARD_START_FEN);
   const [moveHistorySan, setMoveHistorySan] = useState<string[]>([]);
   const [playerColor, setPlayerColor] = useState<'w' | 'b'>('w');
   const [boardFlip, setBoardFlip] = useState(false);
   const [botElo, setBotElo] = useState<number>(750);
-  const [botSpeed, setBotSpeed] = useState<BotSpeed>('natural');
+  const [botPersonality, setBotPersonality] = useState<BotPersonalityId>('coach');
+  const [hoveredPersonality, setHoveredPersonality] = useState<BotPersonalityId | null>(null);
+  const [timeControl, setTimeControl] = useState<SparringTimeControlId>('unlimited');
   const [blunderShield, setBlunderShield] = useState(true);
   const [lastMoveUci, setLastMoveUci] = useState<string | null>(null);
+  const [hintArrowUci, setHintArrowUci] = useState<string | null>(null);
+  const [hintLoading, setHintLoading] = useState<boolean>(false);
   const [botThinking, setBotThinking] = useState(false);
   const [hoveredSquare, setHoveredSquare] = useState<string | null>(null);
   const [activePremove, setActivePremove] = useState<{ from: Square; to: Square } | null>(null);
@@ -102,60 +180,54 @@ export const SparringView: React.FC = () => {
     bestSan: string;
   } | null>(null);
   const [manualEndState, setManualEndState] = useState<{
-    outcome: 'win' | 'loss';
+    outcome: 'win' | 'loss' | 'draw';
     textVi: string;
   } | null>(null);
+  const [lastCompletedPgn, setLastCompletedPgn] = useState<string | null>(null);
+  const [copiedPgn, setCopiedPgn] = useState<boolean>(false);
+  const [undoCount, setUndoCount] = useState<number>(0);
+
+  // Fischer Dual Clock State (active whenever `timeControl !== 'unlimited'`)
+  const [whiteClockMs, setWhiteClockMs] = useState<number>(0);
+  const [blackClockMs, setBlackClockMs] = useState<number>(0);
+  const [liveNowMs, setLiveNowMs] = useState<number>(() => Date.now());
+  const turnStartMsRef = useRef<number>(Date.now());
+  const whiteBaseMsRef = useRef<number>(0);
+  const blackBaseMsRef = useRef<number>(0);
+  const lastLowTimeSecRef = useRef<number | null>(null);
 
   const botTimerRef = useRef<number | null>(null);
   const matchSeqRef = useRef<number>(0);
   const recordedMatchRef = useRef<boolean>(false);
   const movesHistoryRef = useRef<string[]>([]);
+  const undoStackRef = useRef<UndoSnapshot[]>([]);
+  const handledExternalIdRef = useRef<number | null>(null);
   const [evalCp, setEvalCp] = useState<number>(0);
   const voiceRef = useRef({ voiceGender, voiceRate, voiceVolume, voiceMuted });
   voiceRef.current = { voiceGender, voiceRate, voiceVolume, voiceMuted };
 
-  const recordSparringMatch = (
-    outcome: 'win' | 'loss' | 'draw',
-    movesSan: string[],
-    side: 'w' | 'b' = playerColor,
-  ) => {
-    if (recordedMatchRef.current || movesSan.length === 0) return;
-    recordedMatchRef.current = true;
-    const result: '1-0' | '0-1' | '1/2-1/2' =
-      outcome === 'draw'
-        ? '1/2-1/2'
-        : (outcome === 'win') === (side === 'w')
-          ? '1-0'
-          : '0-1';
-    const playerName = user?.displayName ?? 'Bạn';
-    const botName = `Bot Gia Sư (${botElo})`;
-    const playerElo = user?.eloRating ?? 800;
-    const whiteName = side === 'w' ? playerName : botName;
-    const blackName = side === 'b' ? playerName : botName;
-    const whiteElo = side === 'w' ? playerElo : botElo;
-    const blackElo = side === 'b' ? playerElo : botElo;
-    const pgn = buildSparringPgn({
-      whiteName,
-      blackName,
-      whiteElo,
-      blackElo,
-      result,
-      movesSan,
-    });
-    void recordCompletedMatch({
-      mode: 'sparring',
-      timeLabel: 'Đấu Bot',
-      whiteName,
-      blackName,
-      whiteElo,
-      blackElo,
-      playerSide: side,
-      result,
-      outcome,
-      movesCount: Math.max(1, Math.ceil(movesSan.length / 2)),
-      pgn,
-    });
-  };
+  const activePersonalitySpec = BOT_PERSONALITIES[botPersonality];
+  const previewPersonalitySpec = BOT_PERSONALITIES[hoveredPersonality ?? botPersonality];
+  const activeTimeSpec = SPARRING_TIME_CONTROLS[timeControl];
+  const isTimedMatch = timeControl !== 'unlimited';
+
+  const chessState = useMemo(() => {
+    try {
+      return new Chess(fen);
+    } catch {
+      return new Chess();
+    }
+  }, [fen]);
+
+  const gameOverText = manualEndState
+    ? manualEndState.textVi
+    : chessState.isCheckmate()
+      ? chessState.turn() === playerColor
+        ? `${activePersonalitySpec.nameVi} thắng bằng Chiếu hết`
+        : 'Bạn thắng bằng Chiếu hết!'
+      : chessState.isDraw()
+        ? 'Hòa cờ'
+        : null;
 
   const speakCoach = (text: string, queueIfSpeaking = true) => {
     const v = voiceRef.current;
@@ -178,8 +250,149 @@ export const SparringView: React.FC = () => {
 
   useEffect(() => () => clearBotTimer(), []);
 
+  const recordSparringMatch = (
+    outcome: 'win' | 'loss' | 'draw',
+    movesSan: string[],
+    side: 'w' | 'b' = playerColor,
+    originFen: string = startFen,
+  ) => {
+    const result: '1-0' | '0-1' | '1/2-1/2' =
+      outcome === 'draw'
+        ? '1/2-1/2'
+        : (outcome === 'win') === (side === 'w')
+          ? '1-0'
+          : '0-1';
+    const playerName = user?.displayName ?? 'Bạn';
+    const botName = `${activePersonalitySpec.nameVi} (${botElo})`;
+    const playerElo = user?.eloRating ?? 800;
+    const whiteName = side === 'w' ? playerName : botName;
+    const blackName = side === 'b' ? playerName : botName;
+    const whiteElo = side === 'w' ? playerElo : botElo;
+    const blackElo = side === 'b' ? playerElo : botElo;
+    const pgn = buildSparringPgn({
+      startFen: originFen,
+      whiteName,
+      blackName,
+      whiteElo,
+      blackElo,
+      timeControlPgn: activeTimeSpec.pgnHeader,
+      result,
+      movesSan,
+    });
+
+    if (movesSan.length > 0) {
+      setLastCompletedPgn(pgn);
+    }
+    if (recordedMatchRef.current || movesSan.length === 0) return;
+    recordedMatchRef.current = true;
+
+    void recordCompletedMatch({
+      mode: 'sparring',
+      timeLabel: isTimedMatch ? `Đấu Bot · ${activeTimeSpec.shortVi}` : 'Đấu Bot',
+      whiteName,
+      blackName,
+      whiteElo,
+      blackElo,
+      playerSide: side,
+      result,
+      outcome,
+      movesCount: Math.max(1, Math.ceil(movesSan.length / 2)),
+      pgn,
+    });
+  };
+
+  // Fischer Clock live 100ms ticker & flag detection
+  useEffect(() => {
+    if (!isTimedMatch || gameOverText || pendingBlunderWarning || moveHistorySan.length === 0) {
+      return;
+    }
+    turnStartMsRef.current = Date.now();
+    setLiveNowMs(Date.now());
+
+    const interval = window.setInterval(() => {
+      const now = Date.now();
+      setLiveNowMs(now);
+      const elapsed = Math.max(0, now - turnStartMsRef.current);
+      const turn = chessState.turn();
+      const rem =
+        turn === 'w'
+          ? whiteBaseMsRef.current - elapsed
+          : blackBaseMsRef.current - elapsed;
+
+      if (turn === playerColor && rem > 0 && rem <= 10_000) {
+        const wholeSec = Math.ceil(rem / 1_000);
+        if (lastLowTimeSecRef.current !== wholeSec) {
+          lastLowTimeSecRef.current = wholeSec;
+          playMoveSound('lowTime');
+        }
+      }
+
+      if (rem <= 0) {
+        window.clearInterval(interval);
+        matchSeqRef.current += 1;
+        clearBotTimer();
+        setBotThinking(false);
+        if (turn === 'w') {
+          whiteBaseMsRef.current = 0;
+          setWhiteClockMs(0);
+        } else {
+          blackBaseMsRef.current = 0;
+          setBlackClockMs(0);
+        }
+
+        const otherSide: 'w' | 'b' = turn === 'w' ? 'b' : 'w';
+        const otherCanMate = hasSufficientMatingMaterial(chessState, otherSide);
+        if (!otherCanMate) {
+          const txt = 'Hết giờ nhưng đối phương không đủ quân chiếu hết — Ván cờ Hòa!';
+          setManualEndState({ outcome: 'draw', textVi: txt });
+          setCoachMood('thinking');
+          setCoachMsg(txt);
+          recordSparringMatch('draw', movesHistoryRef.current, playerColor);
+        } else if (turn === playerColor) {
+          playMoveSound('defeat');
+          const txt = `Hết giờ (${activeTimeSpec.shortVi}) — ${activePersonalitySpec.nameVi} chiến thắng!`;
+          setManualEndState({ outcome: 'loss', textVi: txt });
+          setCoachMood('warning');
+          setCoachMsg('Đồng hồ đã điểm 0:00! Hãy thử chọn mức thời gian dài hơn hoặc đặt nước trước (Premove) ở cờ chớp nhé.');
+          recordSparringMatch('loss', movesHistoryRef.current, playerColor);
+        } else {
+          playMoveSound('victory');
+          const txt = `Bot hết giờ — Bạn chiến thắng!`;
+          setManualEndState({ outcome: 'win', textVi: txt });
+          setCoachMood('celebrate');
+          setCoachMsg('Tuyệt vời! Bạn đã gây áp lực khiến đối thủ cạn sạch thời gian thi đấu.');
+          recordSparringMatch('win', movesHistoryRef.current, playerColor);
+        }
+      }
+    }, 100);
+
+    return () => window.clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isTimedMatch, fen, gameOverText, pendingBlunderWarning, moveHistorySan.length, playerColor]);
+
+  const commitSideClockMove = (movingSide: 'w' | 'b'): boolean => {
+    if (!isTimedMatch || moveHistorySan.length === 0) {
+      turnStartMsRef.current = Date.now();
+      return true;
+    }
+    const now = Date.now();
+    const elapsed = Math.max(0, now - turnStartMsRef.current);
+    const incMs = activeTimeSpec.incrementSec * 1_000;
+    const baseMs = movingSide === 'w' ? whiteBaseMsRef.current : blackBaseMsRef.current;
+    const res = applyMoveClockIncrement(baseMs, elapsed, incMs);
+    turnStartMsRef.current = now;
+    setLiveNowMs(now);
+    if (movingSide === 'w') {
+      whiteBaseMsRef.current = res.nextRemainingMs;
+      setWhiteClockMs(res.nextRemainingMs);
+    } else {
+      blackBaseMsRef.current = res.nextRemainingMs;
+      setBlackClockMs(res.nextRemainingMs);
+    }
+    return !res.expired;
+  };
+
   // Automatically read the initial Coach greeting when entering the "Đấu Bot" tab
-  // (60ms timer cleanly deduplicates React StrictMode double-mount and ensures voice preferences are synced)
   useEffect(() => {
     const timer = window.setTimeout(() => {
       speakCoach(coachMsg, false);
@@ -219,21 +432,24 @@ export const SparringView: React.FC = () => {
     currentFen: string,
     expectedSeq?: number,
     activeSide: 'w' | 'b' = playerColor,
+    overrideElo?: number,
+    overridePersonality?: BotPersonalityId,
   ) => {
     const checkChess = new Chess(currentFen);
     if (checkChess.isGameOver() || checkChess.turn() === activeSide) return;
 
     const seq = expectedSeq ?? ++matchSeqRef.current;
+    const effectiveElo = overrideElo ?? botElo;
+    const effectivePers = overridePersonality ?? botPersonality;
     setBotThinking(true);
     clearBotTimer();
 
-    // Compute Bot move off the UI thread in parallel with natural pacing timer (0ms main-thread freeze!)
-    const botComputePromise = chooseBotMoveOffThread(currentFen, botElo);
+    const botComputePromise = chooseBotMoveOffThread(currentFen, effectiveElo, effectivePers);
     const delayPromise = new Promise<void>((resolve) => {
       botTimerRef.current = window.setTimeout(() => {
         botTimerRef.current = null;
         resolve();
-      }, BOT_SPEED_MS[botSpeed].delayMs);
+      }, BOT_SPEED_MS.fast.delayMs);
     });
 
     Promise.all([botComputePromise, delayPromise])
@@ -241,9 +457,12 @@ export const SparringView: React.FC = () => {
         if (seq !== matchSeqRef.current) return;
         if (candidate) {
           const next = new Chess(currentFen);
+          const botSide = next.turn();
           const moved = applyUciMove(next, candidate.uci);
           if (moved) {
+            commitSideClockMove(botSide);
             if (next.inCheck()) playMoveSound('check');
+            else if (moved.promotion) playMoveSound('promote');
             else if (moved.san.startsWith('O-O')) playMoveSound('castle');
             else if (moved.captured) playMoveSound('capture');
             else playMoveSound('move');
@@ -254,10 +473,12 @@ export const SparringView: React.FC = () => {
             setEvalCp(evalAfterCp);
             setMoveHistorySan(updatedMoves);
             setLastMoveUci(candidate.uci);
+            setHintArrowUci(null);
 
             if (next.isCheckmate()) {
+              playMoveSound('defeat');
               const msg =
-                'Chiếu hết rồi! Đừng lo, hãy bấm "Ván mới" để rút kinh nghiệm từ ván đấu này nhé.';
+                'Chiếu hết rồi! Đừng lo, hãy bấm "Phân tích ngay ván vừa đấu" để xem bước ngoặt và rút kinh nghiệm nhé.';
               setCoachMood('warning');
               setCoachMsg(msg);
               setSolvedCelebration({
@@ -276,6 +497,15 @@ export const SparringView: React.FC = () => {
               setCoachMsg(msg);
               speakCoach(msg, true);
               recordSparringMatch('draw', updatedMoves, activeSide);
+            } else if (effectivePers !== 'coach') {
+              const pers = BOT_PERSONALITIES[effectivePers];
+              if (next.inCheck()) {
+                setCoachMsg(pers.checkBanterVi);
+              } else if (moved.captured && Math.random() < 0.45) {
+                setCoachMsg(pers.captureBanterVi);
+              } else if (updatedMoves.length === 36) {
+                setCoachMsg(pers.endgameBanterVi);
+              }
             }
           }
         }
@@ -288,31 +518,156 @@ export const SparringView: React.FC = () => {
       });
   };
 
-  const resetGame = (color: 'w' | 'b' = playerColor) => {
+  const startFreshOrCustomGame = (options?: {
+    color?: 'w' | 'b';
+    customFen?: string;
+    scenarioLabelVi?: string | null;
+    nextTimeControl?: SparringTimeControlId;
+    nextElo?: number;
+    nextPersonality?: BotPersonalityId;
+  }) => {
+    let targetFen = STANDARD_START_FEN;
+    if (options?.customFen) {
+      try {
+        targetFen = new Chess(options.customFen).fen();
+      } catch {
+        targetFen = STANDARD_START_FEN;
+      }
+    }
+    const startBoard = new Chess(targetFen);
+    const color: 'w' | 'b' = options?.color ?? playerColor;
+    const tcId = options?.nextTimeControl ?? timeControl;
+    const tcSpec = SPARRING_TIME_CONTROLS[tcId];
+    const initMs = tcSpec.initialTimeSec * 1_000;
+    const nextPers = options?.nextPersonality ?? botPersonality;
+    const nextBotElo = options?.nextElo ?? botElo;
+
     matchSeqRef.current += 1;
     recordedMatchRef.current = false;
     movesHistoryRef.current = [];
+    undoStackRef.current = [];
+    setUndoCount(0);
+    setLastCompletedPgn(null);
+    setHintArrowUci(null);
     clearBotTimer();
     stopSpeech();
     setBotThinking(false);
     setPendingBlunderWarning(null);
     setManualEndState(null);
     setSolvedCelebration(null);
-    const fresh = new Chess().fen();
-    setFen(fresh);
+
+    setStartFen(targetFen);
+    setCustomScenarioLabel(
+      targetFen === STANDARD_START_FEN ? null : (options?.scenarioLabelVi ?? 'Thế cờ tùy chọn'),
+    );
+    setFen(targetFen);
     setEvalCp(0);
     setMoveHistorySan([]);
     setLastMoveUci(null);
     setPlayerColor(color);
     setBoardFlip(false);
+
+    whiteBaseMsRef.current = initMs;
+    blackBaseMsRef.current = initMs;
+    setWhiteClockMs(initMs);
+    setBlackClockMs(initMs);
+    turnStartMsRef.current = Date.now();
+    lastLowTimeSecRef.current = null;
+    playMoveSound('gameStart');
+
     setCoachMood('happy');
+    const persSpec = BOT_PERSONALITIES[nextPers];
     const msg =
-      color === 'w'
-        ? 'Ván mới sẵn sàng! Bạn cầm Trắng — Gia sư chỉ bình luận khi có Nước Thiên Tài (!!), Sai Lầm (?) hoặc Sai Lầm Nghiêm Trọng (??).'
-        : 'Ván mới sẵn sàng! Bạn cầm Đen — Gia sư chỉ bình luận khi có Nước Thiên Tài (!!), Sai Lầm (?) hoặc Sai Lầm Nghiêm Trọng (??).';
+      options?.scenarioLabelVi && targetFen !== STANDARD_START_FEN
+        ? `Bắt đầu thực chiến từ "${options.scenarioLabelVi}"! Bạn cầm quân ${
+            color === 'w' ? 'Trắng' : 'Đen'
+          }.`
+        : `${persSpec.selectionNoticeVi} Bạn cầm ${color === 'w' ? 'Trắng' : 'Đen'}${
+            tcId !== 'unlimited' ? ` · Đồng hồ ${tcSpec.shortVi}` : ''
+          }.`;
     setCoachMsg(msg);
-    if (color === 'b') {
-      triggerBotTurn(fresh, undefined, 'b');
+
+    evaluateFenOffThread(targetFen).then(setEvalCp).catch(() => {});
+
+    if (!startBoard.isGameOver() && startBoard.turn() !== color) {
+      triggerBotTurn(targetFen, undefined, color, nextBotElo, nextPers);
+    }
+  };
+
+  const resetGame = (color: 'w' | 'b' = playerColor) => {
+    startFreshOrCustomGame({
+      color,
+      customFen: customScenarioLabel ? startFen : STANDARD_START_FEN,
+      scenarioLabelVi: customScenarioLabel,
+    });
+  };
+
+  // Handle incoming cross-tab "Đánh tiếp thế cờ này với Bot" requests from Practice Arena or Game Review
+  useEffect(() => {
+    if (!externalSparringRequest) return;
+    if (handledExternalIdRef.current === externalSparringRequest.requestId) return;
+    handledExternalIdRef.current = externalSparringRequest.requestId;
+
+    let inferredSide: 'w' | 'b' = externalSparringRequest.playerColor ?? 'w';
+    try {
+      const c = new Chess(externalSparringRequest.fen);
+      if (!externalSparringRequest.playerColor) {
+        inferredSide = c.turn();
+      }
+    } catch {
+      // Keep default
+    }
+    if (externalSparringRequest.botElo) {
+      setBotElo(externalSparringRequest.botElo);
+    }
+    if (externalSparringRequest.personality) {
+      setBotPersonality(externalSparringRequest.personality);
+    }
+    startFreshOrCustomGame({
+      color: inferredSide,
+      customFen: externalSparringRequest.fen,
+      scenarioLabelVi: externalSparringRequest.labelVi,
+      nextElo: externalSparringRequest.botElo ?? botElo,
+      nextPersonality: externalSparringRequest.personality ?? botPersonality,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalSparringRequest]);
+
+  const handleUndoLastTurn = () => {
+    if (isTimedMatch || undoStackRef.current.length === 0 || gameOverText) return;
+    matchSeqRef.current += 1;
+    clearBotTimer();
+    setBotThinking(false);
+    setPendingBlunderWarning(null);
+    setHintArrowUci(null);
+    setSolvedCelebration(null);
+    const snap = undoStackRef.current.pop()!;
+    setUndoCount(undoStackRef.current.length);
+    movesHistoryRef.current = snap.movesSan;
+    setFen(snap.fen);
+    setMoveHistorySan(snap.movesSan);
+    setLastMoveUci(snap.lastMoveUci);
+    setCoachMood('thinking');
+    setCoachMsg('Đã lùi lại 1 lượt đi! Bạn hãy bình tĩnh tính toán phương án mới nhé.');
+    evaluateFenOffThread(snap.fen).then(setEvalCp).catch(() => {});
+  };
+
+  const handleRequestHint = async () => {
+    if (isTimedMatch || hintLoading || botThinking || gameOverText) return;
+    const c = new Chess(fen);
+    if (c.isGameOver() || c.turn() !== playerColor) return;
+    setHintLoading(true);
+    try {
+      const { candidate } = await chooseBotMoveOffThread(fen, 1900, 'coach');
+      if (candidate) {
+        setHintArrowUci(candidate.uci);
+        const hintText = `Gợi ý chiến thuật: bạn hãy cân nhắc nước ${candidate.san} (mũi tên màu cam trên bàn cờ).`;
+        setCoachMood('thinking');
+        setCoachMsg(hintText);
+        speakCoach(hintText, false);
+      }
+    } finally {
+      setHintLoading(false);
     }
   };
 
@@ -324,10 +679,22 @@ export const SparringView: React.FC = () => {
     const uci = `${from}${to}${promotion ?? ''}`;
     const fenBefore = fen;
     const historyBefore = [...movesHistoryRef.current];
+    const prevLastUci = lastMoveUci;
     const moved = applyUciMove(chess, uci);
     if (!moved) return;
 
-    // 1. Update board immediately on Frame 0 (<0.1ms) so piece glide runs at 144 FPS without waiting for engine!
+    if (!commitSideClockMove(playerColor)) {
+      return;
+    }
+
+    undoStackRef.current.push({
+      fen: fenBefore,
+      movesSan: historyBefore,
+      lastMoveUci: prevLastUci,
+    });
+    setUndoCount(undoStackRef.current.length);
+    setHintArrowUci(null);
+
     const nextFen = chess.fen();
     const seq = ++matchSeqRef.current;
     const nextMoves = [...historyBefore, moved.san];
@@ -338,10 +705,10 @@ export const SparringView: React.FC = () => {
     setSolvedCelebration(null);
 
     if (chess.isCheckmate()) {
-      playMoveSound('success');
+      playMoveSound('victory');
       setEvalCp(playerColor === 'w' ? 90000 : -90000);
       setCoachMood('celebrate');
-      const winMsg = 'Xuất sắc! Bạn vừa chiếu hết Bot Gia Sư!';
+      const winMsg = `Xuất sắc! Bạn vừa chiếu hết ${activePersonalitySpec.nameVi}!`;
       setCoachMsg(winMsg);
       setSolvedCelebration({
         targetSquare: to,
@@ -366,17 +733,16 @@ export const SparringView: React.FC = () => {
       return;
     }
 
-    // 2. Run Coach move analysis on Coach Worker; if Blunder Shield is OFF, start Bot Worker immediately in parallel!
+    const effectiveShield = blunderShield && !isTimedMatch;
     setBotThinking(true);
-    if (!blunderShield) {
+    if (!effectiveShield) {
       triggerBotTurn(nextFen, seq);
     }
 
     analyzeMoveOffThread(fenBefore, uci, nextFen)
       .then(({ analysis, evalAfterCp }) => {
-        if (!blunderShield && seq !== matchSeqRef.current) {
-          // Even if Bot already replied, still deliver important Brilliant/Mistake/Blunder commentary!
-        } else if (seq === matchSeqRef.current) {
+        if (recordedMatchRef.current) return;
+        if (seq === matchSeqRef.current) {
           setEvalCp(evalAfterCp);
         }
 
@@ -390,10 +756,9 @@ export const SparringView: React.FC = () => {
               labelVi: analysis.quality === 'blunder' ? 'Sai lầm nghiêm trọng' : 'Sai lầm',
             });
           }
-          // Speak blunder/mistake warning immediately (never wait behind stale previous speech!)
           speakCoach(analysis.coachSpeechVi, false);
 
-          if (blunderShield && seq === matchSeqRef.current) {
+          if (effectiveShield && seq === matchSeqRef.current) {
             setBotThinking(false);
             setPendingBlunderWarning({
               fenBefore,
@@ -413,43 +778,61 @@ export const SparringView: React.FC = () => {
               labelVi: 'Nước đi thiên tài!!',
             });
           }
-          // Speak blunder/mistake warning immediately (never wait behind stale previous speech!)
           speakCoach(analysis.coachSpeechVi, false);
         }
 
-        if (blunderShield && seq === matchSeqRef.current) {
+        if (effectiveShield && seq === matchSeqRef.current) {
           triggerBotTurn(nextFen, seq);
         }
       })
       .catch(() => {
-        if (blunderShield && seq === matchSeqRef.current) {
+        if (effectiveShield && seq === matchSeqRef.current) {
           triggerBotTurn(nextFen, seq);
         }
       });
   };
 
+  const detectedOpening = useMemo(() => {
+    if (startFen !== STANDARD_START_FEN || moveHistorySan.length === 0) return null;
+    return detectEcoOpeningFromMoves(moveHistorySan);
+  }, [moveHistorySan, startFen]);
+
   const movePairs = useMemo(() => {
     const pairs: Array<{ num: number; white: string; black?: string }> = [];
-    for (let i = 0; i < moveHistorySan.length; i += 2) {
+    let startBlackTurn = false;
+    let baseMoveNum = 1;
+    try {
+      const c = new Chess(startFen);
+      startBlackTurn = c.turn() === 'b';
+      baseMoveNum = c.moveNumber();
+    } catch {
+      // default
+    }
+
+    if (!startBlackTurn) {
+      for (let i = 0; i < moveHistorySan.length; i += 2) {
+        pairs.push({
+          num: baseMoveNum + Math.floor(i / 2),
+          white: moveHistorySan[i],
+          black: moveHistorySan[i + 1],
+        });
+      }
+    } else if (moveHistorySan.length > 0) {
       pairs.push({
-        num: i / 2 + 1,
-        white: moveHistorySan[i],
-        black: moveHistorySan[i + 1],
+        num: baseMoveNum,
+        white: '...',
+        black: moveHistorySan[0],
       });
+      for (let i = 1; i < moveHistorySan.length; i += 2) {
+        pairs.push({
+          num: baseMoveNum + 1 + Math.floor((i - 1) / 2),
+          white: moveHistorySan[i],
+          black: moveHistorySan[i + 1],
+        });
+      }
     }
     return pairs;
-  }, [moveHistorySan]);
-
-  const chessState = new Chess(fen);
-  const gameOverText = manualEndState
-    ? manualEndState.textVi
-    : chessState.isCheckmate()
-      ? chessState.turn() === playerColor
-        ? 'Bot thắng bằng Chiếu hết'
-        : 'Bạn thắng bằng Chiếu hết!'
-      : chessState.isDraw()
-        ? 'Hòa cờ'
-        : null;
+  }, [moveHistorySan, startFen]);
 
   const playerMaterialLeadCp = useMemo(() => {
     try {
@@ -466,40 +849,97 @@ export const SparringView: React.FC = () => {
     moveHistorySan.length >= 10 &&
     playerMaterialLeadCp >= 700;
 
+  const getDisplayClockMs = (side: 'w' | 'b'): number => {
+    const base = side === 'w' ? whiteClockMs : blackClockMs;
+    if (!isTimedMatch || gameOverText || pendingBlunderWarning || moveHistorySan.length === 0) {
+      return base;
+    }
+    if (chessState.turn() !== side) return base;
+    return Math.max(0, base - Math.max(0, liveNowMs - turnStartMsRef.current));
+  };
+
+  const topSide: 'w' | 'b' = orientation === 'white' ? 'b' : 'w';
+  const bottomSide: 'w' | 'b' = orientation === 'white' ? 'w' : 'b';
+
+  const renderClockPill = (side: 'w' | 'b') => {
+    if (!isTimedMatch) return null;
+    const ms = getDisplayClockMs(side);
+    const isActiveTurn = !gameOverText && moveHistorySan.length > 0 && chessState.turn() === side;
+    const isLow = ms < 10_000 && !gameOverText;
+    return (
+      <span
+        data-testid={`sparring-clock-${side}`}
+        className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-0.5 font-mono text-xs font-black transition ${
+          isLow
+            ? 'animate-pulse border-[#FA412D] bg-[#FA412D]/25 text-[#FFB4AB]'
+            : isActiveTurn
+              ? 'border-[#81B64C] bg-[#262421] text-white shadow-[0_0_10px_rgba(129,182,76,0.28)]'
+              : 'border-[#3B3936] bg-[#1D1C19] text-[#9E9C97]'
+        }`}
+      >
+        <Clock className="h-3 w-3" />
+        {formatBossClockMs(ms)}
+      </span>
+    );
+  };
+
   return (
     <div className="flex flex-col items-center justify-center gap-5 lg:flex-row lg:items-stretch stage-layout-bars">
       {/* Left: Full-Viewport EvalBar + PlayerBars + Chessboard */}
       <div className="flex flex-col items-center">
         {/* Top Player Bar */}
-        <div className="mb-1.5 flex w-full items-center justify-between pl-8 text-xs font-bold text-[#EBEBEB]">
-          <div className="flex items-center gap-2">
-            <div className="h-7 w-7 rounded bg-[#262421] p-1 border border-[#3B3936]">
-              <ChessPieceSvg color={orientation === 'white' ? 'b' : 'w'} type="k" className="h-full w-full" />
+        <div className="mb-1.5 flex w-full items-center justify-between gap-2 pl-8 text-xs font-bold text-[#EBEBEB]">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="h-7 w-7 shrink-0 rounded border border-[#3B3936] bg-[#262421] p-1">
+              <ChessPieceSvg color={topSide} type="k" className="h-full w-full" />
             </div>
-            <span>
-              {orientation === 'white'
-                ? playerColor === 'w'
-                  ? `Bot Gia Sư (${botElo})`
-                  : user?.displayName ?? 'Bạn'
-                : playerColor === 'b'
-                  ? `Bot Gia Sư (${botElo})`
-                  : user?.displayName ?? 'Bạn'}
+            <span className="truncate">
+              {topSide === playerColor
+                ? user?.displayName ?? 'Bạn'
+                : `${activePersonalitySpec.nameVi} (${botElo})`}
             </span>
-            {botThinking && (
+            {topSide !== playerColor && (
+              <span
+                className="hidden sm:inline-flex rounded px-1.5 py-0.5 text-[10px] font-extrabold"
+                style={{
+                  backgroundColor: `${activePersonalitySpec.accentHex}24`,
+                  color: activePersonalitySpec.accentHex,
+                }}
+              >
+                {activePersonalitySpec.badgeVi}
+              </span>
+            )}
+            <CapturedMaterialStrip fen={fen} side={topSide} className="hidden sm:inline-flex" />
+            {botThinking && topSide !== playerColor && (
               <span className="rounded bg-[#81B64C]/20 px-2 py-0.5 text-[10px] text-[#9fd367]">
                 Đang nghĩ...
               </span>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() => setBoardFlip((f) => !f)}
-            className="inline-flex items-center gap-1 rounded bg-[#262421] px-2 py-1 text-[11px] text-[#A7A6A2] hover:bg-[#3C3A37] hover:text-white"
-            title="Lật bàn cờ"
-          >
-            <ArrowUpDown className="h-3.5 w-3.5" />
-            Lật bàn
-          </button>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {detectedOpening && (
+              <span
+                data-testid="live-eco-opening-badge"
+                className="hidden md:inline-flex max-w-[230px] items-center gap-1 truncate rounded-md border border-[#3B3936] bg-[#21201D] px-2 py-0.5 text-[10px] font-bold text-[#D4D2CE]"
+                title={`${detectedOpening.ecoCode} · ${detectedOpening.nameVi}`}
+              >
+                <BookOpen className="h-3 w-3 shrink-0 text-[#F5C563]" />
+                <span className="font-mono text-[#F5C563]">{detectedOpening.ecoCode}</span>
+                <span className="truncate">{detectedOpening.nameVi}</span>
+              </span>
+            )}
+            {renderClockPill(topSide)}
+            <button
+              type="button"
+              onClick={() => setBoardFlip((f) => !f)}
+              className="inline-flex items-center gap-1 rounded bg-[#262421] px-2 py-1 text-[11px] text-[#A7A6A2] hover:bg-[#3C3A37] hover:text-white"
+              title="Lật bàn cờ"
+            >
+              <ArrowUpDown className="h-3.5 w-3.5" />
+              Lật bàn
+            </button>
+          </div>
         </div>
 
         <div className="flex items-stretch justify-center gap-2.5">
@@ -512,6 +952,7 @@ export const SparringView: React.FC = () => {
             playerColor={playerColor}
             onPremoveStateChange={setActivePremove}
             lastMoveUci={lastMoveUci}
+            arrowUci={hintArrowUci}
             highlightedSquares={hoveredSquare ? [hoveredSquare] : []}
             solvedCelebration={solvedCelebration}
             onAttemptMove={handlePlayerMove}
@@ -520,24 +961,25 @@ export const SparringView: React.FC = () => {
         </div>
 
         {/* Bottom Player Bar */}
-        <div className="mt-1.5 flex w-full items-center justify-between pl-8 text-xs font-bold text-[#EBEBEB]">
-          <div className="flex items-center gap-2">
-            <div className="h-7 w-7 rounded bg-[#262421] p-1 border border-[#3B3936]">
-              <ChessPieceSvg color={orientation === 'white' ? 'w' : 'b'} type="k" className="h-full w-full" />
+        <div className="mt-1.5 flex w-full items-center justify-between gap-2 pl-8 text-xs font-bold text-[#EBEBEB]">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="h-7 w-7 shrink-0 rounded border border-[#3B3936] bg-[#262421] p-1">
+              <ChessPieceSvg color={bottomSide} type="k" className="h-full w-full" />
             </div>
-            <span>
-              {orientation === 'white'
-                ? playerColor === 'w'
-                  ? user?.displayName ?? 'Bạn'
-                  : `Bot Gia Sư (${botElo})`
-                : playerColor === 'b'
-                  ? user?.displayName ?? 'Bạn'
-                  : `Bot Gia Sư (${botElo})`}
+            <span className="truncate">
+              {bottomSide === playerColor
+                ? user?.displayName ?? 'Bạn'
+                : `${activePersonalitySpec.nameVi} (${botElo})`}
+            </span>
+            <CapturedMaterialStrip fen={fen} side={bottomSide} />
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {renderClockPill(bottomSide)}
+            <span className="font-mono text-[11px] text-[#8E8C88]">
+              {moveHistorySan.length} nửa nước
             </span>
           </div>
-          <span className="font-mono text-[11px] text-[#8E8C88]">
-            {moveHistorySan.length} nửa nước
-          </span>
         </div>
       </div>
 
@@ -550,38 +992,153 @@ export const SparringView: React.FC = () => {
           </div>
           <button
             type="button"
+            disabled={isTimedMatch}
             onClick={() => setBlunderShield((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-bold transition ${
-              blunderShield
+            title={
+              isTimedMatch
+                ? 'Khiên Gia Sư tự động tắt khi đấu có đồng hồ tính giờ thực chiến'
+                : 'Bật/tắt cảnh báo cho phép rút lại nước sai lầm'
+            }
+            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-bold transition disabled:opacity-50 ${
+              blunderShield && !isTimedMatch
                 ? 'bg-[#81B64C]/25 text-[#a6dc70]'
                 : 'bg-[#3C3A37] text-[#A7A6A2]'
             }`}
           >
-            {blunderShield ? <ShieldCheck className="h-3.5 w-3.5" /> : <ShieldAlert className="h-3.5 w-3.5" />}
-            Khiên Gia Sư: {blunderShield ? 'BẬT' : 'TẮT'}
+            {blunderShield && !isTimedMatch ? (
+              <ShieldCheck className="h-3.5 w-3.5" />
+            ) : (
+              <ShieldAlert className="h-3.5 w-3.5" />
+            )}
+            Khiên Gia Sư: {blunderShield && !isTimedMatch ? 'BẬT' : 'TẮT'}
           </button>
         </div>
 
-        {/* Speaking Human Coach with YouTube-style Avatar Volume + Nam/Nữ + 1.2x */}
+        {/* Speaking Human Coach */}
         <div className="relative z-30 border-b border-[#1E1D1A] bg-[#262421] px-3.5 py-3 overflow-visible">
           <HumanCoachHeader
             messageVi={coachMsg}
-            turnLabel={botThinking ? `Bot ${botElo} đang nghĩ...` : 'Gia sư Trực chiến · Giọng đọc AI'}
+            turnLabel={
+              botThinking
+                ? `${activePersonalitySpec.nameVi} (${botElo}) đang nghĩ...`
+                : `${activePersonalitySpec.nameVi} · Giọng đọc AI`
+            }
             turnColor={chessState.turn()}
             mood={coachMood}
             onHoverSquare={setHoveredSquare}
           />
         </div>
 
-        <div className="flex flex-1 flex-col gap-3.5 p-4 min-h-0 overflow-hidden">
-          {/* Bot Options */}
-          <div className="grid grid-cols-2 gap-2.5 shrink-0">
+        <div className="flex flex-1 flex-col gap-2.5 p-3.5 min-h-0 overflow-hidden">
+          {customScenarioLabel && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-[#F5C563]/45 bg-[#F5C563]/10 px-3 py-1.5 text-[11px]">
+              <span className="truncate font-bold text-[#FFE29A]">
+                🎯 Thế cờ: {customScenarioLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  startFreshOrCustomGame({
+                    color: playerColor,
+                    customFen: STANDARD_START_FEN,
+                    scenarioLabelVi: null,
+                  })
+                }
+                className="inline-flex shrink-0 items-center gap-0.5 font-bold text-[#D4D2CE] hover:text-white"
+                title="Quay về bàn cờ tiêu chuẩn đầu ván"
+              >
+                <X className="h-3.5 w-3.5" />
+                Ván chuẩn
+              </button>
+            </div>
+          )}
+
+          {/* 4 Bot Personalities Selector — Single Horizontal 4-Icon Row (Green · Red · Blue · Purple) */}
+          <div className="shrink-0">
+            <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider text-[#8E8C88]">
+              <span>Phong cách đối thủ AI</span>
+              <span
+                className="truncate transition-colors duration-150"
+                style={{ color: previewPersonalitySpec.accentHex }}
+              >
+                {previewPersonalitySpec.nameVi} • {previewPersonalitySpec.badgeVi}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              {(Object.keys(BOT_PERSONALITIES) as BotPersonalityId[]).map((pid) => {
+                const spec = BOT_PERSONALITIES[pid];
+                const active = botPersonality === pid;
+                const hovered = hoveredPersonality === pid;
+                const lit = active || hovered;
+                return (
+                  <button
+                    key={pid}
+                    type="button"
+                    data-testid={`bot-personality-${pid}`}
+                    aria-label={spec.nameVi}
+                    title={`${spec.nameVi} (${spec.badgeVi})`}
+                    onMouseEnter={() => setHoveredPersonality(pid)}
+                    onMouseLeave={() =>
+                      setHoveredPersonality((cur) => (cur === pid ? null : cur))
+                    }
+                    onFocus={() => setHoveredPersonality(pid)}
+                    onBlur={() =>
+                      setHoveredPersonality((cur) => (cur === pid ? null : cur))
+                    }
+                    onClick={() => {
+                      stopSpeech();
+                      setBotPersonality(pid);
+                      setCoachMood('happy');
+                      setCoachMsg(spec.selectionNoticeVi);
+                    }}
+                    className="group relative flex h-12 items-center justify-center rounded-xl border transition-all duration-150"
+                    style={{
+                      borderColor: lit ? spec.accentHex : '#34322F',
+                      backgroundColor: hovered
+                        ? `${spec.accentHex}24`
+                        : active
+                          ? `${spec.accentHex}17`
+                          : '#201F1C',
+                      boxShadow: hovered
+                        ? `0 0 18px ${spec.accentHex}4D, inset 0 0 10px ${spec.accentHex}26`
+                        : active
+                          ? `0 0 10px ${spec.accentHex}2E`
+                          : undefined,
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`h-7 w-7 transition-all duration-150 ${
+                        hovered ? 'scale-110' : active ? 'scale-105' : 'opacity-70'
+                      }`}
+                      style={{
+                        backgroundColor: lit ? spec.accentHex : '#9E9B95',
+                        WebkitMaskImage: `url(${spec.iconSrc})`,
+                        maskImage: `url(${spec.iconSrc})`,
+                        WebkitMaskRepeat: 'no-repeat',
+                        maskRepeat: 'no-repeat',
+                        WebkitMaskPosition: 'center',
+                        maskPosition: 'center',
+                        WebkitMaskSize: 'contain',
+                        maskSize: 'contain',
+                        filter: lit ? `drop-shadow(0 0 6px ${spec.accentHex}80)` : undefined,
+                      }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Elo + Time Control (Bot always plays at fast pacing) */}
+          <div className="grid grid-cols-2 gap-2 shrink-0">
             <div>
-              <label className="mb-1 block text-[11px] font-bold text-[#8E8C88]">Trình độ Bot</label>
+              <label className="mb-1 block text-[10px] font-bold text-[#8E8C88]">Trình độ</label>
               <select
+                data-testid="sparring-elo-select"
                 value={botElo}
                 onChange={(e) => setBotElo(Number(e.target.value))}
-                className="w-full rounded-lg border border-[#3B3936] bg-[#302E2B] px-2.5 py-2 text-xs font-bold text-white focus:border-[#81B64C] focus:outline-none"
+                className="w-full rounded-lg border border-[#3B3936] bg-[#302E2B] px-2.5 py-1.5 text-[11px] font-bold text-white focus:border-[#81B64C] focus:outline-none"
               >
                 {ELO_PRESETS.map((p) => (
                   <option key={p.value} value={p.value}>
@@ -591,27 +1148,63 @@ export const SparringView: React.FC = () => {
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-bold text-[#8E8C88]">Tốc độ đi</label>
+              <label className="mb-1 block text-[10px] font-bold text-[#8E8C88]">Đồng hồ</label>
               <select
-                value={botSpeed}
-                onChange={(e) => setBotSpeed(e.target.value as BotSpeed)}
-                className="w-full rounded-lg border border-[#3B3936] bg-[#302E2B] px-2.5 py-2 text-xs font-bold text-white focus:border-[#81B64C] focus:outline-none"
+                data-testid="sparring-time-select"
+                value={timeControl}
+                onChange={(e) => {
+                  const nextTc = e.target.value as SparringTimeControlId;
+                  setTimeControl(nextTc);
+                  startFreshOrCustomGame({
+                    color: playerColor,
+                    customFen: customScenarioLabel ? startFen : STANDARD_START_FEN,
+                    scenarioLabelVi: customScenarioLabel,
+                    nextTimeControl: nextTc,
+                  });
+                }}
+                className="w-full rounded-lg border border-[#3B3936] bg-[#302E2B] px-2.5 py-1.5 text-[11px] font-bold text-white focus:border-[#81B64C] focus:outline-none"
               >
-                {(Object.keys(BOT_SPEED_MS) as BotSpeed[]).map((k) => (
+                {(Object.keys(SPARRING_TIME_CONTROLS) as SparringTimeControlId[]).map((k) => (
                   <option key={k} value={k}>
-                    {BOT_SPEED_MS[k].labelVi}
+                    {SPARRING_TIME_CONTROLS[k].shortVi}
                   </option>
                 ))}
               </select>
             </div>
           </div>
 
+          {/* Unlimited Mode Practice Aids: Takeback (Đi lại) & Tactical Hint (Gợi ý) */}
+          {!isTimedMatch && !gameOverText && (
+            <div className="grid grid-cols-2 gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="sparring-undo-btn"
+                disabled={undoCount === 0 || botThinking}
+                onClick={handleUndoLastTurn}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#3B3936] bg-[#2F2D2A] px-2.5 py-1.5 text-[11px] font-bold text-[#E5E4E2] transition hover:border-[#81B64C] hover:text-white disabled:opacity-40"
+              >
+                <Undo2 className="h-3.5 w-3.5 text-[#81B64C]" />
+                Đi lại 1 lượt
+              </button>
+              <button
+                type="button"
+                data-testid="sparring-hint-btn"
+                disabled={hintLoading || botThinking || chessState.turn() !== playerColor}
+                onClick={() => void handleRequestHint()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#3B3936] bg-[#2F2D2A] px-2.5 py-1.5 text-[11px] font-bold text-[#FFE29A] transition hover:border-[#F5C563] hover:text-white disabled:opacity-40"
+              >
+                <Lightbulb className="h-3.5 w-3.5 text-[#F5C563]" />
+                {hintLoading ? 'Đang tính...' : 'Gợi ý nước đi'}
+              </button>
+            </div>
+          )}
+
           {activePremove && (
-            <div className="shrink-0 flex items-center justify-between rounded-lg border border-[#EB4436]/55 bg-[#EB4436]/15 px-3 py-2 text-xs font-bold text-[#ffb4ad]">
+            <div className="shrink-0 flex items-center justify-between rounded-lg border border-[#EB4436]/55 bg-[#EB4436]/15 px-3 py-1.5 text-xs font-bold text-[#ffb4ad]">
               <span>
-                ⚡ Đã đặt nước đi trước: <span className="font-mono text-white">{activePremove.from} → {activePremove.to}</span>
+                ⚡ Đặt trước: <span className="font-mono text-white">{activePremove.from} → {activePremove.to}</span>
               </span>
-              <span className="text-[10px] text-[#ffb4ad]/80">Chuột phải / Esc để hủy</span>
+              <span className="text-[10px] text-[#ffb4ad]/80">Chuột phải / Esc hủy</span>
             </div>
           )}
 
@@ -626,11 +1219,13 @@ export const SparringView: React.FC = () => {
                   {pendingBlunderWarning.bestSan}
                 </span>
               </p>
-              <div className="mt-2.5 flex gap-2">
+              <div className="mt-2 flex gap-2">
                 <button
                   type="button"
                   onClick={() => {
                     matchSeqRef.current += 1;
+                    undoStackRef.current.pop();
+                    setUndoCount(undoStackRef.current.length);
                     const restoredFen = pendingBlunderWarning.fenBefore;
                     movesHistoryRef.current = pendingBlunderWarning.historyBefore;
                     setFen(restoredFen);
@@ -640,9 +1235,8 @@ export const SparringView: React.FC = () => {
                     setPendingBlunderWarning(null);
                     setCoachMood('thinking');
                     evaluateFenOffThread(restoredFen).then(setEvalCp).catch(() => {});
-                    // Keep active mistake/blunder voice playing without cutting it off
                   }}
-                  className="btn-chess-primary flex-1 py-2 text-xs"
+                  className="btn-chess-primary flex-1 py-1.5 text-xs"
                 >
                   <Undo2 className="h-3.5 w-3.5" />
                   Đi lại nước khác
@@ -654,7 +1248,7 @@ export const SparringView: React.FC = () => {
                     setPendingBlunderWarning(null);
                     triggerBotTurn(current);
                   }}
-                  className="btn-chess-secondary py-2 text-xs"
+                  className="btn-chess-secondary py-1.5 text-xs"
                 >
                   Giữ nguyên
                 </button>
@@ -663,7 +1257,7 @@ export const SparringView: React.FC = () => {
           )}
 
           {/* 2-Column PGN Move Sheet */}
-          <div className="flex-1 min-h-[140px] overflow-y-auto rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
+          <div className="flex-1 min-h-[110px] overflow-y-auto rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
             {movePairs.length === 0 ? (
               <div className="flex h-full items-center justify-center text-xs text-[#787570] text-center px-4">
                 Chưa có nước đi nào — kéo quân trên bàn cờ để bắt đầu và nghe Gia sư bình luận trực tiếp!
@@ -691,11 +1285,11 @@ export const SparringView: React.FC = () => {
                 matchSeqRef.current += 1;
                 clearBotTimer();
                 setBotThinking(false);
-                playMoveSound('success');
-                const winText = `Bot Gia Sư (${botElo}) xin thua — Bạn thắng áp đảo!`;
+                playMoveSound('victory');
+                const winText = `${activePersonalitySpec.nameVi} (${botElo}) xin thua — Bạn thắng áp đảo!`;
                 setManualEndState({ outcome: 'win', textVi: winText });
                 setCoachMood('celebrate');
-                setCoachMsg('Thế trận áp đảo hoàn toàn! Bot Gia Sư xin thua và ván đấu đã được lưu vào Hồ sơ.');
+                setCoachMsg('Thế trận áp đảo hoàn toàn! Đối thủ xin thua và ván đấu đã được lưu vào Hồ sơ.');
                 recordSparringMatch('win', movesHistoryRef.current, playerColor);
               }}
               className="btn-chess-primary shrink-0 py-2 text-xs"
@@ -706,8 +1300,40 @@ export const SparringView: React.FC = () => {
           )}
 
           {gameOverText && (
-            <div className="shrink-0 rounded-lg border border-[#81B64C]/60 bg-[#81B64C]/15 p-3 text-center text-sm font-extrabold text-white">
-              {gameOverText}
+            <div className="shrink-0 space-y-2 rounded-lg border border-[#81B64C]/60 bg-[#81B64C]/15 p-3 text-center">
+              <div className="text-sm font-extrabold text-white">{gameOverText}</div>
+              {lastCompletedPgn && (
+                <div className="flex gap-2">
+                  {onReviewCompletedMatch && (
+                    <button
+                      type="button"
+                      data-testid="sparring-postgame-review-btn"
+                      onClick={() => onReviewCompletedMatch(lastCompletedPgn, playerColor)}
+                      className="btn-chess-primary flex-1 py-1.5 text-xs"
+                    >
+                      <Activity className="h-3.5 w-3.5" />
+                      Phân tích ngay ván vừa đấu
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(lastCompletedPgn).catch(() => {});
+                      setCopiedPgn(true);
+                      window.setTimeout(() => setCopiedPgn(false), 1800);
+                    }}
+                    className="btn-chess-secondary px-2.5 py-1.5 text-xs"
+                    title="Sao chép biên bản PGN"
+                  >
+                    {copiedPgn ? (
+                      <Check className="h-3.5 w-3.5 text-[#81B64C]" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    PGN
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -721,13 +1347,14 @@ export const SparringView: React.FC = () => {
                 matchSeqRef.current += 1;
                 clearBotTimer();
                 setBotThinking(false);
+                playMoveSound('defeat');
                 setManualEndState({
                   outcome: 'loss',
                   textVi: 'Bạn đã xin thua — Ván đấu đã lưu vào Lịch sử',
                 });
                 setCoachMood('thinking');
                 setCoachMsg(
-                  'Không sao cả! Bạn có thể vào Hồ sơ & Lịch sử đấu bấm "Đánh giá" để phân tích lại ván này nhé.',
+                  'Không sao cả! Bấm ngay nút "Phân tích ngay ván vừa đấu" ở trên để xem lại các bước ngoặt nhé.',
                 );
                 recordSparringMatch('loss', movesHistoryRef.current, playerColor);
               }}

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  extractDuckChessIdentitiesFromInput,
+  parseGoogleSheetCsvRows,
+  resetGoogleFormSyncThrottleForTests,
+  syncGoogleFormVoiceRewards,
+} from '../../../cloudflare/googleFormRewardSync.mjs';
+import {
   composeDynamicChessPhraseSlugs,
   concatMp3Buffers,
   detectInviteCodeVoiceId,
@@ -12,6 +18,11 @@ import {
   verifyMahiruInviteCode,
   verifyMahiruUserGrant,
 } from '../../../cloudflare/mahiruPack.mjs';
+import {
+  buildMahiruFeedbackFormUrl,
+  MAHIRU_FEEDBACK_FORM_VIEW_URL,
+  MAHIRU_FEEDBACK_USER_ENTRY_KEY,
+} from '@/shared/constants';
 import { cleanTextForVietnameseSpeech } from '../speech';
 
 const TEST_DEDICATED_GRANT_SECRET =
@@ -273,5 +284,97 @@ describe('Protected Mahiru Pack Security & Dynamic Phrase Composer', () => {
     const composedMp3 = await resolveMahiruPackAudioBytes(dynamicBlunderClean, loader);
     expect(composedMp3).not.toBeNull();
     expect(composedMp3!.byteLength).toBeGreaterThan(8000);
+  });
+
+  it('builds pre-filled Google Form review URL with DuckChess @username and DC-XXXXXX public code', () => {
+    expect(buildMahiruFeedbackFormUrl(null)).toBe(MAHIRU_FEEDBACK_FORM_VIEW_URL);
+
+    const prefilled = buildMahiruFeedbackFormUrl({
+      username: 'vit_ngao_nghe',
+      publicCode: 'DC-100001',
+      displayName: 'Vịt Ngạo Nghễ',
+    });
+    const parsed = new URL(prefilled);
+    expect(`${parsed.origin}${parsed.pathname}`).toBe(MAHIRU_FEEDBACK_FORM_VIEW_URL);
+    expect(parsed.searchParams.get('usp')).toBe('pp_url');
+    expect(parsed.searchParams.get(MAHIRU_FEEDBACK_USER_ENTRY_KEY)).toBe(
+      '@vit_ngao_nghe · DC-100001',
+    );
+  });
+
+  it('automatically unlocks Mahiru voice directly for the DuckChess ID / Username entered in Google Form CSV', async () => {
+    resetGoogleFormSyncThrottleForTests();
+    const [dbModPath] = ['../../../backend/duckchessDb.mjs'];
+    const { createDuckChessDatabase } = (await import(dbModPath)) as {
+      createDuckChessDatabase: (p: string) => {
+        close: () => void;
+        registerAccount: (p: Record<string, unknown>) => {
+          user: { id: string; publicCode: string; username: string };
+        };
+        getVoiceUnlockForUser: (uid: string, vid?: string) => { unlocked: boolean };
+        grantVoiceFromFormSubmission: (p: {
+          publicCodes: string[];
+          usernames: string[];
+          submissionHash: string;
+          voiceId?: string;
+        }) => { granted: boolean; userId?: string };
+      };
+    };
+    const memDb = createDuckChessDatabase(':memory:');
+    try {
+      const regA = memDb.registerAccount({
+        username: 'kythu_auto_a',
+        password: 'StrongPassword123!',
+        displayName: 'Kỳ Thủ A',
+        acceptTerms: true,
+        acceptPrivacy: true,
+        consentVersion: '2026.1-VN',
+      });
+      const regB = memDb.registerAccount({
+        username: 'kythu_auto_b',
+        password: 'StrongPassword123!',
+        displayName: 'Kỳ Thủ B',
+        acceptTerms: true,
+        acceptPrivacy: true,
+        consentVersion: '2026.1-VN',
+      });
+
+      expect(extractDuckChessIdentitiesFromInput(`@kythu_auto_a · ${regA.user.publicCode}`)).toEqual({
+        publicCodes: [regA.user.publicCode],
+        usernames: ['kythu_auto_a'],
+      });
+      expect(extractDuckChessIdentitiesFromInput('  dc-654321 ')).toEqual({
+        publicCodes: ['DC-654321'],
+        usernames: [],
+      });
+
+      const mockCsv = [
+        '"Timestamp","Username hoặc Mã ID DuckChess","Mức độ hài lòng","Tính năng","Đánh giá chi tiết"',
+        `"12/24/2026 00:12:05","${regA.user.publicCode}","5 sao — Rất tuyệt vời","","Giao diện phân tích nước hiểm hóc (!?) quá mượt,\nrất giống Chess.com!"`,
+        `"12/24/2026 00:13:10","@kythu_auto_b","4 sao — Tốt","","a"`,
+      ].join('\n');
+
+      const parsedRows = parseGoogleSheetCsvRows(mockCsv);
+      expect(parsedRows.length).toBe(3);
+
+      const syncRes = await syncGoogleFormVoiceRewards({
+        db: memDb,
+        csvUrl: 'https://docs.google.com/spreadsheets/d/mock/gviz/tq?tqx=out:csv',
+        force: true,
+        fetchImpl: async () =>
+          new Response(mockCsv, {
+            status: 200,
+            headers: { 'Content-Type': 'text/csv; charset=utf-8' },
+          }),
+      });
+
+      expect(syncRes.synced).toBe(true);
+      expect(syncRes.grantedUserIds).toEqual([regA.user.id]);
+      expect(memDb.getVoiceUnlockForUser(regA.user.id, 'mahiru').unlocked).toBe(true);
+      // Row 2 had a 1-char junk review ("a"), so User B must NOT be unlocked
+      expect(memDb.getVoiceUnlockForUser(regB.user.id, 'mahiru').unlocked).toBe(false);
+    } finally {
+      memDb.close();
+    }
   });
 });

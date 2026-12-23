@@ -24,7 +24,6 @@ import { extractMoveVisualAnnotations } from '../coach/boardAnnotations';
 import {
   evaluatePositionBalancedCp,
   isBookMove,
-  isBookPosition,
 } from '../engine/localEngine';
 import {
   classifyChessComMoveV2,
@@ -32,6 +31,7 @@ import {
   computeMoveAccuracy,
   detectGenuineSacrifice,
   estimateGamePerformanceElo,
+  extractTrickySignals,
   seeGain,
   winPctFromCp,
 } from '../engine/seeAndWinProb';
@@ -115,6 +115,30 @@ export const SAMPLE_PGN_GAMES: SamplePgnGame[] = [
 [Result "1-0"]
 
 1. e4 e5 2. Nf3 d6 3. Bc4 Bg4 4. Nc3 g6 5. Nxe5 Bxd1 6. Bxf7+ Ke7 7. Nd5# 1-0`,
+  },
+  {
+    id: 'sample-englund-tricky',
+    titleVi: 'Bẫy Gambit Englund & Nước Hiểm Hóc (!?)',
+    subtitleVi: 'Đen gài bẫy 5...Qxb2!? buộc Trắng sập bẫy mất Hậu & chiếu hết',
+    pgn: `[Event "Chess.com Tricky (!?) Showcase - Englund Gambit"]
+[White "HocVienTrang (1150)"]
+[Black "CaoThuGaiBay (1180)"]
+[WhiteElo "1150"]
+[BlackElo "1180"]
+[Result "0-1"]
+
+1. d4 e5 2. dxe5 Nc6 3. Nf3 Qe7 4. Bf4 Qb4+ 5. Bd2 Qxb2 6. Bc3 Bb4 7. Qd2 Bxc3 8. Qxc3 Qc1# 0-1`,
+  },
+  {
+    id: 'sample-morphy-opera',
+    titleVi: 'Ván Cờ Nhà Hát Opera — Paul Morphy (!!)',
+    subtitleVi: 'Kiệt tác 3 nước Thiên tài (10.Nxb5!!, 13.Rxd7!!, 16.Qb8+!!)',
+    pgn: `[Event "Paris Opera Game 1858"]
+[White "Paul Morphy"]
+[Black "Duke Karl / Count Isouard"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0`,
   },
 ];
 
@@ -945,6 +969,7 @@ function createEmptyQualityCounts(): MoveQualityCounts {
   return {
     brilliant: 0,
     great: 0,
+    tricky: 0,
     best: 0,
     book: 0,
     good: 0,
@@ -1019,11 +1044,18 @@ function buildReviewSummaryVi(
   blackAccuracy: number,
 ): string {
   const brilliantCount = analyzedMoves.filter((m) => m.quality === 'brilliant').length;
+  const trickyCount = analyzedMoves.filter((m) => m.quality === 'tricky').length;
   const blunders = analyzedMoves.filter(
     (m) => m.quality === 'blunder' || m.quality === 'mistake' || m.quality === 'miss',
   ).length;
+  if (brilliantCount > 0 && trickyCount > 0) {
+    return `Ván đấu kịch tính với ${brilliantCount} nước Thiên tài (!!) và ${trickyCount} nước gài bẫy Hiểm hóc (!?)! Trắng đạt ${whiteAccuracy}%, Đen đạt ${blackAccuracy}%.`;
+  }
   if (brilliantCount > 0) {
     return `Ván đấu bùng nổ với ${brilliantCount} nước đi Thiên tài (!!)! Trắng đạt ${whiteAccuracy}%, Đen đạt ${blackAccuracy}%. Bấm vào từng mốc nổi bật để xem phân tích chi tiết.`;
+  }
+  if (trickyCount > 0) {
+    return `Ván đấu có ${trickyCount} nước gài bẫy Hiểm hóc (!?) tạo áp lực lớn (Trắng ${whiteAccuracy}% · Đen ${blackAccuracy}%). Bấm vào huy hiệu tím !? để xem ý đồ chiến thuật.`;
   }
   if (blunders === 0) {
     return `Ván đấu rất chặt chẽ! Trắng đạt độ chính xác ${whiteAccuracy}%, Đen đạt ${blackAccuracy}%. Không có sai lầm lớn nào.`;
@@ -1120,7 +1152,7 @@ export async function prewarmLivePositionWithStockfish(fen: string): Promise<voi
 export async function analyzeSingleMoveWithStockfish(
   fenBefore: string,
   moveSanOrUci: string,
-  options?: { liveFast?: boolean },
+  options?: { liveFast?: boolean; moverElo?: number },
 ): Promise<{ analysis: CoachMoveAnalysis | null; evalAfterCp: number }> {
   const beforeChess = new Chess(fenBefore);
   const afterChess = new Chess(fenBefore);
@@ -1220,9 +1252,7 @@ export async function analyzeSingleMoveWithStockfish(
         : null;
 
   const isCheckmate = nextPos.isCheckmate || afterChess.isCheckmate();
-  const inBook =
-    beforeChess.moveNumber() <= 8 &&
-    (isBookMove(fenBefore, playedUci) || (isBookPosition(fenBefore) && !playedMove.captured));
+  const inBook = beforeChess.moveNumber() <= 10 && isBookMove(fenBefore, playedUci);
 
   const matBefore = getMaterialBalanceCp(beforeChess);
   const matAfter = getMaterialBalanceCp(afterChess);
@@ -1232,6 +1262,31 @@ export async function analyzeSingleMoveWithStockfish(
   const sacrifice =
     !inBook && !isCheckmate
       ? detectGenuineSacrifice(beforeChess, afterChess, playedMove)
+      : null;
+
+  const oppSign = -sign;
+  const oppPv1WinPct = winPctFromCp(oppSign * nextPos.pv1.scoreWhiteCp);
+  const oppPv2WinPct = nextPos.pv2
+    ? winPctFromCp(oppSign * nextPos.pv2.scoreWhiteCp)
+    : null;
+  const oppSharpness =
+    nextPos.isTerminal || oppPv2WinPct === null
+      ? 0
+      : Math.max(0, oppPv1WinPct - oppPv2WinPct);
+  const oppMateIn =
+    nextPos.pv1.mateWhite !== null && nextPos.pv1.mateWhite !== 0
+      ? oppSign * nextPos.pv1.mateWhite
+      : null;
+  const oppBestUci = nextPos.isTerminal ? null : (nextPos.pv1.uci || null);
+  const trickySignals =
+    !inBook && !isCheckmate
+      ? extractTrickySignals({
+          beforeChess,
+          afterChess,
+          playedMove,
+          bestMoveUci,
+          oppBestUci,
+        })
       : null;
 
   const hadNonSacMateIn1 =
@@ -1291,6 +1346,10 @@ export async function analyzeSingleMoveWithStockfish(
     isUnderpromotion: Boolean(playedMove.promotion && playedMove.promotion !== 'q'),
     hasFailingAlternativeCapture: false,
     bestMoveIsTacticalShot,
+    moverElo: options?.moverElo,
+    oppSharpness,
+    oppMateIn,
+    trickySignals,
   });
 
   const narrative = buildCoachMoveNarrative({
@@ -1350,9 +1409,11 @@ export async function analyzeFullGamePgnWithStockfish(
   });
 
   const initialEvalCp = pos[0]?.pv1.scoreWhiteCp ?? 0;
+  const whiteElo = parseOptionalRating(headers.WhiteElo, headers.White);
+  const blackElo = parseOptionalRating(headers.BlackElo, headers.Black);
   const whiteWinPcts: number[] = [winPctFromCp(initialEvalCp)];
-  const whiteItems: Array<{ plyIdx: number; acc: number }> = [];
-  const blackItems: Array<{ plyIdx: number; acc: number }> = [];
+  const whiteItems: Array<{ plyIdx: number; acc: number; isBook?: boolean }> = [];
+  const blackItems: Array<{ plyIdx: number; acc: number; isBook?: boolean }> = [];
   const whiteQualityCounts = createEmptyQualityCounts();
   const blackQualityCounts = createEmptyQualityCounts();
   const analyzedMoves: AnalyzedMove[] = [];
@@ -1454,9 +1515,10 @@ export async function analyzeFullGamePgnWithStockfish(
     const preMaterialLeadPovCp = sign * matBefore;
     const matDiffPov = sign * (matAfter - matBefore);
 
+    const nextMoverMove = i + 2 < totalMoves ? appliedMoves[i + 2] : null;
     const sacrifice =
       !inBook && !isCheckmate
-        ? detectGenuineSacrifice(beforeChess, afterChess, move, prevMoverAfterChess)
+        ? detectGenuineSacrifice(beforeChess, afterChess, move, prevMoverAfterChess, nextMoverMove)
         : null;
 
     const hadNonSacMateIn1 =
@@ -1505,6 +1567,32 @@ export async function analyzeFullGamePgnWithStockfish(
           secondBestWinPctPov,
         ));
 
+    const moverElo = side === 'w' ? whiteElo : blackElo;
+    const oppSign = -sign;
+    const oppPv1WinPct = winPctFromCp(oppSign * nextPos.pv1.scoreWhiteCp);
+    const oppPv2WinPct = nextPos.pv2
+      ? winPctFromCp(oppSign * nextPos.pv2.scoreWhiteCp)
+      : null;
+    const oppSharpness =
+      nextPos.isTerminal || oppPv2WinPct === null
+        ? 0
+        : Math.max(0, oppPv1WinPct - oppPv2WinPct);
+    const oppMateIn =
+      nextPos.pv1.mateWhite !== null && nextPos.pv1.mateWhite !== 0
+        ? oppSign * nextPos.pv1.mateWhite
+        : null;
+    const oppBestUci = nextPos.isTerminal ? null : (nextPos.pv1.uci || null);
+    const trickySignals =
+      !inBook && !isCheckmate
+        ? extractTrickySignals({
+            beforeChess,
+            afterChess,
+            playedMove: move,
+            bestMoveUci,
+            oppBestUci,
+          })
+        : null;
+
     const quality = classifyChessComMoveV2({
       inBook,
       isCheckmate,
@@ -1529,6 +1617,10 @@ export async function analyzeFullGamePgnWithStockfish(
       hasFailingAlternativeCapture,
       prevOppEpLost: i > 0 ? prevPlyEpLost : 0,
       bestMoveIsTacticalShot,
+      moverElo,
+      oppSharpness,
+      oppMateIn,
+      trickySignals,
     });
     prevPlyEpLost = epLost;
 
@@ -1546,14 +1638,19 @@ export async function analyzeFullGamePgnWithStockfish(
     );
 
     if (side === 'w') {
-      whiteItems.push({ plyIdx: i, acc: moveAccuracy });
+      whiteItems.push({ plyIdx: i, acc: moveAccuracy, isBook: quality === 'book' });
       whiteQualityCounts[quality] += 1;
     } else {
-      blackItems.push({ plyIdx: i, acc: moveAccuracy });
+      blackItems.push({ plyIdx: i, acc: moveAccuracy, isBook: quality === 'book' });
       blackQualityCounts[quality] += 1;
     }
 
-    const momentWeight = quality === 'brilliant' ? Math.max(epLost, 0.25) : epLost;
+    const momentWeight =
+      quality === 'brilliant'
+        ? Math.max(epLost, 0.25)
+        : quality === 'tricky'
+          ? Math.max(epLost, 0.14)
+          : epLost;
     if (momentWeight > maxEpSwing) {
       maxEpSwing = momentWeight;
       keyMomentPly = i + 1;
@@ -1613,13 +1710,12 @@ export async function analyzeFullGamePgnWithStockfish(
       sacrificedPiece: sacrifice?.sacrificedPiece ?? null,
       sacrificedSquare: sacrifice?.sacrificedSquare ?? null,
       netSacrificeCp: sacrifice?.netSacrificeCp,
+      oppSharpness: Math.round(oppSharpness * 10) / 10,
     });
   }
 
   const whiteAccuracy = computeGameAccuracy(whiteWinPcts, whiteItems);
   const blackAccuracy = computeGameAccuracy(whiteWinPcts, blackItems);
-  const whiteElo = parseOptionalRating(headers.WhiteElo, headers.White);
-  const blackElo = parseOptionalRating(headers.BlackElo, headers.Black);
   const whiteEstimatedElo = estimateGamePerformanceElo(whiteAccuracy, whiteElo, blackElo);
   const blackEstimatedElo = estimateGamePerformanceElo(blackAccuracy, blackElo, whiteElo);
 
@@ -1656,8 +1752,8 @@ export function analyzeFullGamePgn(
   const analyzedMoves: AnalyzedMove[] = [];
   const initialEvalCp = evaluatePositionBalancedCp(initialFen);
   const whiteWinPcts: number[] = [winPctFromCp(initialEvalCp)];
-  const whiteItems: Array<{ plyIdx: number; acc: number }> = [];
-  const blackItems: Array<{ plyIdx: number; acc: number }> = [];
+  const whiteItems: Array<{ plyIdx: number; acc: number; isBook?: boolean }> = [];
+  const blackItems: Array<{ plyIdx: number; acc: number; isBook?: boolean }> = [];
   const whiteQualityCounts = createEmptyQualityCounts();
   const blackQualityCounts = createEmptyQualityCounts();
   let maxCpSwing = -1;
@@ -1686,14 +1782,14 @@ export function analyzeFullGamePgn(
     const moveAccuracy = computeMoveAccuracy(
       bestWinPctPov,
       playedWinPctPov,
-      quality === 'book' || quality === 'brilliant' || quality === 'best',
+      quality === 'book' || quality === 'brilliant' || quality === 'great' || quality === 'best',
     );
 
     if (side === 'w') {
-      whiteItems.push({ plyIdx: i, acc: moveAccuracy });
+      whiteItems.push({ plyIdx: i, acc: moveAccuracy, isBook: quality === 'book' });
       whiteQualityCounts[quality] += 1;
     } else {
-      blackItems.push({ plyIdx: i, acc: moveAccuracy });
+      blackItems.push({ plyIdx: i, acc: moveAccuracy, isBook: quality === 'book' });
       blackQualityCounts[quality] += 1;
     }
 

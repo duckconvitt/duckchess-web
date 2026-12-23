@@ -340,6 +340,9 @@ export function sanitizeAllowedProfilePatch(_cur, patch = {}) {
   if (Number.isFinite(patch.voiceRate)) {
     safe.voiceRate = Math.max(0.8, Math.min(1.6, Math.round(Number(patch.voiceRate) * 100) / 100));
   }
+  if (typeof patch.sfxMuted === 'boolean') {
+    safe.sfxMuted = patch.sfxMuted;
+  }
 
   return safe;
 }
@@ -384,6 +387,40 @@ function computeUpdatedDailyStreak(cur, todayUtc) {
     return { streak: Math.min(3650, curStreak + 1), lastProgressDateUtc: todayUtc };
   }
   return { streak: 1, lastProgressDateUtc: todayUtc };
+}
+
+function normalizeDailyQuestProgress(cur, todayUtc) {
+  const raw = cur && typeof cur.dailyQuestProgress === 'object' && cur.dailyQuestProgress
+    ? cur.dailyQuestProgress
+    : null;
+  if (!raw || raw.dateUtc !== todayUtc) {
+    return {
+      dateUtc: todayUtc,
+      puzzlesSolved: 0,
+      gamesOrClinicsDone: 0,
+      lessonsOrOpeningsDone: 0,
+    };
+  }
+  return {
+    dateUtc: todayUtc,
+    puzzlesSolved: Math.max(0, Math.min(999, Math.round(Number(raw.puzzlesSolved) || 0))),
+    gamesOrClinicsDone: Math.max(0, Math.min(999, Math.round(Number(raw.gamesOrClinicsDone) || 0))),
+    lessonsOrOpeningsDone: Math.max(0, Math.min(999, Math.round(Number(raw.lessonsOrOpeningsDone) || 0))),
+  };
+}
+
+function awardBoundedDailyPracticeXp(cur, todayUtc, requestedXp) {
+  const DAILY_CAP = 350;
+  const sameDay = cur && cur.dailyPracticeXpDateUtc === todayUtc;
+  const alreadyEarned = sameDay
+    ? Math.max(0, Math.min(DAILY_CAP, Math.round(Number(cur.dailyPracticeXpEarned) || 0)))
+    : 0;
+  const grant = Math.max(0, Math.min(requestedXp, DAILY_CAP - alreadyEarned));
+  return {
+    grant,
+    dailyPracticeXpDateUtc: todayUtc,
+    dailyPracticeXpEarned: alreadyEarned + grant,
+  };
 }
 
 /**
@@ -512,6 +549,7 @@ export function computeServerProgressionPatch(cur, actionPayload = {}) {
     const fixedXpReward = stageIdx <= 2 ? 25 : stageIdx <= 5 ? 35 : 45;
     const nextElo = Math.min(1650, curElo + 15);
     const streakUpdate = computeUpdatedDailyStreak(cur, todayUtc);
+    const quests = normalizeDailyQuestProgress(cur, todayUtc);
     return {
       completedLessonIds: [...curLessons, lessonId],
       unlockedStageIds: curUnlocked,
@@ -520,6 +558,10 @@ export function computeServerProgressionPatch(cur, actionPayload = {}) {
       tier: tierForEloServer(nextElo),
       streak: streakUpdate.streak,
       lastProgressDateUtc: streakUpdate.lastProgressDateUtc,
+      dailyQuestProgress: {
+        ...quests,
+        lessonsOrOpeningsDone: Math.min(999, quests.lessonsOrOpeningsDone + 1),
+      },
     };
   }
 
@@ -546,6 +588,7 @@ export function computeServerProgressionPatch(cur, actionPayload = {}) {
     const nextUnlocked = Array.from(new Set([...curUnlocked, stageId, nextStageId]));
     const nextElo = Math.min(1650, curElo + 30);
     const streakUpdate = computeUpdatedDailyStreak(cur, todayUtc);
+    const quests = normalizeDailyQuestProgress(cur, todayUtc);
     return {
       completedBossStageIds: [...curBosses, stageId],
       unlockedStageIds: nextUnlocked,
@@ -555,6 +598,111 @@ export function computeServerProgressionPatch(cur, actionPayload = {}) {
       tier: tierForEloServer(nextElo),
       streak: streakUpdate.streak,
       lastProgressDateUtc: streakUpdate.lastProgressDateUtc,
+      dailyQuestProgress: {
+        ...quests,
+        gamesOrClinicsDone: Math.min(999, quests.gamesOrClinicsDone + 1),
+      },
+    };
+  }
+
+  if (action === 'record_practice_session') {
+    const mode = String(actionPayload?.mode || '').trim();
+    if (!['blitz_3m', 'survival_3', 'themed', 'coord_60s', 'endgame'].includes(mode)) {
+      throw new Error('Chế độ luyện tập không hợp lệ.');
+    }
+    const rawScore = Math.max(0, Math.min(200, Math.round(Number(actionPayload?.score) || 0)));
+    const rawSolved = Math.max(0, Math.min(100, Math.round(Number(actionPayload?.puzzlesSolved) || 0)));
+    const quests = normalizeDailyQuestProgress(cur, todayUtc);
+    const streakUpdate = computeUpdatedDailyStreak(cur, todayUtc);
+
+    const requestedXp = rawScore > 0 ? Math.min(35, Math.max(5, rawScore * 3)) : 0;
+    const xpGrant = awardBoundedDailyPracticeXp(cur, todayUtc, requestedXp);
+
+    const patch = {
+      xp: curXp + xpGrant.grant,
+      dailyPracticeXpDateUtc: xpGrant.dailyPracticeXpDateUtc,
+      dailyPracticeXpEarned: xpGrant.dailyPracticeXpEarned,
+      streak: streakUpdate.streak,
+      lastProgressDateUtc: streakUpdate.lastProgressDateUtc,
+      dailyQuestProgress: {
+        ...quests,
+        puzzlesSolved: Math.min(999, quests.puzzlesSolved + rawSolved),
+        gamesOrClinicsDone:
+          mode === 'endgame' && rawScore > 0
+            ? Math.min(999, quests.gamesOrClinicsDone + 1)
+            : quests.gamesOrClinicsDone,
+      },
+    };
+
+    if (mode === 'blitz_3m') {
+      const prevBest = Math.max(0, Number(cur.puzzleBestBlitz) || 0);
+      if (rawScore > prevBest) patch.puzzleBestBlitz = rawScore;
+    } else if (mode === 'survival_3') {
+      const prevBest = Math.max(0, Number(cur.puzzleBestSurvival) || 0);
+      if (rawScore > prevBest) patch.puzzleBestSurvival = rawScore;
+    } else if (mode === 'coord_60s') {
+      const prevBest = Math.max(0, Number(cur.coordBest60s) || 0);
+      if (rawScore > prevBest) patch.coordBest60s = rawScore;
+    } else if (mode === 'endgame' && rawScore > 0) {
+      const endgameId = String(actionPayload?.endgameId || '').trim();
+      if (/^eg-[a-z0-9_-]{2,32}$/.test(endgameId)) {
+        const curEg = Array.isArray(cur.completedEndgameIds)
+          ? cur.completedEndgameIds.filter((x) => /^eg-[a-z0-9_-]{2,32}$/.test(String(x)))
+          : [];
+        if (!curEg.includes(endgameId) && curEg.length < 32) {
+          patch.completedEndgameIds = [...curEg, endgameId];
+        }
+      }
+    }
+
+    return patch;
+  }
+
+  if (action === 'complete_opening_drill') {
+    const openingId = String(actionPayload?.openingId || '').trim();
+    if (!/^[a-z0-9_-]{3,40}$/.test(openingId)) {
+      throw new Error('Mã khai cuộc không hợp lệ.');
+    }
+    const curMastered = Array.isArray(cur.masteredOpeningIds)
+      ? cur.masteredOpeningIds.filter((x) => /^[a-z0-9_-]{3,40}$/.test(String(x)))
+      : [];
+    const firstTime = !curMastered.includes(openingId);
+    const nextMastered =
+      firstTime && curMastered.length < 32 ? [...curMastered, openingId] : curMastered;
+    const xpGrant = awardBoundedDailyPracticeXp(cur, todayUtc, firstTime ? 25 : 5);
+    const streakUpdate = computeUpdatedDailyStreak(cur, todayUtc);
+    const quests = normalizeDailyQuestProgress(cur, todayUtc);
+
+    return {
+      masteredOpeningIds: nextMastered,
+      xp: curXp + xpGrant.grant,
+      dailyPracticeXpDateUtc: xpGrant.dailyPracticeXpDateUtc,
+      dailyPracticeXpEarned: xpGrant.dailyPracticeXpEarned,
+      streak: streakUpdate.streak,
+      lastProgressDateUtc: streakUpdate.lastProgressDateUtc,
+      dailyQuestProgress: {
+        ...quests,
+        lessonsOrOpeningsDone: Math.min(999, quests.lessonsOrOpeningsDone + 1),
+      },
+    };
+  }
+
+  if (action === 'complete_mistake_clinic') {
+    const fixed = Math.max(1, Math.min(30, Math.round(Number(actionPayload?.mistakesFixed) || 1)));
+    const xpGrant = awardBoundedDailyPracticeXp(cur, todayUtc, Math.min(30, 10 + fixed * 4));
+    const streakUpdate = computeUpdatedDailyStreak(cur, todayUtc);
+    const quests = normalizeDailyQuestProgress(cur, todayUtc);
+
+    return {
+      xp: curXp + xpGrant.grant,
+      dailyPracticeXpDateUtc: xpGrant.dailyPracticeXpDateUtc,
+      dailyPracticeXpEarned: xpGrant.dailyPracticeXpEarned,
+      streak: streakUpdate.streak,
+      lastProgressDateUtc: streakUpdate.lastProgressDateUtc,
+      dailyQuestProgress: {
+        ...quests,
+        gamesOrClinicsDone: Math.min(999, quests.gamesOrClinicsDone + 1),
+      },
     };
   }
 

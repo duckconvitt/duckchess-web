@@ -1,14 +1,46 @@
 import type {
   AnalyzedMove,
   BoardThemeId,
+  BotPersonalityId,
+  BotPersonalitySpec,
   BotSpeed,
   EloAnchorId,
   EloPillar,
   EloTier,
   MoveQuality,
+  SparringTimeControlId,
+  SparringTimeControlSpec,
 } from './types';
 
 export const CONSENT_VERSION_VN = '2026.1-VN';
+
+export const MAHIRU_FEEDBACK_FORM_VIEW_URL =
+  'https://docs.google.com/forms/d/e/1FAIpQLScJmUcRPIA-nzh5b1WTjzPI3J4GfZ1dPjkDEqDuYYtm3Eh8lA/viewform';
+export const MAHIRU_FEEDBACK_FORM_SHORT_URL = 'https://forms.gle/rA64n9oAwbCdECro8';
+export const MAHIRU_FEEDBACK_USER_ENTRY_KEY = 'entry.288007989';
+
+export function buildMahiruFeedbackFormUrl(
+  user?: {
+    username?: string;
+    publicCode?: string;
+    displayName?: string;
+  } | null,
+): string {
+  const identityParts = [
+    user?.username ? `@${user.username.trim()}` : user?.displayName?.trim(),
+    user?.publicCode?.trim(),
+  ].filter((part): part is string => Boolean(part && part.length > 0));
+
+  if (identityParts.length === 0) {
+    return MAHIRU_FEEDBACK_FORM_VIEW_URL;
+  }
+
+  const params = new URLSearchParams({
+    usp: 'pp_url',
+    [MAHIRU_FEEDBACK_USER_ENTRY_KEY]: identityParts.join(' · '),
+  });
+  return `${MAHIRU_FEEDBACK_FORM_VIEW_URL}?${params.toString()}`;
+}
 
 export const STORAGE_KEYS = {
   CURRENT_USER_ID: 'chesstutor_current_user_id_v1',
@@ -19,6 +51,7 @@ export const STORAGE_KEYS = {
   LOCAL_MATCHES_FALLBACK: 'duckchess_local_matches_v1',
   INTERNAL_VOICE_CODE: 'duckchess_internal_voice_code_v1',
   INTERNAL_VOICE_GRANTS: 'duckchess_internal_voice_grants_v2',
+  BOARD_SFX_MUTED: 'duckchess_board_sfx_muted_v1',
 } as const;
 
 export interface BoardThemeSpec {
@@ -67,6 +100,112 @@ export const BOT_SPEED_MS: Record<BotSpeed, { labelVi: string; delayMs: number }
   fast: { labelVi: 'Nhanh', delayMs: 180 },
 };
 
+export const BOT_PERSONALITIES: Record<BotPersonalityId, BotPersonalitySpec> = {
+  coach: {
+    id: 'coach',
+    nameVi: 'Gia Sư Điềm Đạm',
+    taglineVi: 'Chơi chuẩn mực, cân bằng công thủ, thích hợp rèn tư duy nền tảng.',
+    badgeVi: 'Cân bằng',
+    iconSrc: '/assets/icons/personalities/normal.png',
+    accentHex: '#81B64C',
+    textAccentHex: '#4D8F24',
+    selectionNoticeVi:
+      'Bạn đã chọn gia sư {{#4D8F24|điềm đạm cân bằng}} — lối đánh chuẩn mực, hài hòa giữa công và thủ giúp bạn rèn tư duy nền tảng vững chắc.',
+    greetingVi: 'Chúng ta đánh một ván chuẩn mực nhé! Hãy kiểm soát trung tâm và nhập thành sớm.',
+    checkBanterVi: 'Chiếu Vua! Hãy quan sát thật kỹ các ô thoát an toàn nhé.',
+    captureBanterVi: 'Tôi xin phép trao đổi quân ở nhịp này để đơn giản hóa thế cờ.',
+    endgameBanterVi: 'Bước vào tàn cuộc rồi, hãy kích hoạt Vua tiến ra trung tâm nào!',
+  },
+  aggressive: {
+    id: 'aggressive',
+    nameVi: 'Chiến Thần Tấn Công',
+    taglineVi: 'Ưa thích lao lên dồn ép cánh Vua, tung đòn chiếu và mở cột tấn công trực diện.',
+    badgeVi: 'Tấn công',
+    iconSrc: '/assets/icons/personalities/sword-wound.png',
+    accentHex: '#EF4444',
+    textAccentHex: '#DC2626',
+    selectionNoticeVi:
+      'Bạn đã chọn gia sư {{#DC2626|tấn công mạnh}} — luôn chủ động dâng cao đội hình, mở cột và dồn ép trực diện vào thành Vua của bạn!',
+    greetingVi: 'Hãy giữ chặt thành Vua của bạn! Tôi sẽ dâng toàn lực tấn công ngay từ khai cuộc đấy!',
+    checkBanterVi: 'Chiếu Vua! Tuyến phòng thủ của bạn đang rung chuyển rồi!',
+    captureBanterVi: 'Phá vỡ lá chắn! Từng quân cờ cản đường đều sẽ bị cuốn phăng!',
+    endgameBanterVi: 'Dù còn ít quân, mũi nhọn tấn công của tôi vẫn không hề giảm nhiệt!',
+  },
+  solid: {
+    id: 'solid',
+    nameVi: 'Pháo Đài Thép',
+    taglineVi: 'Ưu tiên cấu trúc Tốt bền vững, an toàn Vua tuyệt đối và đổi quân đưa về tàn cuộc.',
+    badgeVi: 'Phòng thủ',
+    iconSrc: '/assets/icons/personalities/checked-shield.png',
+    accentHex: '#3B82F6',
+    textAccentHex: '#1D6FE8',
+    selectionNoticeVi:
+      'Bạn đã chọn gia sư {{#1D6FE8|phòng thủ chắc chắn}} — ưu tiên xây pháo đài Tốt kiên cố, hóa giải mọi đòn đánh và đưa ván cờ về tàn cuộc.',
+    greetingVi: 'Muốn xuyên thủng phòng tuyến của tôi không dễ đâu. Hãy xem ai kiên nhẫn hơn nhé!',
+    checkBanterVi: 'Một đòn chiếu gọn gàng sau khi thế trận đã được củng cố vững chắc.',
+    captureBanterVi: 'Đổi quân chuẩn xác giúp cấu trúc bàn cờ của tôi càng thêm kiên cố.',
+    endgameBanterVi: 'Tàn cuộc chính là sân nhà của lối đánh chắc chắn và kỷ luật!',
+  },
+  tricky: {
+    id: 'tricky',
+    nameVi: 'Bậc Thầy Cạm Bẫy',
+    taglineVi: 'Chuyên rình rập đòn chĩa đôi, ghim quân và gài những biến chiến thuật bất ngờ.',
+    badgeVi: 'Cạm bẫy',
+    iconSrc: '/assets/icons/personalities/wolf-trap.png',
+    accentHex: '#A855F7',
+    textAccentHex: '#8B2CF5',
+    selectionNoticeVi:
+      'Bạn đã chọn gia sư {{#8B2CF5|cạm bẫy hiểm hóc}} — chuyên rình rập đòn chĩa đôi, thí quân bất ngờ và giăng bẫy chiến thuật khắp bàn cờ!',
+    greetingVi: 'Cẩn thận từng bước chân nhé! Trên bàn cờ này chỗ nào cũng có thể ẩn chứa cạm bẫy đấy.',
+    checkBanterVi: 'Bất ngờ chưa? Đòn chiếu này đã nằm trong tính toán từ hai nhịp trước!',
+    captureBanterVi: 'Ồ, cảm ơn món quà chiến thuật này nhé!',
+    endgameBanterVi: 'Cờ tàn vẫn đầy rẫy bẫy chĩa đôi và phong cấp bất ngờ, đừng lơ là!',
+  },
+};
+
+export const SPARRING_TIME_CONTROLS: Record<SparringTimeControlId, SparringTimeControlSpec> = {
+  unlimited: {
+    id: 'unlimited',
+    labelVi: 'Không giới hạn (Tập luyện)',
+    shortVi: '∞ Tập luyện',
+    initialTimeSec: 0,
+    incrementSec: 0,
+    pgnHeader: '-',
+  },
+  bullet_1_0: {
+    id: 'bullet_1_0',
+    labelVi: 'Siêu chớp 1p + 0s',
+    shortVi: '1p + 0s',
+    initialTimeSec: 60,
+    incrementSec: 0,
+    pgnHeader: '60+0',
+  },
+  blitz_3_2: {
+    id: 'blitz_3_2',
+    labelVi: 'Cờ chớp 3p + 2s',
+    shortVi: '3p + 2s',
+    initialTimeSec: 180,
+    incrementSec: 2,
+    pgnHeader: '180+2',
+  },
+  blitz_5_0: {
+    id: 'blitz_5_0',
+    labelVi: 'Cờ chớp 5p + 0s',
+    shortVi: '5p + 0s',
+    initialTimeSec: 300,
+    incrementSec: 0,
+    pgnHeader: '300+0',
+  },
+  rapid_10_0: {
+    id: 'rapid_10_0',
+    labelVi: 'Cờ nhanh 10p + 0s',
+    shortVi: '10p + 0s',
+    initialTimeSec: 600,
+    incrementSec: 0,
+    pgnHeader: '600+0',
+  },
+};
+
 export const BOSS_TIME_CONTROL = {
   initialTimeSec: 300, // 5 minutes
   incrementSec: 1,     // +1 second Fischer increment per move
@@ -91,6 +230,12 @@ export const MOVE_QUALITY_META: Record<
     labelVi: 'Tuyệt vời',
     badgeClass: 'bg-[#749BBF]/25 text-[#9bc4e8] border-[#749BBF]/50',
     colorHex: '#749BBF',
+  },
+  tricky: {
+    symbol: '!?',
+    labelVi: 'Hiểm hóc',
+    badgeClass: 'bg-[#913AFF]/22 text-[#d4a8ff] border-[#913AFF]/55',
+    colorHex: '#913AFF',
   },
   best: {
     symbol: '★',

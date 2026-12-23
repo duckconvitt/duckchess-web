@@ -13,12 +13,12 @@ import {
   evaluateAfterMove3Ply,
   evaluatePositionBalancedCp,
   isBookMove,
-  isBookPosition,
   rankMoves,
 } from '../engine/localEngine';
 import {
   classifyChessComMoveV2,
   detectGenuineSacrifice,
+  extractTrickySignals,
   seeGain,
   winPctFromCp,
   type GenuineSacrifice,
@@ -95,6 +95,9 @@ export function buildCoachMoveNarrative(params: {
   } else if (quality === 'great') {
     motif = isCheck ? 'fork' : 'positional';
     coachSpeechActorVi = `Nước đi tuyệt vời! ${playedMove.san} là nước chính xác duy nhất giúp {actor} giữ trọn thế chủ động sắc bén.`;
+  } else if (quality === 'tricky') {
+    motif = sacrifice || isCheck ? 'fork' : 'positional';
+    coachSpeechActorVi = `Nước đi hiểm hóc! {ACTOR} chơi ${playedMove.san} gài bẫy chiến thuật lên [${playedMove.to}], gia tăng sức ép buộc đối phương phải tìm đúng đường đỡ duy nhất.`;
   } else if (quality === 'blunder') {
     if (hangingAfter.length > 0) {
       motif = 'hanging_piece';
@@ -174,7 +177,7 @@ export function analyzeSingleMoveWithCoach(
   }
 
   const playedUci = moveToUci(playedMove);
-  const inBook = isBookMove(fenBefore, playedUci) || (isBookPosition(fenBefore) && !playedMove.captured);
+  const inBook = isBookMove(fenBefore, playedUci);
   const foundCandidate = ranked.find((c) => c.uci === playedUci) ?? best;
 
   let bestMoveUci = best.uci;
@@ -276,6 +279,13 @@ export function analyzeSingleMoveWithCoach(
       seeGain(afterChess, playedMove.to) === 0,
   );
 
+  const trickySignals = extractTrickySignals({
+    beforeChess: beforeRef,
+    afterChess,
+    playedMove,
+    bestMoveUci,
+  });
+
   const quality = classifyChessComMoveV2({
     inBook,
     isCheckmate,
@@ -296,6 +306,7 @@ export function analyzeSingleMoveWithCoach(
     isUndefendedFreeCapture,
     isUnderpromotion: Boolean(playedMove.promotion && playedMove.promotion !== 'q'),
     hasFailingAlternativeCapture: false,
+    trickySignals,
   });
 
   const narrative = buildCoachMoveNarrative({

@@ -1,6 +1,7 @@
 import { Chess } from 'chess.js';
-import type { GameReviewReport } from '@/shared/types';
-import { applyUciMove } from '../chess/boardUtils';
+import type { BotPersonalityId, GameReviewReport } from '@/shared/types';
+import { applyUciMove, moveToUci } from '../chess/boardUtils';
+import { evaluatePositionsWithStockfish } from './stockfishAdapter';
 import {
   analyzeFullGamePgn,
   analyzeFullGamePgnWithStockfish,
@@ -179,11 +180,64 @@ export async function analyzeMoveOffThread(
 export async function chooseBotMoveOffThread(
   fen: string,
   targetElo: number,
+  personality: BotPersonalityId = 'coach',
 ): Promise<{ candidate: EngineCandidate | null; evalAfterCp: number }> {
+  // For >= 1600 Elo (CLB / Cao Thủ / Kiện Tướng & Endgame Drills), harness Stockfish 19 NNUE WASM
+  if (targetElo >= 1600) {
+    try {
+      const sfDepth = targetElo >= 2100 ? 12 : targetElo >= 1850 ? 9 : 6;
+      const sfNodes = targetElo >= 2100 ? 32000 : targetElo >= 1850 ? 12000 : 3200;
+      const [sfEval] = await evaluatePositionsWithStockfish([fen], {
+        depth: sfDepth,
+        maxNodes: sfNodes,
+        resetHash: false,
+      });
+      if (sfEval && !sfEval.isTerminal && sfEval.pv1?.uci) {
+        const chess = new Chess(fen);
+        const side = chess.turn();
+        let chosenLine = sfEval.pv1;
+
+        if (sfEval.pv2?.uci && personality !== 'coach') {
+          const drop =
+            side === 'w'
+              ? sfEval.pv1.scoreWhiteCp - sfEval.pv2.scoreWhiteCp
+              : sfEval.pv2.scoreWhiteCp - sfEval.pv1.scoreWhiteCp;
+          if (drop <= 38) {
+            const legal = chess.moves({ verbose: true });
+            const m2 = legal.find((m) => moveToUci(m) === sfEval.pv2!.uci);
+            if (m2) {
+              const prefersPv2 =
+                (personality === 'aggressive' && (Boolean(m2.captured) || m2.san.includes('+'))) ||
+                (personality === 'tricky' && (m2.piece === 'n' || m2.piece === 'b')) ||
+                (personality === 'solid' && (m2.flags.includes('k') || m2.flags.includes('q')));
+              if (prefersPv2) chosenLine = sfEval.pv2;
+            }
+          }
+        }
+
+        const next = new Chess(fen);
+        const moved = applyUciMove(next, chosenLine.uci);
+        if (moved) {
+          return {
+            candidate: {
+              uci: chosenLine.uci,
+              san: moved.san,
+              scoreWhiteCp: chosenLine.scoreWhiteCp,
+            },
+            evalAfterCp: chosenLine.scoreWhiteCp,
+          };
+        }
+      }
+    } catch {
+      // Gracefully fall back to dedicated Bot Worker below if Stockfish WASM is busy or unavailable
+    }
+  }
+
   const workerPromise = postToChannel(botChannel, {
     type: 'chooseBotMove',
     fen,
     targetElo,
+    personality,
   });
   if (workerPromise) {
     try {
@@ -198,7 +252,7 @@ export async function chooseBotMoveOffThread(
 
   return new Promise((resolve) => {
     setTimeout(() => {
-      const candidate = chooseBotMove(fen, targetElo);
+      const candidate = chooseBotMove(fen, targetElo, personality);
       let evalAfterCp = 0;
       try {
         const next = new Chess(fen);

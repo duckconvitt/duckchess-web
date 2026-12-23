@@ -38,7 +38,7 @@ export interface SolvedCelebration {
   winnerKingSquare?: string;
   loserKingSquare?: string;
   labelVi?: string;
-  badgeKind?: 'check' | 'brilliant' | 'mistake' | 'blunder';
+  badgeKind?: 'check' | 'brilliant' | 'tricky' | 'mistake' | 'blunder';
 }
 
 export interface LevelCompleteBanner {
@@ -67,6 +67,12 @@ interface InteractiveBoardProps {
   solvedCelebration?: SolvedCelebration | null;
   levelCompleteBanner?: LevelCompleteBanner | null;
   onAttemptMove?: (from: Square, to: Square, promotion?: PieceSymbol) => void;
+  /** Optional raw square click callback used by Coordinate Vision 60s drills */
+  onRawSquareClick?: (sq: Square) => void;
+  /** Hide pieces while keeping board & coordinates visible (optional blindfold/coordinate mode) */
+  hidePieces?: boolean;
+  /** Show 4-piece promotion picker (Q/N/R/B) on pawn promotion; defaults to true */
+  enablePromotionPicker?: boolean;
   allowPremove?: boolean;
   playerColor?: 'w' | 'b';
   onPremoveStateChange?: (premove: { from: Square; to: Square } | null) => void;
@@ -118,6 +124,7 @@ const ARROW_COLOR_HEX: Record<BoardArrowColor, string> = {
   red: '#FA412D',
   blue: '#749BBF',
   teal: '#26C2A3',
+  purple: '#913AFF',
 };
 
 export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
@@ -137,6 +144,9 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
   solvedCelebration = null,
   levelCompleteBanner = null,
   onAttemptMove,
+  onRawSquareClick,
+  hidePieces = false,
+  enablePromotionPicker = true,
   allowPremove = false,
   playerColor,
   onPremoveStateChange,
@@ -152,6 +162,11 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
   const [dragFrom, setDragFrom] = useState<Square | null>(null);
   const [userArrows, setUserArrows] = useState<BoardArrowAnnotation[]>([]);
   const [userMarkedSquares, setUserMarkedSquares] = useState<string[]>([]);
+  const [pendingPromotion, setPendingPromotion] = useState<{
+    from: Square;
+    to: Square;
+    color: 'w' | 'b';
+  } | null>(null);
   const rightDragFromRef = useRef<Square | null>(null);
 
   const pieceRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -214,6 +229,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
         setQueuedPremove(null);
         setPremoveSelectedSquare(null);
         setSelectedSquare(null);
+        setPendingPromotion(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -402,20 +418,15 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
   const orderedFiles = orientation === 'white' ? FILES : [...FILES].reverse();
   const orderedRanks = orientation === 'white' ? RANKS : [...RANKS].reverse();
 
-  const tryMove = (from: Square, to: Square) => {
+  const executeMoveWithSound = (from: Square, to: Square, promoPiece?: PieceSymbol) => {
     if (!onAttemptMove) return;
-    const movingPiece = chess.get(from);
-    const isPromotion =
-      movingPiece?.type === 'p' &&
-      ((movingPiece.color === 'w' && to[1] === '8') ||
-        (movingPiece.color === 'b' && to[1] === '1'));
-
     const isCapture = Boolean(chess.get(to));
     const clone = new Chess(chess.fen());
     try {
-      const m = clone.move({ from, to, promotion: isPromotion ? 'q' : undefined });
+      const m = clone.move({ from, to, promotion: promoPiece });
       if (m) {
         if (clone.inCheck()) playMoveSound('check');
+        else if (promoPiece) playMoveSound('promote');
         else if (m.flags.includes('k') || m.flags.includes('q')) playMoveSound('castle');
         else if (isCapture || m.flags.includes('e')) playMoveSound('capture');
         else playMoveSound('move');
@@ -423,7 +434,31 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
     } catch {
       // Ignore audio check
     }
-    onAttemptMove(from, to, isPromotion ? 'q' : undefined);
+    onAttemptMove(from, to, promoPiece);
+  };
+
+  const tryMove = (from: Square, to: Square, explicitPromotion?: PieceSymbol) => {
+    if (!onAttemptMove) return;
+    const movingPiece = chess.get(from);
+    const isPromotion =
+      movingPiece?.type === 'p' &&
+      ((movingPiece.color === 'w' && to[1] === '8') ||
+        (movingPiece.color === 'b' && to[1] === '1'));
+
+    if (isPromotion && enablePromotionPicker && !explicitPromotion) {
+      const testClone = new Chess(chess.fen());
+      try {
+        const legal = testClone.move({ from, to, promotion: 'q' });
+        if (legal) {
+          setPendingPromotion({ from, to, color: movingPiece.color });
+          return;
+        }
+      } catch {
+        // Fall through if illegal
+      }
+    }
+
+    executeMoveWithSound(from, to, isPromotion ? (explicitPromotion ?? 'q') : undefined);
   };
   tryMoveRef.current = tryMove;
 
@@ -472,10 +507,15 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
   useEffect(() => {
     setUserArrows([]);
     setUserMarkedSquares([]);
+    setPendingPromotion(null);
     rightDragFromRef.current = null;
   }, [fen]);
 
   const handleSquareClick = (sq: Square) => {
+    if (onRawSquareClick) {
+      onRawSquareClick(sq);
+      if (!onAttemptMove) return;
+    }
     if (userArrows.length > 0 || userMarkedSquares.length > 0) {
       setUserArrows([]);
       setUserMarkedSquares([]);
@@ -965,7 +1005,9 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
                   setSelectedSquare(null);
                 }}
                 className={`relative flex items-center justify-center transition-colors duration-75 ${
-                  interactive || canPremove ? 'cursor-pointer' : 'cursor-default'
+                  interactive || canPremove || Boolean(onRawSquareClick)
+                    ? 'cursor-pointer'
+                    : 'cursor-default'
                 }`}
               >
                 {isKingChecked && (
@@ -1028,7 +1070,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
                   </span>
                 )}
 
-                {piece && (
+                {piece && !hidePieces && (
                   <div
                     ref={(el) => {
                       pieceRefs.current[sq] = el;
@@ -1067,11 +1109,13 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
                       quality={
                         solvedCelebration?.badgeKind === 'brilliant'
                           ? 'brilliant'
-                          : solvedCelebration?.badgeKind === 'blunder'
-                            ? 'blunder'
-                            : solvedCelebration?.badgeKind === 'mistake'
-                              ? 'mistake'
-                              : 'good'
+                          : solvedCelebration?.badgeKind === 'tricky'
+                            ? 'tricky'
+                            : solvedCelebration?.badgeKind === 'blunder'
+                              ? 'blunder'
+                              : solvedCelebration?.badgeKind === 'mistake'
+                                ? 'mistake'
+                                : 'good'
                       }
                       className="h-[22px] w-[22px] sm:h-[26px] sm:w-[26px]"
                     />
@@ -1175,6 +1219,51 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
       {renderMotionTrailOverlay()}
       {renderArrowOverlay()}
       {renderSolvedCelebrationOverlay()}
+
+      {/* Chess.com-style 4-piece Promotion Picker Overlay (Hậu / Mã / Xe / Tượng) */}
+      {pendingPromotion && (
+        <div
+          data-testid="promotion-picker-overlay"
+          onClick={() => setPendingPromotion(null)}
+          className="absolute inset-0 z-40 flex items-center justify-center bg-black/55 backdrop-blur-[2px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="animate-ct-badge-pop rounded-2xl border-2 border-[#F5C563]/70 bg-[#21201D]/95 p-3.5 shadow-[0_14px_34px_rgba(0,0,0,0.75)]"
+          >
+            <p className="mb-2.5 text-center text-xs font-extrabold uppercase tracking-wide text-[#F5C563]">
+              Chọn quân phong cấp ({pendingPromotion.to})
+            </p>
+            <div className="grid grid-cols-4 gap-2">
+              {(
+                [
+                  { piece: 'q' as PieceSymbol, labelVi: 'Hậu' },
+                  { piece: 'n' as PieceSymbol, labelVi: 'Mã' },
+                  { piece: 'r' as PieceSymbol, labelVi: 'Xe' },
+                  { piece: 'b' as PieceSymbol, labelVi: 'Tượng' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.piece}
+                  type="button"
+                  data-testid={`promote-option-${opt.piece}`}
+                  onClick={() => {
+                    const pending = pendingPromotion;
+                    setPendingPromotion(null);
+                    executeMoveWithSound(pending.from, pending.to, opt.piece);
+                  }}
+                  className="flex flex-col items-center gap-1 rounded-xl border border-[#3B3936] bg-[#2D2B28] px-3 py-2 transition hover:-translate-y-0.5 hover:border-[#81B64C] hover:bg-[#383632]"
+                >
+                  <div className="h-11 w-11 sm:h-12 sm:w-12">
+                    <ChessPieceSvg color={pendingPromotion.color} type={opt.piece} />
+                  </div>
+                  <span className="text-[11px] font-bold text-[#EBEBEB]">{opt.labelVi}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Center Celebration Overlay ("You Completed Level X!") + 18 CSS confetti particles */}
       {levelCompleteBanner && (

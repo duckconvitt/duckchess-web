@@ -1,23 +1,61 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
+  CheckCircle2,
   ChevronRight,
+  ExternalLink,
   Flame,
+  Loader2,
   LogOut,
   Palette,
+  PenLine,
   Settings,
   Sparkles,
+  Target,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
-import { BOARD_THEMES } from './shared/constants';
-import type { AppTab, BoardThemeId } from './shared/types';
+import { BOARD_THEMES, buildMahiruFeedbackFormUrl } from './shared/constants';
+import type {
+  AppTab,
+  BoardThemeId,
+  BotPersonalityId,
+  ExternalSparringRequest,
+} from './shared/types';
 import { useApp } from './state/AppContext';
 import { stopSpeech, syncSpeechPreferences } from './utils/speech';
 import { AuthView } from './views/AuthView';
-import { EloTestView } from './views/EloTestView';
-import { GameDoctorView, type ExternalReviewRequest } from './views/GameDoctorView';
-import { LearnAdventureView } from './views/LearnAdventureView';
-import { ProfileView } from './views/ProfileView';
-import { SettingsView } from './views/SettingsView';
+import type { ExternalReviewRequest } from './views/GameDoctorView';
 import { SparringView } from './views/SparringView';
+
+const EloTestView = lazy(() =>
+  import('./views/EloTestView').then((m) => ({ default: m.EloTestView })),
+);
+const LearnAdventureView = lazy(() =>
+  import('./views/LearnAdventureView').then((m) => ({ default: m.LearnAdventureView })),
+);
+const PracticeArenaView = lazy(() =>
+  import('./views/PracticeArenaView').then((m) => ({ default: m.PracticeArenaView })),
+);
+const GameDoctorView = lazy(() =>
+  import('./views/GameDoctorView').then((m) => ({ default: m.GameDoctorView })),
+);
+const ProfileView = lazy(() =>
+  import('./views/ProfileView').then((m) => ({ default: m.ProfileView })),
+);
+const SettingsView = lazy(() =>
+  import('./views/SettingsView').then((m) => ({ default: m.SettingsView })),
+);
+
+function StageSuspenseFallback() {
+  return (
+    <div className="flex min-h-[55vh] w-full flex-col items-center justify-center gap-3 rounded-2xl border border-[#3B3936] bg-[#262421]/80 p-8 text-[#D4D2CE]">
+      <Loader2 className="h-8 w-8 animate-spin text-[#81B64C]" />
+      <p className="text-xs font-bold tracking-wide text-[#A7A6A2]">
+        Đang tải phân hệ học viện DuckChess...
+      </p>
+    </div>
+  );
+}
 
 export function App() {
   const {
@@ -28,18 +66,26 @@ export function App() {
     voiceMuted,
     voiceGender,
     voiceRate,
+    sfxMuted,
+    toggleSfxMute,
     internalVoiceCode,
     voiceGrants,
     isMahiruUnlocked,
     isDopamineUnlocked,
     isAatroxUnlocked,
+    reviewRewardToast,
+    dismissReviewRewardToast,
     logout,
   } = useApp();
+
   // Always open on "Đấu Bot" ('sparring') on initial visit, reload, and fresh login
   const [activeTab, setActiveTab] = useState<AppTab>('sparring');
   const [previousNonLearnTab, setPreviousNonLearnTab] =
     useState<Exclude<AppTab, 'learn'>>('sparring');
+  const [hasOpenedLearn, setHasOpenedLearn] = useState<boolean>(false);
   const [externalReviewReq, setExternalReviewReq] = useState<ExternalReviewRequest | null>(null);
+  const [externalSparringReq, setExternalSparringReq] =
+    useState<ExternalSparringRequest | null>(null);
   const lastUserIdRef = useRef<string | null>(user?.id ?? null);
 
   useEffect(() => {
@@ -49,6 +95,7 @@ export function App() {
       stopSpeech();
       setActiveTab('sparring');
       setPreviousNonLearnTab('sparring');
+      setHasOpenedLearn(false);
     }
   }, [user?.id]);
 
@@ -56,10 +103,35 @@ export function App() {
     if (nextTab !== activeTab) {
       stopSpeech();
     }
-    if (nextTab !== 'learn') {
+    if (nextTab === 'learn') {
+      setHasOpenedLearn(true);
+    } else {
       setPreviousNonLearnTab(nextTab);
     }
     setActiveTab(nextTab);
+  };
+
+  const handleLaunchGameReview = (pgn: string, playerSide: 'w' | 'b') => {
+    setExternalReviewReq({ requestId: Date.now(), pgn, playerSide });
+    switchTab('doctor');
+  };
+
+  const handlePlayPositionVsBot = (params: {
+    fen: string;
+    labelVi: string;
+    playerColor?: 'w' | 'b';
+    botElo?: number;
+    personality?: BotPersonalityId;
+  }) => {
+    setExternalSparringReq({
+      requestId: Date.now(),
+      fen: params.fen,
+      labelVi: params.labelVi,
+      playerColor: params.playerColor,
+      botElo: params.botElo,
+      personality: params.personality,
+    });
+    switchTab('sparring');
   };
 
   useEffect(() => {
@@ -91,6 +163,12 @@ export function App() {
       accentColor: '#81B64C',
     },
     {
+      id: 'practice' as const,
+      label: 'Luyện Tập',
+      iconSrc: '/assets/icons/luyentap.png',
+      accentColor: '#A855F7',
+    },
+    {
       id: 'doctor' as const,
       label: 'Phân Tích Ván',
       iconSrc: '/assets/icons/phantich.png',
@@ -98,15 +176,26 @@ export function App() {
     },
   ];
 
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  const dailyQ =
+    user.dailyQuestProgress?.dateUtc === todayUtc
+      ? user.dailyQuestProgress
+      : { dateUtc: todayUtc, puzzlesSolved: 0, gamesOrClinicsDone: 0, lessonsOrOpeningsDone: 0 };
+  const completedQuestsCount =
+    (dailyQ.puzzlesSolved >= 5 ? 1 : 0) +
+    (dailyQ.gamesOrClinicsDone >= 1 ? 1 : 0) +
+    (dailyQ.lessonsOrOpeningsDone >= 1 ? 1 : 0);
+
   const userInitial = (user.displayName?.trim().charAt(0) || 'K').toUpperCase();
   const isProfileActive = activeTab === 'profile';
   const isSettingsActive = activeTab === 'settings';
+  const feedbackFormUrl = buildMahiruFeedbackFormUrl(user);
 
   return (
     <div className="min-h-screen bg-[#302E2B] text-[#EBEBEB] lg:flex">
       {/* Sleek Modern Game Rail Sidebar (Left) */}
       <aside className="hidden lg:flex lg:w-[232px] lg:shrink-0 lg:flex-col lg:justify-between lg:border-r lg:border-[#24221F] lg:bg-[#181715] lg:sticky lg:top-0 lg:h-screen">
-        <div className="p-3.5 space-y-4">
+        <div className="min-h-0 flex-1 p-3.5 space-y-3 overflow-y-auto">
           {/* DuckChess Brand */}
           <button
             type="button"
@@ -126,14 +215,15 @@ export function App() {
             </div>
           </button>
 
-          {/* 3 Main Nav Items with Custom Transparent 3D PNG Icons */}
-          <nav className="space-y-1.5">
+          {/* 4 Main Nav Items with Custom Transparent 3D PNG Icons */}
+          <nav className="space-y-1">
             {navItems.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
                   type="button"
+                  data-testid={`nav-tab-${tab.id}`}
                   onClick={() => switchTab(tab.id)}
                   className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-[14px] font-bold transition ${
                     isActive
@@ -204,11 +294,68 @@ export function App() {
             </button>
           </nav>
 
-          {/* Compact Board Theme Switcher */}
+          {/* Compact Daily Quests Widget */}
+          <button
+            type="button"
+            onClick={() => switchTab(completedQuestsCount < 3 ? 'practice' : 'profile')}
+            className="w-full rounded-xl border border-[#2A2825] bg-[#1F1D1B] p-2.5 text-left transition hover:border-[#3E3B37]"
+          >
+            <div className="mb-1.5 flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider">
+              <span className="inline-flex items-center gap-1 text-[#9fd367]">
+                <Target className="h-3 w-3 text-[#81B64C]" />
+                Nhiệm Vụ Ngày
+              </span>
+              <span className="font-mono text-[#F5C563]">{completedQuestsCount}/3</span>
+            </div>
+            <div className="space-y-1 text-[10px] text-[#B8B6B1]">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1 truncate">
+                  {dailyQ.puzzlesSolved >= 5 && <CheckCircle2 className="h-2.5 w-2.5 text-[#81B64C]" />}
+                  Giải 5 đố chiến thuật
+                </span>
+                <span className="font-mono">{Math.min(5, dailyQ.puzzlesSolved)}/5</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1 truncate">
+                  {dailyQ.gamesOrClinicsDone >= 1 && (
+                    <CheckCircle2 className="h-2.5 w-2.5 text-[#81B64C]" />
+                  )}
+                  Đấu Bot / Sửa sai ván
+                </span>
+                <span className="font-mono">{Math.min(1, dailyQ.gamesOrClinicsDone)}/1</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1 truncate">
+                  {dailyQ.lessonsOrOpeningsDone >= 1 && (
+                    <CheckCircle2 className="h-2.5 w-2.5 text-[#81B64C]" />
+                  )}
+                  Bài học / Khai cuộc
+                </span>
+                <span className="font-mono">{Math.min(1, dailyQ.lessonsOrOpeningsDone)}/1</span>
+              </div>
+            </div>
+          </button>
+
+          {/* Compact Board Theme & Board SFX Switcher */}
           <div className="rounded-xl border border-[#2A2825] bg-[#1F1D1B] p-2.5">
-            <div className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#8E8C88]">
-              <Palette className="h-3 w-3 text-[#81B64C]" />
-              Màu Bàn Cờ
+            <div className="mb-2 flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#8E8C88]">
+                <Palette className="h-3 w-3 text-[#81B64C]" />
+                Màu Bàn Cờ
+              </div>
+              <button
+                type="button"
+                onClick={toggleSfxMute}
+                title={sfxMuted ? 'Bật tiếng gõ quân cờ' : 'Tắt tiếng gõ quân cờ'}
+                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold transition ${
+                  !sfxMuted
+                    ? 'bg-[#81B64C]/15 text-[#9fd367]'
+                    : 'bg-[#2A2825] text-[#787570]'
+                }`}
+              >
+                {sfxMuted ? <VolumeX className="h-3 w-3" /> : <Volume2 className="h-3 w-3" />}
+                SFX
+              </button>
             </div>
             <div className="grid grid-cols-3 gap-1.5">
               {(Object.keys(BOARD_THEMES) as BoardThemeId[]).map((id) => {
@@ -240,8 +387,30 @@ export function App() {
           </div>
         </div>
 
-        {/* Bottom-Left Account Entry -> Profile & Match History */}
-        <div className="border-t border-[#24221F] bg-[#141311] p-3 space-y-2.5">
+        {/* Bottom-Left Review Gift (Pen Icon) & Account Entry */}
+        <div className="border-t border-[#24221F] bg-[#141311] p-3 space-y-2">
+          <a
+            href={feedbackFormUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="bottom-left-review-mahiru-link"
+            title="Mở Google Form viết đánh giá nhận tặng mã mở khóa Voice Mahiru"
+            className="group flex w-full items-center gap-2.5 rounded-xl border border-[#E5B869]/40 bg-gradient-to-r from-[#2A2318] via-[#221D16] to-[#1C1A16] px-2.5 py-2 text-left shadow-sm transition hover:border-[#E5B869]/85 hover:from-[#352C1D] hover:to-[#252019]"
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#E5B869]/20 text-[#F5CE7E] ring-1 ring-[#E5B869]/35 transition group-hover:bg-[#E5B869]/30 group-hover:text-[#FFE3A8]">
+              <PenLine className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[11.5px] font-extrabold leading-tight text-[#F8E2AF] group-hover:text-white">
+                Viết đánh giá
+              </div>
+              <div className="truncate text-[10.5px] font-bold text-[#E5B869]">
+                {isMahiruUnlocked ? '✓ Đã nhận Mahiru' : 'Tặng Voice Mahiru'}
+              </div>
+            </div>
+            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#A89F8D] transition group-hover:translate-x-0.5 group-hover:text-[#F5CE7E]" />
+          </a>
+
           <button
             type="button"
             onClick={() => switchTab('profile')}
@@ -328,7 +497,7 @@ export function App() {
             <img
               src="/assets/icons/duckchess-logo.png"
               alt="DuckChess"
-              className="h-11 w-11 shrink-0 object-contain drop-shadow-[0_3px_8px_rgba(0,0,0,0.5)]"
+              className="h-10 w-10 shrink-0 object-contain drop-shadow-[0_3px_8px_rgba(0,0,0,0.5)]"
             />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -350,6 +519,7 @@ export function App() {
                 <button
                   key={tab.id}
                   type="button"
+                  data-testid={`mobile-nav-tab-${tab.id}`}
                   onClick={() => switchTab(tab.id)}
                   title={tab.label}
                   className={`flex h-9 w-9 items-center justify-center rounded-xl transition ${
@@ -361,11 +531,22 @@ export function App() {
                   <img
                     src={tab.iconSrc}
                     alt={tab.label}
-                    className="h-8 w-8 object-contain drop-shadow-sm"
+                    className="h-7 w-7 object-contain drop-shadow-sm"
                   />
                 </button>
               );
             })}
+
+            <a
+              href={feedbackFormUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="mobile-review-mahiru-link"
+              title="Viết đánh giá tặng Voice Mahiru"
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#E5B869]/35 bg-[#2A2318] text-[#F5CE7E] transition hover:border-[#E5B869]/75 hover:text-white"
+            >
+              <PenLine className="h-4 w-4" />
+            </a>
 
             <button
               type="button"
@@ -408,31 +589,58 @@ export function App() {
       </header>
 
       {/* Main Workspace — Full Viewport Responsive Stage */}
-      <main className="flex-1 min-w-0 px-2 py-2 sm:px-3 lg:px-4 flex items-center justify-center">
-        <div className="w-full max-w-[1960px]">
-          {!user.onboardingCompleted && (
-            <div className={activeTab === 'learn' ? 'block' : 'hidden'}>
-              <EloTestView
-                isVisible={activeTab === 'learn'}
-                onDefer={() => switchTab(previousNonLearnTab)}
-                onFinished={() => switchTab('learn')}
-              />
+      <main className="relative flex-1 min-w-0 px-2 py-2 sm:px-3 lg:px-4 flex items-center justify-center">
+        {reviewRewardToast && (
+          <div
+            data-testid="review-reward-toast"
+            className="fixed right-4 top-4 z-50 flex max-w-md items-start gap-3 rounded-2xl border border-[#E5B869]/70 bg-[#221D15]/95 px-4 py-3 text-xs text-[#FDF1D6] shadow-2xl backdrop-blur"
+          >
+            <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-[#F5CE7E]" />
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="font-extrabold text-[#FFE3A8]">Quà Tặng Đánh Giá DuckChess</div>
+              <p className="leading-relaxed text-[#E7DFCE]">{reviewRewardToast}</p>
             </div>
-          )}
-          {user.onboardingCompleted && activeTab === 'learn' && <LearnAdventureView />}
-          {activeTab === 'sparring' && <SparringView />}
-          {activeTab === 'doctor' && (
-            <GameDoctorView externalReviewRequest={externalReviewReq} />
-          )}
-          {activeTab === 'profile' && (
-            <ProfileView
-              onReviewMatchPgn={(pgn, side) => {
-                setExternalReviewReq({ requestId: Date.now(), pgn, playerSide: side });
-                switchTab('doctor');
-              }}
-            />
-          )}
-          {activeTab === 'settings' && <SettingsView />}
+            <button
+              type="button"
+              onClick={dismissReviewRewardToast}
+              className="rounded-lg px-2 py-0.5 text-[11px] font-bold text-[#BFB8A8] hover:bg-[#332C20] hover:text-white"
+            >
+              Đóng
+            </button>
+          </div>
+        )}
+        <div className="w-full max-w-[1960px]">
+          <Suspense fallback={<StageSuspenseFallback />}>
+            {!user.onboardingCompleted && (hasOpenedLearn || activeTab === 'learn') && (
+              <div className={activeTab === 'learn' ? 'block' : 'hidden'}>
+                <EloTestView
+                  isVisible={activeTab === 'learn'}
+                  onDefer={() => switchTab(previousNonLearnTab)}
+                  onFinished={() => switchTab('learn')}
+                />
+              </div>
+            )}
+            {user.onboardingCompleted && activeTab === 'learn' && <LearnAdventureView />}
+            {activeTab === 'sparring' && (
+              <SparringView
+                externalSparringRequest={externalSparringReq}
+                onReviewCompletedMatch={handleLaunchGameReview}
+              />
+            )}
+            {activeTab === 'practice' && (
+              <PracticeArenaView onPlayPositionVsBot={handlePlayPositionVsBot} />
+            )}
+            {activeTab === 'doctor' && (
+              <GameDoctorView
+                externalReviewRequest={externalReviewReq}
+                onPlayPositionVsBot={handlePlayPositionVsBot}
+              />
+            )}
+            {activeTab === 'profile' && (
+              <ProfileView onReviewMatchPgn={handleLaunchGameReview} />
+            )}
+            {activeTab === 'settings' && <SettingsView />}
+          </Suspense>
         </div>
       </main>
     </div>

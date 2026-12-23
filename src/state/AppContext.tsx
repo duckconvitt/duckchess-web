@@ -31,7 +31,8 @@ import {
   getTierByElo,
   STORAGE_KEYS,
 } from '@/shared/constants';
-import { syncSpeechPreferences } from '@/utils/speech';
+import { isBoardSfxMuted, setBoardSfxMuted } from '@/utils/chessSounds';
+import { speakVietnamese, syncSpeechPreferences } from '@/utils/speech';
 import type {
   BoardThemeId,
   EloPlacementResult,
@@ -53,6 +54,8 @@ interface AppContextValue {
   voiceMuted: boolean;
   voiceGender: VoiceGender;
   voiceRate: number;
+  sfxMuted: boolean;
+  toggleSfxMute: () => void;
   internalVoiceCode: string | null;
   voiceGrants: { mahiru: string | null; dopamine: string | null; aatrox: string | null };
   isMahiruUnlocked: boolean;
@@ -66,6 +69,11 @@ interface AppContextValue {
     rawCode: string,
   ) => Promise<{ ok: boolean; voiceId?: 'mahiru' | 'dopamine' | 'aatrox'; messageVi: string }>;
   lockInternalVoice: (voiceId?: 'mahiru' | 'dopamine' | 'aatrox') => void;
+  refreshVoiceStatus: (options?: {
+    forceFormSync?: boolean;
+  }) => Promise<{ mahiruUnlocked: boolean; newlyGranted: boolean }>;
+  reviewRewardToast: string | null;
+  dismissReviewRewardToast: () => void;
   registerWithPassword: (payload: RegisterPayload) => Promise<void>;
   loginWithPassword: (payload: LoginPayload) => Promise<void>;
   loginWithProvider: (
@@ -92,6 +100,14 @@ interface AppContextValue {
   resetOnboardingToRetakeTest: () => void;
   completeLesson: (lessonId: string, xpReward: number, stageId: string) => void;
   completeStageBoss: (stageId: string, xpReward: number, nextStageId?: string) => void;
+  recordPracticeSession: (params: {
+    mode: 'blitz_3m' | 'survival_3' | 'themed' | 'coord_60s' | 'endgame';
+    score: number;
+    puzzlesSolved?: number;
+    endgameId?: string;
+  }) => void;
+  completeOpeningDrill: (openingId: string) => void;
+  completeMistakeClinic: (mistakesFixed: number) => void;
   activateProKey: (rawKey: string) => { ok: boolean; messageVi: string };
   toggleVoice: () => void;
 }
@@ -154,7 +170,10 @@ function normalizeUserProfile(
     voiceMuted,
     voiceGender: gender,
     voiceRate: clampRate(rate),
+    sfxMuted: typeof raw.sfxMuted === 'boolean' ? raw.sfxMuted : false,
     completedBossStageIds: raw.completedBossStageIds ?? [],
+    masteredOpeningIds: raw.masteredOpeningIds ?? [],
+    completedEndgameIds: raw.completedEndgameIds ?? [],
   };
 }
 
@@ -227,6 +246,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const isMahiruUnlocked = Boolean(user && unlockedVoices.mahiru);
   const isDopamineUnlocked = Boolean(user && unlockedVoices.dopamine);
   const isAatroxUnlocked = Boolean(user && unlockedVoices.aatrox);
+  const unlockedVoicesRef = useRef(unlockedVoices);
+  unlockedVoicesRef.current = unlockedVoices;
+  const [reviewRewardToast, setReviewRewardToast] = useState<string | null>(null);
+  const dismissReviewRewardToast = useCallback(() => setReviewRewardToast(null), []);
 
   const voiceGrants = useMemo(
     () => ({
@@ -266,6 +289,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const lastNonZeroVolumeRef = useRef<number>(
     user?.voiceVolume && user.voiceVolume > 0 ? user.voiceVolume : 0.85,
   );
+
+  const [anonSfxMuted, setAnonSfxMuted] = useState<boolean>(() => isBoardSfxMuted());
+  const sfxMuted = user ? Boolean(user.sfxMuted ?? isBoardSfxMuted()) : anonSfxMuted;
+
+  useEffect(() => {
+    setBoardSfxMuted(sfxMuted);
+  }, [sfxMuted]);
 
   const voiceVolume = clampVolume(user ? (user.voiceVolume ?? 0.85) : anonVoice.volume);
   const voiceMuted = user ? (user.voiceMuted ?? !user.voiceEnabled) : anonVoice.muted;
@@ -316,6 +346,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [persistUserLocalOnly],
   );
 
+  const toggleSfxMute = useCallback(() => {
+    const nextMuted = !sfxMuted;
+    setBoardSfxMuted(nextMuted);
+    setAnonSfxMuted(nextMuted);
+    const cur = userRef.current;
+    if (cur) {
+      persistUserPreferences({
+        ...cur,
+        sfxMuted: nextMuted,
+      });
+    }
+  }, [persistUserPreferences, sfxMuted]);
+
   // Hydrate latest profile from HttpOnly cookie session (`/api/db/me`), or bridge legacy guest session
   useEffect(() => {
     let cancelled = false;
@@ -357,35 +400,61 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [persistUserLocalOnly]);
 
-  // Auto-sync 1-Code-Per-Account voice unlock status (sets HttpOnly expiring grant cookies on server)
-  useEffect(() => {
-    const activeUserId = user?.id ?? null;
-    if (!activeUserId) {
-      setUnlockedVoices({ mahiru: false, dopamine: false, aatrox: false });
-      return;
-    }
+  const refreshVoiceStatus = useCallback(
+    async (options?: {
+      forceFormSync?: boolean;
+    }): Promise<{ mahiruUnlocked: boolean; newlyGranted: boolean }> => {
+      const curProfile = userRef.current;
+      const activeUserId = curProfile?.id ?? null;
+      if (!activeUserId) {
+        setUnlockedVoices({ mahiru: false, dopamine: false, aatrox: false });
+        return { mahiruUnlocked: false, newlyGranted: false };
+      }
 
-    let cancelled = false;
-    void (async () => {
       try {
-        const curProfile = userRef.current;
-        if (!hasActiveSessionAuth() && curProfile && curProfile.id === activeUserId && curProfile.provider !== 'password') {
+        if (
+          !hasActiveSessionAuth() &&
+          curProfile &&
+          curProfile.id === activeUserId &&
+          curProfile.provider !== 'password'
+        ) {
           await apiSyncLocalAccountSession(curProfile);
         }
-        if (cancelled) return;
 
-        const res = await fetch('/api/voice/status', {
+        const endpoint = options?.forceFormSync
+          ? '/api/voice/status?syncForm=1'
+          : '/api/voice/status';
+        const res = await fetch(endpoint, {
           method: 'GET',
           credentials: 'same-origin',
         });
-        if (!res.ok || cancelled) return;
+        if (!res.ok) {
+          return {
+            mahiruUnlocked: unlockedVoicesRef.current.mahiru,
+            newlyGranted: false,
+          };
+        }
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
           userId?: string;
+          newlyGrantedFromReview?: boolean;
           unlockedVoices?: string[];
           grants?: Partial<Record<'mahiru' | 'dopamine' | 'aatrox', string>>;
         };
-        if (cancelled || !data.ok || data.userId !== activeUserId) return;
+        if (!data.ok || data.userId !== activeUserId) {
+          return {
+            mahiruUnlocked: unlockedVoicesRef.current.mahiru,
+            newlyGranted: false,
+          };
+        }
+
+        if (data.newlyGrantedFromReview) {
+          try {
+            localStorage.removeItem(`${DEVICE_HIDE_PREFIX}mahiru_${activeUserId}`);
+          } catch {
+            // ignore
+          }
+        }
 
         let hideMahiru = false;
         let hideDopamine = false;
@@ -403,21 +472,87 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const hasM = !hideMahiru && (list.includes('mahiru') || Boolean(data.grants?.mahiru));
         const hasD = !hideDopamine && (list.includes('dopamine') || Boolean(data.grants?.dopamine));
         const hasA = !hideAatrox && (list.includes('aatrox') || Boolean(data.grants?.aatrox));
+        const wasM = unlockedVoicesRef.current.mahiru;
+        const newlyGranted = Boolean(data.newlyGrantedFromReview || (!wasM && hasM && options?.forceFormSync));
 
         setUnlockedVoices({
           mahiru: hasM,
           dopamine: hasD,
           aatrox: hasA,
         });
-      } catch {
-        // Offline
-      }
-    })();
 
-    return () => {
-      cancelled = true;
+        if (newlyGranted && userRef.current?.id === activeUserId) {
+          const latest = userRef.current;
+          persistUserPreferences({
+            ...latest,
+            voiceGender: 'mahiru',
+            voiceRate: 1.0,
+          });
+          setReviewRewardToast(
+            `Đã tự động mở khóa và bật giọng Trợ lý Mahiru cho tài khoản ${
+              latest.publicCode ?? `@${latest.username ?? 'của bạn'}`
+            }! Cảm ơn đánh giá của bạn.`,
+          );
+          syncSpeechPreferences({
+            gender: 'mahiru',
+            rate: 1.0,
+            volume: latest.voiceVolume && latest.voiceVolume > 0.02 ? latest.voiceVolume : 0.85,
+            muted: false,
+            internalVoiceCode: 'cookie-bound',
+            voiceGrants: {
+              mahiru: 'cookie-bound',
+              dopamine: hasD ? 'cookie-bound' : null,
+              aatrox: hasA ? 'cookie-bound' : null,
+            },
+          });
+          speakVietnamese(
+            'Chào mừng bạn đến với học viện cờ vua DuckChess, hôm nay chúng ta sẽ cùng rèn luyện tư duy chiến thuật nhé.',
+            {
+              gender: 'mahiru',
+              rate: 1.0,
+              volume: latest.voiceVolume && latest.voiceVolume > 0.02 ? latest.voiceVolume : 0.85,
+              muted: false,
+              force: true,
+              mood: 'celebrate',
+            },
+          );
+        }
+
+        return { mahiruUnlocked: hasM, newlyGranted };
+      } catch {
+        return {
+          mahiruUnlocked: unlockedVoicesRef.current.mahiru,
+          newlyGranted: false,
+        };
+      }
+    },
+    [persistUserPreferences],
+  );
+
+  // Auto-sync voice unlock status on login/mount AND whenever user returns from Google Form tab
+  useEffect(() => {
+    const activeUserId = user?.id ?? null;
+    if (!activeUserId) {
+      setUnlockedVoices({ mahiru: false, dopamine: false, aatrox: false });
+      return;
+    }
+
+    void refreshVoiceStatus();
+
+    const handleTabReturn = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (!unlockedVoicesRef.current.mahiru) {
+        void refreshVoiceStatus({ forceFormSync: true });
+      }
     };
-  }, [user?.id]);
+
+    window.addEventListener('focus', handleTabReturn);
+    document.addEventListener('visibilitychange', handleTabReturn);
+    return () => {
+      window.removeEventListener('focus', handleTabReturn);
+      document.removeEventListener('visibilitychange', handleTabReturn);
+    };
+  }, [refreshVoiceStatus, user?.id]);
 
   const setVoiceVolume = useCallback(
     (rawVolume: number) => {
@@ -736,11 +871,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const recordCompletedMatch = useCallback(
     async (match: CreateMatchPayload) => {
-      const effectiveId = userRef.current?.id ?? user?.id ?? 'local_user';
+      const cur = userRef.current;
+      const effectiveId = cur?.id ?? user?.id ?? 'local_user';
       await apiRecordMatch(match, effectiveId);
       setMatchHistoryVersion((v) => v + 1);
+      if (cur) {
+        const todayUtc = new Date().toISOString().slice(0, 10);
+        const prevQ =
+          cur.dailyQuestProgress?.dateUtc === todayUtc
+            ? cur.dailyQuestProgress
+            : { dateUtc: todayUtc, puzzlesSolved: 0, gamesOrClinicsDone: 0, lessonsOrOpeningsDone: 0 };
+        persistUserLocalOnly({
+          ...cur,
+          dailyQuestProgress: {
+            ...prevQ,
+            gamesOrClinicsDone: prevQ.gamesOrClinicsDone + 1,
+          },
+        });
+      }
     },
-    [user?.id],
+    [persistUserLocalOnly, user?.id],
   );
 
   const logout = useCallback(() => {
@@ -889,6 +1039,125 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [persistUserLocalOnly, user],
   );
 
+  const recordPracticeSession = useCallback(
+    (params: {
+      mode: 'blitz_3m' | 'survival_3' | 'themed' | 'coord_60s' | 'endgame';
+      score: number;
+      puzzlesSolved?: number;
+      endgameId?: string;
+    }) => {
+      const cur = userRef.current;
+      if (!cur) return;
+      const todayUtc = new Date().toISOString().slice(0, 10);
+      const prevQ =
+        cur.dailyQuestProgress?.dateUtc === todayUtc
+          ? cur.dailyQuestProgress
+          : { dateUtc: todayUtc, puzzlesSolved: 0, gamesOrClinicsDone: 0, lessonsOrOpeningsDone: 0 };
+      const solvedInc = Math.max(0, Math.round(params.puzzlesSolved ?? 0));
+      const xpGain = params.score > 0 ? Math.min(35, Math.max(5, params.score * 3)) : 0;
+      const nextEndgames =
+        params.mode === 'endgame' && params.score > 0 && params.endgameId
+          ? Array.from(new Set([...(cur.completedEndgameIds ?? []), params.endgameId]))
+          : (cur.completedEndgameIds ?? []);
+
+      persistUserLocalOnly({
+        ...cur,
+        xp: cur.xp + xpGain,
+        puzzleBestBlitz:
+          params.mode === 'blitz_3m'
+            ? Math.max(cur.puzzleBestBlitz ?? 0, params.score)
+            : cur.puzzleBestBlitz,
+        puzzleBestSurvival:
+          params.mode === 'survival_3'
+            ? Math.max(cur.puzzleBestSurvival ?? 0, params.score)
+            : cur.puzzleBestSurvival,
+        coordBest60s:
+          params.mode === 'coord_60s'
+            ? Math.max(cur.coordBest60s ?? 0, params.score)
+            : cur.coordBest60s,
+        completedEndgameIds: nextEndgames,
+        dailyQuestProgress: {
+          ...prevQ,
+          puzzlesSolved: prevQ.puzzlesSolved + solvedInc,
+          gamesOrClinicsDone:
+            params.mode === 'endgame' && params.score > 0
+              ? prevQ.gamesOrClinicsDone + 1
+              : prevQ.gamesOrClinicsDone,
+        },
+      });
+
+      void apiApplyServerProgress({
+        action: 'record_practice_session',
+        ...params,
+      }).then((srv) => {
+        if (srv) persistUserLocalOnly(srv);
+      });
+    },
+    [persistUserLocalOnly],
+  );
+
+  const completeOpeningDrill = useCallback(
+    (openingId: string) => {
+      const cur = userRef.current;
+      if (!cur) return;
+      const todayUtc = new Date().toISOString().slice(0, 10);
+      const prevQ =
+        cur.dailyQuestProgress?.dateUtc === todayUtc
+          ? cur.dailyQuestProgress
+          : { dateUtc: todayUtc, puzzlesSolved: 0, gamesOrClinicsDone: 0, lessonsOrOpeningsDone: 0 };
+      const curMastered = cur.masteredOpeningIds ?? [];
+      const firstTime = !curMastered.includes(openingId);
+
+      persistUserLocalOnly({
+        ...cur,
+        xp: cur.xp + (firstTime ? 25 : 5),
+        masteredOpeningIds: firstTime ? [...curMastered, openingId] : curMastered,
+        dailyQuestProgress: {
+          ...prevQ,
+          lessonsOrOpeningsDone: prevQ.lessonsOrOpeningsDone + 1,
+        },
+      });
+
+      void apiApplyServerProgress({
+        action: 'complete_opening_drill',
+        openingId,
+      }).then((srv) => {
+        if (srv) persistUserLocalOnly(srv);
+      });
+    },
+    [persistUserLocalOnly],
+  );
+
+  const completeMistakeClinic = useCallback(
+    (mistakesFixed: number) => {
+      const cur = userRef.current;
+      if (!cur) return;
+      const todayUtc = new Date().toISOString().slice(0, 10);
+      const prevQ =
+        cur.dailyQuestProgress?.dateUtc === todayUtc
+          ? cur.dailyQuestProgress
+          : { dateUtc: todayUtc, puzzlesSolved: 0, gamesOrClinicsDone: 0, lessonsOrOpeningsDone: 0 };
+      const xpGain = Math.min(30, 10 + Math.max(1, mistakesFixed) * 4);
+
+      persistUserLocalOnly({
+        ...cur,
+        xp: cur.xp + xpGain,
+        dailyQuestProgress: {
+          ...prevQ,
+          gamesOrClinicsDone: prevQ.gamesOrClinicsDone + 1,
+        },
+      });
+
+      void apiApplyServerProgress({
+        action: 'complete_mistake_clinic',
+        mistakesFixed,
+      }).then((srv) => {
+        if (srv) persistUserLocalOnly(srv);
+      });
+    },
+    [persistUserLocalOnly],
+  );
+
   const activateProKey = useCallback(
     (_rawKey: string) => {
       return {
@@ -913,6 +1182,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       voiceMuted,
       voiceGender,
       voiceRate,
+      sfxMuted,
+      toggleSfxMute,
       internalVoiceCode,
       voiceGrants,
       isMahiruUnlocked,
@@ -924,6 +1195,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setVoiceRate,
       unlockInternalVoice,
       lockInternalVoice,
+      refreshVoiceStatus,
+      reviewRewardToast,
+      dismissReviewRewardToast,
       registerWithPassword,
       loginWithPassword,
       loginWithProvider,
@@ -939,6 +1213,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       resetOnboardingToRetakeTest,
       completeLesson,
       completeStageBoss,
+      recordPracticeSession,
+      completeOpeningDrill,
+      completeMistakeClinic,
       activateProKey,
       toggleVoice,
     }),
@@ -951,6 +1228,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       voiceMuted,
       voiceGender,
       voiceRate,
+      sfxMuted,
+      toggleSfxMute,
       internalVoiceCode,
       voiceGrants,
       isMahiruUnlocked,
@@ -962,6 +1241,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setVoiceRate,
       unlockInternalVoice,
       lockInternalVoice,
+      refreshVoiceStatus,
+      reviewRewardToast,
+      dismissReviewRewardToast,
       registerWithPassword,
       loginWithPassword,
       loginWithProvider,
@@ -977,6 +1259,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       resetOnboardingToRetakeTest,
       completeLesson,
       completeStageBoss,
+      recordPracticeSession,
+      completeOpeningDrill,
+      completeMistakeClinic,
       activateProKey,
       toggleVoice,
     ],

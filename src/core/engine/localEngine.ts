@@ -1,4 +1,5 @@
 import { Chess, type Move, type PieceSymbol } from 'chess.js';
+import type { BotPersonalityId } from '@/shared/types';
 import { moveToUci, PIECE_VALUE_CP } from '../chess/boardUtils';
 
 // Piece-square tables from White's perspective (rank 8 at index 0 -> rank 1 at index 7)
@@ -192,8 +193,11 @@ export function isBookMove(fen: string, uci: string): boolean {
   return moves ? moves.has(cleanUci) : false;
 }
 
+const PASSED_PAWN_BONUS_WHITE_ROW = [0, 95, 58, 34, 20, 10, 5, 0];
+
 /**
  * Static evaluation in centipawns from White's perspective (+ = White better).
+ * Includes PSTs, passed-pawn bonuses, and endgame corner mop-up so K+Q / K+R / K+P endgames play cleanly.
  */
 export function evaluateBoardWhiteCp(chess: Chess): number {
   if (chess.isCheckmate()) {
@@ -205,10 +209,27 @@ export function evaluateBoardWhiteCp(chess: Chess): number {
 
   let total = 0;
   const board = chess.board();
+  let whiteNonPawnCount = 0;
+  let blackNonPawnCount = 0;
+  let whiteKingPos = { r: 7, c: 4 };
+  let blackKingPos = { r: 0, c: 4 };
+  const whitePawnRowsByCol: number[][] = [[], [], [], [], [], [], [], []];
+  const blackPawnRowsByCol: number[][] = [[], [], [], [], [], [], [], []];
+
   for (let r = 0; r < 8; r += 1) {
     for (let c = 0; c < 8; c += 1) {
       const piece = board[r][c];
       if (!piece) continue;
+      if (piece.type === 'k') {
+        if (piece.color === 'w') whiteKingPos = { r, c };
+        else blackKingPos = { r, c };
+      } else if (piece.type === 'p') {
+        if (piece.color === 'w') whitePawnRowsByCol[c].push(r);
+        else blackPawnRowsByCol[c].push(r);
+      } else {
+        if (piece.color === 'w') whiteNonPawnCount += 1;
+        else blackNonPawnCount += 1;
+      }
       const base = PIECE_VALUE_CP[piece.type];
       const pstRow = piece.color === 'w' ? r : 7 - r;
       const pstBonus = PST_BY_PIECE[piece.type][pstRow][c];
@@ -216,6 +237,54 @@ export function evaluateBoardWhiteCp(chess: Chess): number {
       total += piece.color === 'w' ? val : -val;
     }
   }
+
+  // Passed-pawn evaluation
+  for (let c = 0; c < 8; c += 1) {
+    for (const r of whitePawnRowsByCol[c]) {
+      let blocked = false;
+      for (let dc = -1; dc <= 1 && !blocked; dc += 1) {
+        const nc = c + dc;
+        if (nc < 0 || nc > 7) continue;
+        for (const br of blackPawnRowsByCol[nc]) {
+          if (br < r) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (!blocked) total += PASSED_PAWN_BONUS_WHITE_ROW[r];
+    }
+    for (const r of blackPawnRowsByCol[c]) {
+      let blocked = false;
+      for (let dc = -1; dc <= 1 && !blocked; dc += 1) {
+        const nc = c + dc;
+        if (nc < 0 || nc > 7) continue;
+        for (const wr of whitePawnRowsByCol[nc]) {
+          if (wr > r) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (!blocked) total -= PASSED_PAWN_BONUS_WHITE_ROW[7 - r];
+    }
+  }
+
+  // Endgame corner mop-up heuristic so K+Q / K+R / K+P drive the lone King to the rim
+  if (total >= 350 && blackNonPawnCount <= 1) {
+    const enemyCenterDist =
+      Math.round(Math.abs(blackKingPos.r - 3.5) + Math.abs(blackKingPos.c - 3.5));
+    const kingsDist =
+      Math.abs(whiteKingPos.r - blackKingPos.r) + Math.abs(whiteKingPos.c - blackKingPos.c);
+    total += enemyCenterDist * 14 + (14 - kingsDist) * 7;
+  } else if (total <= -350 && whiteNonPawnCount <= 1) {
+    const enemyCenterDist =
+      Math.round(Math.abs(whiteKingPos.r - 3.5) + Math.abs(whiteKingPos.c - 3.5));
+    const kingsDist =
+      Math.abs(whiteKingPos.r - blackKingPos.r) + Math.abs(whiteKingPos.c - blackKingPos.c);
+    total -= enemyCenterDist * 14 + (14 - kingsDist) * 7;
+  }
+
   return total;
 }
 
@@ -602,17 +671,79 @@ export function evaluatePositionBalancedCp(fen: string): number {
   return score;
 }
 
-export function chooseBotMove(fen: string, targetElo: number): EngineCandidate | null {
+function computePersonalityStyleBonusCp(
+  move: Move,
+  side: 'w' | 'b',
+  personality: BotPersonalityId,
+): number {
+  if (personality === 'coach') return 0;
+
+  const toRank = Number(move.to[1]) || 4;
+  const forwardAdvance = side === 'w' ? toRank - 4 : 5 - toRank;
+
+  if (personality === 'aggressive') {
+    let bonus = 0;
+    if (move.san.includes('+') || move.san.includes('#')) bonus += 42;
+    if (move.captured) bonus += 28;
+    if (forwardAdvance >= 1) bonus += forwardAdvance * 11;
+    if (move.piece === 'q' || move.piece === 'r') bonus += 10;
+    return bonus;
+  }
+
+  if (personality === 'solid') {
+    let bonus = 0;
+    if (move.flags.includes('k') || move.flags.includes('q')) bonus += 48;
+    if (
+      move.piece === 'p' &&
+      ['c3', 'd3', 'e3', 'c6', 'd6', 'e6', 'g3', 'g6'].includes(move.to)
+    ) {
+      bonus += 22;
+    }
+    if (move.captured && PIECE_VALUE_CP[move.captured] >= PIECE_VALUE_CP[move.piece]) {
+      bonus += 20;
+    }
+    if (move.piece === 'q' && forwardAdvance >= 2) bonus -= 18;
+    return bonus;
+  }
+
+  if (personality === 'tricky') {
+    let bonus = 0;
+    if (move.piece === 'n') bonus += 34;
+    if (move.piece === 'b') bonus += 20;
+    if (move.san.includes('+')) bonus += 24;
+    if (['c4', 'b5', 'g4', 'g5', 'e4', 'd4', 'e5', 'd5', 'f4', 'f5'].includes(move.to)) {
+      bonus += 16;
+    }
+    return bonus;
+  }
+
+  return 0;
+}
+
+export function chooseBotMove(
+  fen: string,
+  targetElo: number,
+  personality: BotPersonalityId = 'coach',
+): EngineCandidate | null {
   const chess = new Chess(fen);
+  const sideToMove = chess.turn();
   const bookSet = COMPILED_OPENING_BOOK.get(normalizeFenKey(fen));
   if (bookSet && bookSet.size > 0 && targetElo >= 700) {
     const legal = chess.moves({ verbose: true });
-    const bookUcis = Array.from(bookSet);
-    const pickedUci = bookUcis[Math.floor(Math.random() * bookUcis.length)];
-    const matched = legal.find((m) => moveToUci(m) === pickedUci);
-    if (matched) {
+    const bookMoves = legal.filter((m) => bookSet.has(moveToUci(m)));
+    if (bookMoves.length > 0) {
+      bookMoves.sort(
+        (a, b) =>
+          computePersonalityStyleBonusCp(b, sideToMove, personality) -
+          computePersonalityStyleBonusCp(a, sideToMove, personality),
+      );
+      const topPool =
+        personality === 'coach'
+          ? bookMoves
+          : bookMoves.slice(0, Math.max(1, Math.min(2, bookMoves.length)));
+      const matched = topPool[Math.floor(Math.random() * topPool.length)];
       return {
-        uci: pickedUci,
+        uci: moveToUci(matched),
         san: matched.san,
         scoreWhiteCp: evaluateBoardWhiteCp(chess),
       };
@@ -622,6 +753,40 @@ export function chooseBotMove(fen: string, targetElo: number): EngineCandidate |
   const depth = targetElo >= 1300 ? 3 : 2;
   const ranked = rankMoves(fen, depth);
   if (ranked.length === 0) return null;
+
+  if (personality !== 'coach' && ranked.length > 1) {
+    const legalByUci = new Map<string, Move>();
+    for (const m of chess.moves({ verbose: true })) {
+      legalByUci.set(moveToUci(m), m);
+    }
+    const bestScoreWhite = ranked[0].scoreWhiteCp;
+    const maxDropCp = targetElo >= 1300 ? 48 : targetElo >= 900 ? 75 : 120;
+    const viable = ranked.filter((cand) => {
+      const drop =
+        sideToMove === 'w'
+          ? bestScoreWhite - cand.scoreWhiteCp
+          : cand.scoreWhiteCp - bestScoreWhite;
+      return drop <= maxDropCp;
+    });
+    if (viable.length > 1) {
+      viable.sort((a, b) => {
+        const ma = legalByUci.get(a.uci);
+        const mb = legalByUci.get(b.uci);
+        const adjA =
+          (sideToMove === 'w' ? a.scoreWhiteCp : -a.scoreWhiteCp) +
+          (ma ? computePersonalityStyleBonusCp(ma, sideToMove, personality) : 0);
+        const adjB =
+          (sideToMove === 'w' ? b.scoreWhiteCp : -b.scoreWhiteCp) +
+          (mb ? computePersonalityStyleBonusCp(mb, sideToMove, personality) : 0);
+        return adjB - adjA;
+      });
+      if (targetElo >= 1150) {
+        return viable[0];
+      }
+      const pool = viable.slice(0, Math.min(viable.length, targetElo <= 600 ? 4 : 2));
+      return pool[Math.floor(Math.random() * pool.length)];
+    }
+  }
 
   // Scale natural human inaccuracy by Elo
   if (targetElo <= 500) {

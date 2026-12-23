@@ -1,6 +1,6 @@
 export type AuthProviderType = 'password' | 'google' | 'facebook' | 'quick' | 'guest';
 
-export type AppTab = 'learn' | 'sparring' | 'doctor' | 'profile' | 'settings';
+export type AppTab = 'learn' | 'sparring' | 'practice' | 'doctor' | 'profile' | 'settings';
 
 export type BoardThemeId = 'chesscom' | 'lichess' | 'ice';
 
@@ -10,9 +10,133 @@ export type EloTier = 'beginner' | 'novice' | 'intermediate' | 'club' | 'advance
 
 export type BotSpeed = 'slow' | 'natural' | 'fast';
 
+export type BotPersonalityId = 'coach' | 'aggressive' | 'solid' | 'tricky';
+
+export interface BotPersonalitySpec {
+  id: BotPersonalityId;
+  nameVi: string;
+  taglineVi: string;
+  badgeVi: string;
+  iconSrc: string;
+  accentHex: string;
+  textAccentHex: string;
+  selectionNoticeVi: string;
+  greetingVi: string;
+  checkBanterVi: string;
+  captureBanterVi: string;
+  endgameBanterVi: string;
+}
+
+export type SparringTimeControlId =
+  | 'unlimited'
+  | 'bullet_1_0'
+  | 'blitz_3_2'
+  | 'blitz_5_0'
+  | 'rapid_10_0';
+
+export interface SparringTimeControlSpec {
+  id: SparringTimeControlId;
+  labelVi: string;
+  shortVi: string;
+  initialTimeSec: number;
+  incrementSec: number;
+  pgnHeader: string;
+}
+
+export interface ExternalSparringRequest {
+  requestId: number;
+  fen: string;
+  labelVi: string;
+  playerColor?: 'w' | 'b';
+  botElo?: number;
+  personality?: BotPersonalityId;
+}
+
+export type TacticalMotifCategory =
+  | 'fork'
+  | 'pin'
+  | 'skewer'
+  | 'discovered'
+  | 'deflection'
+  | 'back_rank'
+  | 'mating_net';
+
+export type PuzzleRunMode = 'blitz_3m' | 'survival_3' | 'themed';
+
+export interface TacticalPuzzleItem {
+  id: string;
+  titleVi: string;
+  difficultyElo: number;
+  motif: TacticalMotifCategory;
+  motifLabelVi: string;
+  fen: string;
+  sideToMove: 'w' | 'b';
+  promptVi: string;
+  hintPieceVi: string;
+  hintVi: string;
+  solutionUci: string[];
+  opponentReplyUci?: string;
+  secondSolutionUci?: string[];
+  explanationVi: string;
+}
+
+export interface OpeningMoveStep {
+  ply: number;
+  uci: string;
+  san: string;
+  commentVi: string;
+  arrows?: BoardArrowAnnotation[];
+  highlightSquares?: string[];
+}
+
+export interface OpeningTrapSpec {
+  titleVi: string;
+  triggerPly: number;
+  badMoveUci: string;
+  badMoveSan: string;
+  refutationUcis: string[];
+  refutationSans: string[];
+  explanationVi: string;
+}
+
+export interface OpeningRepertoireEntry {
+  id: string;
+  ecoCode: string;
+  nameVi: string;
+  subtitleVi: string;
+  playerSide: 'w' | 'b';
+  difficultyLabelVi: string;
+  keyIdeasVi: string[];
+  steps: OpeningMoveStep[];
+  trap: OpeningTrapSpec;
+}
+
+export interface EndgameDrillEntry {
+  id: string;
+  titleVi: string;
+  categoryLabelVi: string;
+  difficultyElo: number;
+  goalType: 'win' | 'draw';
+  goalBadgeVi: string;
+  fen: string;
+  playerSide: 'w' | 'b';
+  targetMaxMoves: number;
+  coachIntroVi: string;
+  keyTechniqueVi: string[];
+  hintVi: string;
+}
+
+export interface DailyQuestProgress {
+  dateUtc: string;
+  puzzlesSolved: number;
+  gamesOrClinicsDone: number;
+  lessonsOrOpeningsDone: number;
+}
+
 export type MoveQuality =
   | 'brilliant'
   | 'great'
+  | 'tricky'
   | 'best'
   | 'book'
   | 'good'
@@ -29,7 +153,7 @@ export interface BoardMoveQualityBadge {
   matedKingSquare?: string | null;
 }
 
-export type BoardArrowColor = 'orange' | 'green' | 'red' | 'blue' | 'teal';
+export type BoardArrowColor = 'orange' | 'green' | 'red' | 'blue' | 'teal' | 'purple';
 
 export interface BoardArrowAnnotation {
   from: string;
@@ -223,6 +347,8 @@ export interface AnalyzedMove {
   sacrificedPiece?: 'p' | 'n' | 'b' | 'r' | 'q' | null;
   sacrificedSquare?: string | null;
   netSacrificeCp?: number;
+  /** Opponent's reply sharpness (Win% gap between opponent's best defense and 2nd-best defense) */
+  oppSharpness?: number;
   /** Chess.com-style tactical & positional pressure arrows + refutation arrows */
   coachArrows?: BoardArrowAnnotation[];
   /** Opponent's strongest immediate punishment UCI after an inaccuracy/mistake/blunder */
@@ -317,6 +443,13 @@ export interface UserProfile {
   termsAcceptedAt?: string | null;
   privacyAcceptedAt?: string | null;
   consentVersion?: string | null;
+  sfxMuted?: boolean;
+  puzzleBestBlitz?: number;
+  puzzleBestSurvival?: number;
+  coordBest60s?: number;
+  masteredOpeningIds?: string[];
+  completedEndgameIds?: string[];
+  dailyQuestProgress?: DailyQuestProgress;
   createdAt: string;
 }
 

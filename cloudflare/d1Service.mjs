@@ -1507,6 +1507,88 @@ export function createCloudflareD1Service(d1) {
     };
   }
 
+  async function grantVoiceFromFormSubmission({
+    publicCodes = [],
+    usernames = [],
+    submissionHash = '',
+    voiceId = 'mahiru',
+  } = {}) {
+    await ensureReady();
+    const hash = String(submissionHash || '').trim().toLowerCase();
+    const vid = voiceId === 'aatrox' ? 'aatrox' : voiceId === 'dopamine' ? 'dopamine' : 'mahiru';
+    if (hash.length !== 64) {
+      return { granted: false, reason: 'invalid_hash' };
+    }
+
+    const usedRow = await d1
+      .prepare('SELECT user_id FROM voice_pack_redemptions WHERE code_hash = ? LIMIT 1')
+      .bind(hash)
+      .first();
+    if (usedRow) {
+      return { granted: false, reason: 'submission_already_used', userId: usedRow.user_id };
+    }
+
+    let targetUser = null;
+    for (const rawCode of publicCodes) {
+      const code = String(rawCode || '').trim().toUpperCase();
+      if (!code) continue;
+      targetUser = await d1
+        .prepare(
+          'SELECT id, username, public_code FROM users WHERE public_code = ? COLLATE NOCASE LIMIT 1',
+        )
+        .bind(code)
+        .first();
+      if (targetUser) break;
+    }
+
+    if (!targetUser) {
+      for (const rawName of usernames) {
+        const uname = String(rawName || '').trim().toLowerCase();
+        if (!uname) continue;
+        targetUser = await d1
+          .prepare(
+            'SELECT id, username, public_code FROM users WHERE username = ? COLLATE NOCASE LIMIT 1',
+          )
+          .bind(uname)
+          .first();
+        if (targetUser) break;
+      }
+    }
+
+    if (!targetUser) {
+      return { granted: false, reason: 'user_not_found' };
+    }
+
+    const alreadyUnlocked = await d1
+      .prepare(
+        'SELECT code_hash FROM voice_pack_redemptions WHERE user_id = ? AND voice_id = ? LIMIT 1',
+      )
+      .bind(targetUser.id, vid)
+      .first();
+    if (alreadyUnlocked) {
+      return { granted: false, reason: 'already_unlocked', userId: targetUser.id };
+    }
+
+    const nowIso = new Date().toISOString();
+    await d1
+      .prepare(
+        'INSERT OR IGNORE INTO voice_pack_redemptions (code_hash, voice_id, user_id, redeemed_at) VALUES (?, ?, ?, ?)',
+      )
+      .bind(hash, vid, targetUser.id, nowIso)
+      .run();
+
+    const verify = await d1
+      .prepare('SELECT user_id FROM voice_pack_redemptions WHERE code_hash = ? LIMIT 1')
+      .bind(hash)
+      .first();
+    return {
+      granted: Boolean(verify && verify.user_id === targetUser.id),
+      userId: targetUser.id,
+      publicCode: targetUser.public_code,
+      username: targetUser.username,
+    };
+  }
+
   /**
    * Quota-aware scheduled cleanup for pentester (`vanta_%`) & spam (`qburn_%`) test accounts.
    * Deletes `vanta_%` immediately and purges `qburn_%` in bounded batches (~15% of daily D1 free-tier write budget)
@@ -1581,5 +1663,6 @@ export function createCloudflareD1Service(d1) {
     getVoiceUnlocksForUser,
     getVoiceUnlockForUser,
     redeemVoiceInviteCode,
+    grantVoiceFromFormSubmission,
   };
 }

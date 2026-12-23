@@ -6,6 +6,7 @@ import {
   ArrowLeftRight,
   ArrowRight,
   ArrowUpDown,
+  Check,
   CheckCircle2,
   ChevronFirst,
   ChevronLast,
@@ -13,9 +14,11 @@ import {
   ChevronRight,
   ChevronDown,
   ChevronUp,
+  Copy,
   Crown,
   Download,
   FileText,
+  Flame,
   History,
   Lightbulb,
   Link2,
@@ -25,8 +28,10 @@ import {
   RotateCcw,
   Search,
   Sparkles,
+  Swords,
   UserSearch,
 } from 'lucide-react';
+import { CapturedMaterialStrip } from '@/components/CapturedMaterialStrip';
 import { CoachDialogCard, type CoachMoveBubbleHeader } from '@/components/CoachDialogCard';
 import { EvalBar } from '@/components/EvalBar';
 import { InteractiveBoard } from '@/components/InteractiveBoard';
@@ -46,6 +51,7 @@ import {
   type UserHistoryPageSession,
 } from '@/core/chesscom/chessComService';
 import { analyzeGamePgnOffThread } from '@/core/engine/engineClient';
+import { winPctFromCp } from '@/core/engine/seeAndWinProb';
 import {
   matchKnownPlayerSide,
   MOVE_QUALITY_META,
@@ -60,7 +66,7 @@ import type {
   MoveQuality,
 } from '@/shared/types';
 import { useApp } from '@/state/AppContext';
-import { playMoveSound } from '@/utils/chessSounds';
+import { playMoveSound, type SoundKind } from '@/utils/chessSounds';
 import {
   prefetchVietnameseTts,
   speakVietnamese,
@@ -76,6 +82,11 @@ export interface ExternalReviewRequest {
 
 interface GameDoctorViewProps {
   externalReviewRequest?: ExternalReviewRequest | null;
+  onPlayPositionVsBot?: (params: {
+    fen: string;
+    labelVi: string;
+    playerColor: 'w' | 'b';
+  }) => void;
 }
 
 const DEFAULT_START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -88,6 +99,7 @@ const QUALITY_STATS_ROWS: Array<{
 }> = [
   { key: 'brilliant', labelVi: 'Thiên tài', symbol: '!!', alwaysShow: true },
   { key: 'great', labelVi: 'Tuyệt vời', symbol: '!', alwaysShow: false },
+  { key: 'tricky', labelVi: 'Hiểm hóc', symbol: '!?', alwaysShow: true },
   { key: 'best', labelVi: 'Tốt nhất', symbol: '★', alwaysShow: true },
   { key: 'book', labelVi: 'Sách', symbol: '📖', alwaysShow: true },
   { key: 'good', labelVi: 'Ổn định', symbol: '✓', alwaysShow: true },
@@ -100,6 +112,7 @@ const QUALITY_STATS_ROWS: Array<{
 const MOVE_VERDICT_PHRASE_VI: Record<MoveQuality, string> = {
   brilliant: 'là nước thiên tài!!',
   great: 'là nước tuyệt vời!',
+  tricky: 'là nước hiểm hóc!?',
   best: 'là nước tốt nhất',
   book: 'là nước sách khai cuộc',
   good: 'là nước tốt',
@@ -176,12 +189,23 @@ function formatEpochDateVi(epochSec?: number): string {
   return `${d.getDate()} thg ${d.getMonth() + 1}, ${d.getFullYear()}`;
 }
 
+function resolveReviewMoveSound(mv: AnalyzedMove): SoundKind {
+  if (mv.quality === 'brilliant') return 'success';
+  if (mv.san.includes('#') || mv.san.includes('+')) return 'check';
+  if (mv.san.includes('=')) return 'promote';
+  if (mv.san.startsWith('O-O')) return 'castle';
+  if (mv.san.includes('x')) return 'capture';
+  return 'move';
+}
+
 export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
   externalReviewRequest,
+  onPlayPositionVsBot,
 }) => {
   const {
     user,
     recordCompletedMatch,
+    completeMistakeClinic,
     voiceGender,
     voiceRate,
     voiceVolume,
@@ -212,6 +236,14 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
   const [hoveredSquare, setHoveredSquare] = useState<string | null>(null);
   const [practiceRetryFen, setPracticeRetryFen] = useState<string | null>(null);
   const [retryFeedback, setRetryFeedback] = useState<string | null>(null);
+  const [retrySolved, setRetrySolved] = useState<boolean>(false);
+  const [clinicActive, setClinicActive] = useState<boolean>(false);
+  const [clinicCursor, setClinicCursor] = useState<number>(0);
+  const [clinicHintLevel, setClinicHintLevel] = useState<0 | 1 | 2>(0);
+  const [clinicShowRefutation, setClinicShowRefutation] = useState<boolean>(false);
+  const [clinicCompleted, setClinicCompleted] = useState<boolean>(false);
+  const [hoveredGraphIdx, setHoveredGraphIdx] = useState<number | null>(null);
+  const [copiedTag, setCopiedTag] = useState<'fen' | 'pgn' | null>(null);
   const [showExplainCard, setShowExplainCard] = useState<boolean>(false);
   const [showBestPreview, setShowBestPreview] = useState<boolean>(false);
   const [importExpanded, setImportExpanded] = useState(true);
@@ -256,6 +288,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
     return (
       mv.quality === 'brilliant' ||
       mv.quality === 'great' ||
+      mv.quality === 'tricky' ||
       mv.quality === 'inaccuracy' ||
       mv.quality === 'mistake' ||
       mv.quality === 'miss' ||
@@ -276,6 +309,9 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
       }
       setPracticeRetryFen(null);
       setRetryFeedback(null);
+      setRetrySolved(false);
+      setClinicHintLevel(0);
+      setClinicShowRefutation(false);
       setShowExplainCard(false);
       setShowBestPreview(false);
 
@@ -296,7 +332,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
 
       const mv = rep.moves[clampedIdx];
       if (mv) {
-        playMoveSound(mv.quality === 'brilliant' ? 'success' : 'move');
+        playMoveSound(resolveReviewMoveSound(mv));
         const effectiveSide = options?.sideOverride ?? playerSide;
         const speech = resolvePerspectiveCoachSpeech(
           mv,
@@ -435,6 +471,10 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
         : (matchedFromHeaders ?? perspectiveSide ?? res.perspectiveSide ?? initialSide);
 
       moveBtnRefs.current = {};
+      setClinicActive(false);
+      setClinicCompleted(false);
+      setPracticeRetryFen(null);
+      setRetrySolved(false);
       setReport(res);
       applyPlayerPerspective(resolvedSide);
       const startIdx = res.moves.length > 0 ? 0 : -1;
@@ -726,7 +766,47 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
   }, [activeMove]);
 
   const activeBoardArrows = useMemo<BoardArrowAnnotation[]>(() => {
-    if (practiceRetryFen || !activeMove) return [];
+    if (!activeMove) return [];
+    if (practiceRetryFen) {
+      const clinicArrows: BoardArrowAnnotation[] = [];
+      if (clinicHintLevel >= 2 && activeMove.bestMoveUci) {
+        const parsedBest = parseUciMove(activeMove.bestMoveUci);
+        if (parsedBest) {
+          clinicArrows.push({
+            from: parsedBest.from,
+            to: parsedBest.to,
+            color: 'green',
+            isKnightL: isKnightJumpGeometry(parsedBest.from, parsedBest.to),
+            opacity: 0.9,
+          });
+        }
+      }
+      if (clinicShowRefutation) {
+        const parsedBad = parseUciMove(activeMove.uci);
+        if (parsedBad) {
+          clinicArrows.push({
+            from: parsedBad.from,
+            to: parsedBad.to,
+            color: 'orange',
+            isKnightL: isKnightJumpGeometry(parsedBad.from, parsedBad.to),
+            opacity: 0.75,
+          });
+        }
+        if (activeMove.punishmentUci) {
+          const parsedPunish = parseUciMove(activeMove.punishmentUci);
+          if (parsedPunish) {
+            clinicArrows.push({
+              from: parsedPunish.from,
+              to: parsedPunish.to,
+              color: 'red',
+              isKnightL: isKnightJumpGeometry(parsedPunish.from, parsedPunish.to),
+              opacity: 0.9,
+            });
+          }
+        }
+      }
+      return clinicArrows;
+    }
     if (showBestPreview && activeMove.bestMoveUci) {
       const parsedBest = parseUciMove(activeMove.bestMoveUci);
       if (!parsedBest) return [];
@@ -760,7 +840,14 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
       return previewArrows;
     }
     return activeVisualAnnotations?.arrows ?? [];
-  }, [activeMove, activeVisualAnnotations, practiceRetryFen, showBestPreview]);
+  }, [
+    activeMove,
+    activeVisualAnnotations,
+    clinicHintLevel,
+    clinicShowRefutation,
+    practiceRetryFen,
+    showBestPreview,
+  ]);
 
   const coachMoveHeader = useMemo<CoachMoveBubbleHeader | null>(() => {
     if (!activeMove) return null;
@@ -824,8 +911,70 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
     );
   }, [activeMove, playerSide, report]);
 
+  const clinicHintPieceSquare = useMemo(() => {
+    if (!practiceRetryFen || !activeMove || retrySolved || clinicHintLevel < 1) return null;
+    return activeMove.bestMoveUci ? activeMove.bestMoveUci.slice(0, 2) : null;
+  }, [activeMove, clinicHintLevel, practiceRetryFen, retrySolved]);
+
+  const clinicMistakeIndices = useMemo(() => {
+    if (!report || report.moves.length === 0) return [];
+    const own = report.moves
+      .map((m, idx) => ({ m, idx }))
+      .filter(
+        ({ m }) =>
+          m.side === playerSide &&
+          (m.quality === 'blunder' || m.quality === 'mistake' || m.quality === 'miss') &&
+          Boolean(m.bestMoveUci),
+      )
+      .map(({ idx }) => idx);
+    if (own.length > 0) return own;
+    return report.moves
+      .map((m, idx) => ({ m, idx }))
+      .filter(
+        ({ m }) =>
+          (m.quality === 'blunder' || m.quality === 'mistake' || m.quality === 'miss') &&
+          Boolean(m.bestMoveUci),
+      )
+      .map(({ idx }) => idx);
+  }, [playerSide, report]);
+
+  const loadClinicStep = useCallback(
+    (cursor: number) => {
+      if (!report || clinicMistakeIndices.length === 0) return;
+      const clamped = Math.max(0, Math.min(clinicMistakeIndices.length - 1, cursor));
+      const targetIdx = clinicMistakeIndices[clamped];
+      const mv = report.moves[targetIdx];
+      if (!mv) return;
+      setIsAutoPlaying(false);
+      setClinicActive(true);
+      setClinicCompleted(false);
+      setClinicCursor(clamped);
+      setSelectedPlyIndex(targetIdx);
+      setPracticeRetryFen(mv.fenBefore);
+      setRetrySolved(false);
+      setClinicHintLevel(0);
+      setClinicShowRefutation(false);
+      setShowBestPreview(false);
+      setShowExplainCard(false);
+      const intro = `Tình huống ${clamped + 1} trên ${clinicMistakeIndices.length}: Trong ván đã đi ${mv.san}, hãy tìm phương án tối ưu hơn!`;
+      setRetryFeedback(intro);
+      speakMove(intro, false);
+    },
+    [clinicMistakeIndices, report, speakMove],
+  );
+
+  const exitMistakeClinic = useCallback(() => {
+    setClinicActive(false);
+    setClinicCompleted(false);
+    setPracticeRetryFen(null);
+    setRetryFeedback(null);
+    setRetrySolved(false);
+    setClinicHintLevel(0);
+    setClinicShowRefutation(false);
+  }, []);
+
   const handleRetryAttemptMove = (from: Square, to: Square, promotion?: PieceSymbol) => {
-    if (!practiceRetryFen || !activeMove) return;
+    if (!practiceRetryFen || !activeMove || retrySolved) return;
     const uci = `${from}${to}${promotion ?? ''}`;
     const chess = new Chess(practiceRetryFen);
     const moved = applyUciMove(chess, uci);
@@ -834,43 +983,59 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
     if (uci === activeMove.bestMoveUci || `${from}${to}` === activeMove.bestMoveUci) {
       playMoveSound('success');
       setPracticeRetryFen(chess.fen());
+      setRetrySolved(true);
+      setClinicShowRefutation(false);
       const msg = `Chính xác! ${activeMove.bestMoveSan} là nước đi tối ưu nhất Gia sư đề xuất!`;
       setRetryFeedback(msg);
       speakMove(msg);
     } else {
       playMoveSound('wrong');
-      const msg = `Chưa phải nước mạnh nhất (${activeMove.bestMoveSan}). Hãy thử tìm lại nhé!`;
+      const msg = clinicActive
+        ? `Chưa phải nước tối ưu nhất. Bạn có thể bấm nút Gợi ý để xem quân cần đi nhé!`
+        : `Chưa phải nước mạnh nhất (${activeMove.bestMoveSan}). Hãy thử tìm lại nhé!`;
       setRetryFeedback(msg);
       speakMove(msg);
     }
   };
 
-  const evalPoints = useMemo(() => {
-    if (!report || report.moves.length === 0) return '';
-    return report.moves
-      .map((m, idx) => {
-        const x = report.moves.length === 1 ? 150 : (idx / (report.moves.length - 1)) * 300;
-        const clampedCp = Math.max(-800, Math.min(800, m.evalAfterCp));
-        const y = 50 - (clampedCp / 800) * 42;
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(' ');
+  const graphPointsData = useMemo(() => {
+    if (!report || report.moves.length === 0) return [];
+    const total = report.moves.length;
+    return report.moves.map((m, idx) => {
+      const x = total === 1 ? 150 : (idx / (total - 1)) * 300;
+      const winPctW = winPctFromCp(m.evalAfterCp);
+      const y = Math.max(5, Math.min(95, 100 - winPctW));
+      return {
+        idx,
+        x,
+        y,
+        move: m,
+        evalLabel: formatEvalPillText(m.evalAfterCp, m.mateIn),
+      };
+    });
   }, [report]);
+
+  const evalPoints = useMemo(
+    () => graphPointsData.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '),
+    [graphPointsData],
+  );
+
+  const whiteAreaPolygon = useMemo(() => {
+    if (graphPointsData.length === 0) return '';
+    const firstX = graphPointsData[0].x.toFixed(1);
+    const lastX = graphPointsData[graphPointsData.length - 1].x.toFixed(1);
+    return `${firstX},100 ${evalPoints} ${lastX},100`;
+  }, [evalPoints, graphPointsData]);
 
   const activeEvalDot = useMemo(() => {
     if (!report || report.moves.length === 0) return null;
     if (!activeMove) {
-      const clampedInit = Math.max(-800, Math.min(800, initialEvalCp));
-      return { x: 0, y: 50 - (clampedInit / 800) * 42 };
+      const initWin = winPctFromCp(initialEvalCp);
+      return { x: 0, y: Math.max(5, Math.min(95, 100 - initWin)) };
     }
-    const x =
-      report.moves.length === 1
-        ? 150
-        : (selectedPlyIndex / (report.moves.length - 1)) * 300;
-    const clampedCp = Math.max(-800, Math.min(800, activeMove.evalAfterCp));
-    const y = 50 - (clampedCp / 800) * 42;
-    return { x, y };
-  }, [activeMove, initialEvalCp, report, selectedPlyIndex]);
+    const found = graphPointsData[selectedPlyIndex];
+    return found ? { x: found.x, y: found.y } : null;
+  }, [activeMove, graphPointsData, initialEvalCp, report, selectedPlyIndex]);
 
   const moveRows = useMemo(() => {
     if (!report) return [];
@@ -912,6 +1077,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
     const fallbackWhite: Record<MoveQuality, number> = {
       brilliant: 0,
       great: 0,
+      tricky: 0,
       best: 0,
       book: 0,
       good: 0,
@@ -1020,6 +1186,8 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
               <Crown className="h-3 w-3 fill-white text-white" />
             </span>
           )}
+
+          <CapturedMaterialStrip fen={displayFen} side={barSide} className="ml-1 hidden sm:inline-flex" />
         </div>
 
         {position === 'bottom' ? (
@@ -1488,11 +1656,12 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
               <InteractiveBoard
                 fen={displayFen}
                 orientation={boardOrientation}
-                interactive={Boolean(practiceRetryFen)}
+                interactive={Boolean(practiceRetryFen) && !retrySolved}
                 lastMoveUci={
                   practiceRetryFen || showBestPreview || !activeMove ? null : activeMove.uci
                 }
                 arrows={activeBoardArrows}
+                hintPieceSquare={clinicHintPieceSquare}
                 moveQualityBadge={
                   practiceRetryFen || showBestPreview || !activeMove ? null : activeBoardBadge
                 }
@@ -1593,14 +1762,34 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
             </div>
 
             <div className="flex flex-1 flex-col gap-2.5 p-3.5 min-h-0 overflow-visible">
-              {/* Interactive Eval Graph */}
-              <div className="shrink-0 rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
-                <div className="mb-1 flex items-center justify-between text-[10px] font-bold text-[#8E8C88]">
-                  <span>Biểu đồ Thế trận (bấm để nhảy nước)</span>
-                  <span>Kết quả: {report.result}</span>
+              {/* Interactive Chess.com-style Win% Split Area Graph */}
+              <div className="relative shrink-0 rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
+                <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-bold text-[#8E8C88]">
+                  <span>
+                    {hoveredGraphIdx !== null && graphPointsData[hoveredGraphIdx]
+                      ? `Nước ${graphPointsData[hoveredGraphIdx].move.moveNumber}${
+                          graphPointsData[hoveredGraphIdx].move.side === 'w' ? '.' : '...'
+                        } ${graphPointsData[hoveredGraphIdx].move.san} (${
+                          graphPointsData[hoveredGraphIdx].evalLabel
+                        } · ${MOVE_QUALITY_META[graphPointsData[hoveredGraphIdx].move.quality].labelVi})`
+                      : 'Biểu đồ Xác suất Thắng (rê chuột & bấm để nhảy nước)'}
+                  </span>
+                  <span className="shrink-0">Kết quả: {report.result}</span>
                 </div>
                 <svg
+                  data-testid="review-winpct-graph"
                   viewBox="0 0 300 100"
+                  preserveAspectRatio="none"
+                  onMouseMove={(e) => {
+                    if (report.moves.length <= 1) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const ratio = Math.max(
+                      0,
+                      Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)),
+                    );
+                    setHoveredGraphIdx(Math.round(ratio * (report.moves.length - 1)));
+                  }}
+                  onMouseLeave={() => setHoveredGraphIdx(null)}
                   onClick={(e) => {
                     if (report.moves.length <= 1) return;
                     const rect = e.currentTarget.getBoundingClientRect();
@@ -1609,17 +1798,52 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                       Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)),
                     );
                     const targetIdx = Math.round(ratio * (report.moves.length - 1));
+                    exitMistakeClinic();
                     selectPly(targetIdx);
                   }}
-                  className="h-14 w-full cursor-pointer rounded bg-[#1A1917]"
+                  className="h-16 w-full cursor-pointer rounded border border-[#2F2D2A] bg-[#161513]"
                 >
-                  <line x1="0" y1="50" x2="300" y2="50" stroke="#3B3936" strokeDasharray="3 3" />
+                  {whiteAreaPolygon && (
+                    <polygon fill="#EAE8E1" fillOpacity="0.88" points={whiteAreaPolygon} />
+                  )}
+                  <line x1="0" y1="50" x2="300" y2="50" stroke="#81B64C" strokeOpacity="0.55" strokeDasharray="3 3" />
                   {evalPoints && (
                     <polyline
                       fill="none"
                       stroke="#81B64C"
-                      strokeWidth="2.4"
+                      strokeWidth="2.1"
                       points={evalPoints}
+                    />
+                  )}
+                  {graphPointsData
+                    .filter(
+                      (pt) =>
+                        pt.move.quality === 'brilliant' ||
+                        pt.move.quality === 'tricky' ||
+                        pt.move.quality === 'blunder' ||
+                        pt.move.quality === 'miss',
+                    )
+                    .slice(0, 18)
+                    .map((pt) => (
+                      <circle
+                        key={pt.idx}
+                        cx={pt.x}
+                        cy={pt.y}
+                        r="2.8"
+                        fill={MOVE_QUALITY_META[pt.move.quality].colorHex}
+                        stroke="#161513"
+                        strokeWidth="1"
+                      />
+                    ))}
+                  {hoveredGraphIdx !== null && graphPointsData[hoveredGraphIdx] && (
+                    <line
+                      x1={graphPointsData[hoveredGraphIdx].x}
+                      y1="0"
+                      x2={graphPointsData[hoveredGraphIdx].x}
+                      y2="100"
+                      stroke="#38BDF8"
+                      strokeOpacity="0.65"
+                      strokeWidth="1"
                     />
                   )}
                   {activeEvalDot && (
@@ -1630,20 +1854,90 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                         x2={activeEvalDot.x}
                         y2="100"
                         stroke="#F5C563"
-                        strokeOpacity="0.45"
-                        strokeWidth="1.2"
+                        strokeOpacity="0.7"
+                        strokeWidth="1.3"
                       />
                       <circle
                         cx={activeEvalDot.x}
                         cy={activeEvalDot.y}
-                        r="4"
+                        r="4.2"
                         fill="#F5C563"
-                        stroke="#1A1917"
-                        strokeWidth="1.5"
+                        stroke="#161513"
+                        strokeWidth="1.6"
                       />
                     </>
                   )}
                 </svg>
+
+                {/* Quick Utility Bar: Mistake Clinic Launch + Play vs Bot + Copy FEN/PGN */}
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+                  {clinicMistakeIndices.length > 0 && !clinicActive ? (
+                    <button
+                      type="button"
+                      data-testid="launch-mistake-clinic-btn"
+                      onClick={() => loadClinicStep(0)}
+                      className="inline-flex items-center gap-1 rounded-md border border-[#F5C563]/60 bg-gradient-to-r from-[#F5C563]/20 to-[#E58F2A]/20 px-2.5 py-1 text-[11px] font-extrabold text-[#FFE29A] transition hover:border-[#F5C563] hover:text-white"
+                    >
+                      <Flame className="h-3.5 w-3.5 text-[#F5C563]" />
+                      Sửa sai cả ván ({clinicMistakeIndices.length} lỗi)
+                    </button>
+                  ) : (
+                    <span className="text-[10px] font-semibold text-[#8E8C88]">
+                      {clinicMistakeIndices.length === 0 ? '✓ Không có lỗi nặng!' : '🔥 Đang mở khóa sửa sai'}
+                    </span>
+                  )}
+
+                  <div className="flex items-center gap-1">
+                    {onPlayPositionVsBot && (
+                      <button
+                        type="button"
+                        data-testid="review-play-vs-bot-btn"
+                        onClick={() => {
+                          onPlayPositionVsBot({
+                            fen: displayFen,
+                            labelVi: activeMove
+                              ? `Ván phân tích · Nước ${activeMove.moveNumber}${activeMove.side === 'w' ? '.' : '...'} ${activeMove.san}`
+                              : 'Ván phân tích · Thế cờ đầu ván',
+                            playerColor: playerSide,
+                          });
+                        }}
+                        title="Chuyển thế cờ hiện tại sang Đấu Bot để thử nghiệm"
+                        className="inline-flex items-center gap-1 rounded border border-[#3B3936] bg-[#2D2B28] px-2 py-0.5 text-[10px] font-bold text-[#D4D2CE] hover:border-[#81B64C] hover:text-white"
+                      >
+                        <Swords className="h-3 w-3 text-[#81B64C]" />
+                        Đấu tiếp với Bot
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(displayFen).catch(() => {});
+                        setCopiedTag('fen');
+                        window.setTimeout(() => setCopiedTag(null), 1600);
+                      }}
+                      className="inline-flex items-center gap-1 rounded border border-[#3B3936] bg-[#2D2B28] px-1.5 py-0.5 text-[10px] font-bold text-[#A7A6A2] hover:text-white"
+                      title="Sao chép chuỗi FEN thế cờ hiện tại"
+                    >
+                      {copiedTag === 'fen' ? <Check className="h-3 w-3 text-[#81B64C]" /> : <Copy className="h-3 w-3" />}
+                      FEN
+                    </button>
+                    {pgnInput.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(pgnInput.trim()).catch(() => {});
+                          setCopiedTag('pgn');
+                          window.setTimeout(() => setCopiedTag(null), 1600);
+                        }}
+                        className="inline-flex items-center gap-1 rounded border border-[#3B3936] bg-[#2D2B28] px-1.5 py-0.5 text-[10px] font-bold text-[#A7A6A2] hover:text-white"
+                        title="Sao chép biên bản PGN"
+                      >
+                        {copiedTag === 'pgn' ? <Check className="h-3 w-3 text-[#81B64C]" /> : <FileText className="h-3 w-3" />}
+                        PGN
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
 
               {/* Coach Speech (Perspective-Aware Commentary + Chess.com Header + Explain/Best/Next Strip) */}
@@ -1662,7 +1956,9 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                           activeMove.quality === 'mistake' ||
                           activeMove.quality === 'miss'
                         ? 'warning'
-                        : activeMove.quality === 'brilliant' || activeMove.quality === 'great'
+                        : activeMove.quality === 'brilliant' ||
+                            activeMove.quality === 'great' ||
+                            activeMove.quality === 'tricky'
                           ? 'celebrate'
                           : 'happy'
                   }
@@ -1756,8 +2052,128 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 )}
               </div>
 
-              {/* Retry mistake / miss / blunder */}
-              {activeMove &&
+              {/* Mistake Clinic Campaign OR Single-Move Retry */}
+              {clinicActive && activeMove ? (
+                <div
+                  data-testid="mistake-clinic-panel"
+                  className="shrink-0 space-y-2 rounded-lg border border-[#F5C563]/65 bg-gradient-to-br from-[#2E2618] to-[#221E18] p-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#FFE29A]">
+                      <Flame className="h-4 w-4 text-[#F5C563]" />
+                      Khóa Sửa Sai Ván Đấu · Câu {clinicCursor + 1}/{clinicMistakeIndices.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={exitMistakeClinic}
+                      className="text-[11px] font-bold text-[#C8B99B] underline hover:text-white"
+                    >
+                      Đóng khóa
+                    </button>
+                  </div>
+
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#181613]">
+                    <div
+                      className="h-full rounded-full bg-[#81B64C] transition-all duration-200"
+                      style={{
+                        width: `${Math.round(
+                          ((clinicCursor + (retrySolved ? 1 : 0)) /
+                            Math.max(1, clinicMistakeIndices.length)) *
+                            100,
+                        )}%`,
+                      }}
+                    />
+                  </div>
+
+                  {clinicCompleted ? (
+                    <div className="space-y-2 pt-0.5 text-xs">
+                      <p className="font-extrabold text-[#B8E68B]">
+                        🎉 Xuất sắc! Bạn đã sửa xong toàn bộ {clinicMistakeIndices.length} sai lầm trong ván đấu này!
+                      </p>
+                      <button
+                        type="button"
+                        onClick={exitMistakeClinic}
+                        className="btn-chess-primary w-full py-1.5 text-xs"
+                      >
+                        Quay lại bảng phân tích
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="text-xs font-semibold text-[#F5E8CE]">
+                        {retryFeedback ??
+                          `Trong ván đã đi ${activeMove.san}. Hãy kéo quân đi nước tối ưu hơn!`}
+                      </p>
+
+                      {!retrySolved ? (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextHint = clinicHintLevel === 0 ? 1 : 2;
+                              setClinicHintLevel(nextHint);
+                              const fromSq = activeMove.bestMoveUci.slice(0, 2);
+                              const hintSpeech =
+                                nextHint === 1
+                                  ? `Gợi ý bước một: hãy chú ý quân cờ đang đứng ở ô [${fromSq}].`
+                                  : `Gợi ý chi tiết: hãy đi ${activeMove.bestMoveSan} theo mũi tên màu xanh trên bàn cờ!`;
+                              setRetryFeedback(hintSpeech);
+                              speakMove(hintSpeech, false);
+                            }}
+                            className="rounded-lg border border-[#38BDF8]/50 bg-[#38BDF8]/15 px-2.5 py-1.5 text-[11px] font-bold text-[#BAE6FD] hover:bg-[#38BDF8]/25"
+                          >
+                            {clinicHintLevel === 0 ? '💡 Gợi ý quân cần đi' : '🎯 Hiện mũi tên đáp án'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextShow = !clinicShowRefutation;
+                              setClinicShowRefutation(nextShow);
+                              if (nextShow) {
+                                speakMove(
+                                  resolvePerspectiveCoachSpeech(
+                                    activeMove,
+                                    playerSide,
+                                    report.whiteName,
+                                    report.blackName,
+                                  ),
+                                  false,
+                                );
+                              }
+                            }}
+                            className="rounded-lg border border-[#FA412D]/45 bg-[#FA412D]/15 px-2.5 py-1.5 text-[11px] font-bold text-[#FFB4AB] hover:bg-[#FA412D]/25"
+                          >
+                            {clinicShowRefutation ? 'Ẩn đòn phạt' : `⚠️ Vì sao ${activeMove.san} sai?`}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (clinicCursor + 1 < clinicMistakeIndices.length) {
+                              loadClinicStep(clinicCursor + 1);
+                            } else {
+                              playMoveSound('victory');
+                              setClinicCompleted(true);
+                              completeMistakeClinic(clinicMistakeIndices.length);
+                              speakMove(
+                                `Tuyệt vời! Bạn đã hoàn thành khóa sửa sai ${clinicMistakeIndices.length} tình huống của ván đấu này!`,
+                                false,
+                              );
+                            }
+                          }}
+                          className="btn-chess-primary w-full py-1.5 text-xs"
+                        >
+                          {clinicCursor + 1 < clinicMistakeIndices.length
+                            ? `Tình huống tiếp theo (${clinicCursor + 2}/${clinicMistakeIndices.length}) →`
+                            : '🏆 Hoàn thành khóa sửa sai & Nhận XP!'}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              ) : (
+                activeMove &&
                 (activeMove.quality === 'blunder' ||
                   activeMove.quality === 'mistake' ||
                   activeMove.quality === 'miss') && (
@@ -1768,6 +2184,8 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                         onClick={() => {
                           setIsAutoPlaying(false);
                           setPracticeRetryFen(activeMove.fenBefore);
+                          setRetrySolved(false);
+                          setClinicHintLevel(0);
                           setRetryFeedback(null);
                         }}
                         className="btn-chess-primary w-full py-1.5 text-xs"
@@ -1786,6 +2204,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                           onClick={() => {
                             setPracticeRetryFen(null);
                             setRetryFeedback(null);
+                            setRetrySolved(false);
                           }}
                           className="text-xs font-bold text-white underline"
                         >
@@ -1794,7 +2213,8 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                       </div>
                     )}
                   </div>
-                )}
+                )
+              )}
 
               {/* Scrollable Lower Stack: Quality Breakdown Table + 2-Column Move List */}
               <div className="flex-1 min-h-[140px] overflow-y-auto space-y-2.5 pr-0.5">
@@ -1910,6 +2330,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                           const highlightText =
                             slot.move.quality === 'brilliant' ||
                             slot.move.quality === 'great' ||
+                            slot.move.quality === 'tricky' ||
                             slot.move.quality === 'best' ||
                             slot.move.quality === 'inaccuracy' ||
                             slot.move.quality === 'mistake' ||

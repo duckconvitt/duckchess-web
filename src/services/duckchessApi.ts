@@ -53,6 +53,21 @@ export type ServerProgressPayload =
   | {
       action: 'complete_boss';
       stageId: string;
+    }
+  | {
+      action: 'record_practice_session';
+      mode: 'blitz_3m' | 'survival_3' | 'themed' | 'coord_60s' | 'endgame';
+      score: number;
+      puzzlesSolved?: number;
+      endgameId?: string;
+    }
+  | {
+      action: 'complete_opening_drill';
+      openingId: string;
+    }
+  | {
+      action: 'complete_mistake_clinic';
+      mistakesFixed: number;
     };
 
 export interface CreateMatchPayload {
@@ -366,29 +381,39 @@ function adoptServerAssignedProfile(previousId: string, serverUser: UserProfile)
   }
 }
 
+let inFlightLocalSync: Promise<{ token: string; user: UserProfile } | null> | null = null;
+
 export async function apiSyncLocalAccountSession(
   profile: UserProfile,
 ): Promise<{ token: string; user: UserProfile } | null> {
   if (profile.provider === 'password') return null;
-  try {
-    const data = await apiFetch<{ ok: true; token: string; user: UserProfile }>(
-      '/api/db/auth/sync',
-      {
-        method: 'POST',
-        body: JSON.stringify({ user: profile }),
-      },
-    );
-    if (data.token) {
-      setStoredSessionToken(data.token);
+  if (inFlightLocalSync) return inFlightLocalSync;
+
+  inFlightLocalSync = (async () => {
+    try {
+      const data = await apiFetch<{ ok: true; token: string; user: UserProfile }>(
+        '/api/db/auth/sync',
+        {
+          method: 'POST',
+          body: JSON.stringify({ user: profile }),
+        },
+      );
+      if (data.token) {
+        setStoredSessionToken(data.token);
+      }
+      hasCookieAuthenticatedSession = true;
+      if (data.user) {
+        adoptServerAssignedProfile(profile.id, data.user);
+      }
+      return { token: data.token, user: data.user };
+    } catch {
+      return null;
+    } finally {
+      inFlightLocalSync = null;
     }
-    hasCookieAuthenticatedSession = true;
-    if (data.user) {
-      adoptServerAssignedProfile(profile.id, data.user);
-    }
-    return { token: data.token, user: data.user };
-  } catch {
-    return null;
-  }
+  })();
+
+  return inFlightLocalSync;
 }
 
 export async function apiSyncUserProfile(
@@ -408,6 +433,7 @@ export async function apiSyncUserProfile(
           voiceVolume: profile.voiceVolume,
           voiceGender: profile.voiceGender,
           voiceRate: profile.voiceRate,
+          sfxMuted: profile.sfxMuted,
         },
       }),
     });

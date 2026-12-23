@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import type { GameReviewReport } from '@/shared/types';
+import type { BotPersonalityId, GameReviewReport } from '@/shared/types';
 import { applyUciMove } from '../chess/boardUtils';
 import { analyzeFullGamePgn } from '../chesscom/chessComService';
 import { analyzeSingleMoveWithCoach, type CoachMoveAnalysis } from '../coach/coachCommentary';
@@ -22,6 +22,7 @@ export type EngineWorkerRequest =
       type: 'chooseBotMove';
       fen: string;
       targetElo: number;
+      personality?: BotPersonalityId;
     }
   | {
       id: number;
@@ -98,7 +99,7 @@ ctx.onmessage = (ev: MessageEvent<EngineWorkerRequest>) => {
     }
 
     case 'chooseBotMove': {
-      const candidate = chooseBotMove(req.fen, req.targetElo);
+      const candidate = chooseBotMove(req.fen, req.targetElo, req.personality ?? 'coach');
       let evalAfterCp = 0;
       try {
         const next = new Chess(req.fen);

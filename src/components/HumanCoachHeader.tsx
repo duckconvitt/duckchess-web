@@ -25,22 +25,51 @@ export const HumanCoachHeader: React.FC<HumanCoachHeaderProps> = ({
   const { voiceGender, voiceRate, voiceVolume, voiceMuted, toggleVoiceMute } = useApp();
   const [visibleChars, setVisibleChars] = useState(0);
 
+  const tokens = React.useMemo(() => {
+    const out: Array<
+      | { kind: 'text'; text: string }
+      | { kind: 'square'; text: string; sq: string }
+      | { kind: 'highlight'; text: string; colorHex: string }
+    > = [];
+    if (!messageVi) return out;
+    const parts = messageVi.split(/(\[[a-h][1-8]\]|\{\{#[0-9a-fA-F]{3,8}\|[^}]+\}\})/gi);
+    for (const part of parts) {
+      if (!part) continue;
+      const sqMatch = /^\[([a-h][1-8])\]$/i.exec(part);
+      if (sqMatch) {
+        const sq = sqMatch[1].toLowerCase();
+        out.push({ kind: 'square', text: sq, sq });
+        continue;
+      }
+      const hlMatch = /^\{\{(#[0-9a-fA-F]{3,8})\|([^}]+)\}\}$/.exec(part);
+      if (hlMatch) {
+        out.push({ kind: 'highlight', colorHex: hlMatch[1], text: hlMatch[2] });
+        continue;
+      }
+      out.push({ kind: 'text', text: part });
+    }
+    return out;
+  }, [messageVi]);
+
+  const totalPlainChars = React.useMemo(
+    () => tokens.reduce((sum, t) => sum + t.text.length, 0),
+    [tokens],
+  );
+
   useEffect(() => {
     setVisibleChars(0);
-    if (!messageVi) return;
+    if (!totalPlainChars) return;
     const timer = window.setInterval(() => {
       setVisibleChars((prev) => {
-        if (prev >= messageVi.length) {
+        if (prev >= totalPlainChars) {
           window.clearInterval(timer);
           return prev;
         }
-        return prev + 2;
+        return prev + 3;
       });
-    }, 18);
+    }, 16);
     return () => window.clearInterval(timer);
-  }, [messageVi]);
-
-  const displayedText = messageVi.slice(0, visibleChars);
+  }, [messageVi, totalPlainChars]);
 
   const handleReplay = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -62,27 +91,41 @@ export const HumanCoachHeader: React.FC<HumanCoachHeaderProps> = ({
     });
   };
 
-  const renderRichText = (text: string) => {
-    const parts = text.split(/(\[[a-h][1-8]\])/gi);
-    return parts.map((part, idx) => {
-      const match = /^\[([a-h][1-8])\]$/i.exec(part);
-      if (!match) return <React.Fragment key={idx}>{part}</React.Fragment>;
-      const sq = match[1].toLowerCase();
-      return (
-        <button
-          key={idx}
-          type="button"
-          onMouseEnter={() => onHoverSquare?.(sq)}
-          onMouseLeave={() => onHoverSquare?.(null)}
-          onClick={(e) => {
-            e.stopPropagation();
-            onHoverSquare?.(sq);
-          }}
-          className="mx-0.5 inline-flex items-center rounded border border-[#81B64C] bg-[#E8F2D6] px-1 py-0 font-mono text-[11px] font-extrabold text-[#3A6522] hover:bg-[#d7eab8]"
-        >
-          {sq}
-        </button>
-      );
+  const renderRichTokens = () => {
+    let remaining = visibleChars;
+    return tokens.map((tok, idx) => {
+      if (remaining <= 0) return null;
+      const sliceLen = Math.min(tok.text.length, remaining);
+      remaining -= sliceLen;
+      const shown = tok.text.slice(0, sliceLen);
+
+      if (tok.kind === 'square') {
+        return (
+          <button
+            key={idx}
+            type="button"
+            onMouseEnter={() => onHoverSquare?.(tok.sq)}
+            onMouseLeave={() => onHoverSquare?.(null)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onHoverSquare?.(tok.sq);
+            }}
+            className="mx-0.5 inline-flex items-center rounded border border-[#81B64C] bg-[#E8F2D6] px-1 py-0 font-mono text-[11px] font-extrabold text-[#3A6522] hover:bg-[#d7eab8]"
+          >
+            {shown}
+          </button>
+        );
+      }
+
+      if (tok.kind === 'highlight') {
+        return (
+          <strong key={idx} className="font-black" style={{ color: tok.colorHex }}>
+            {shown}
+          </strong>
+        );
+      }
+
+      return <React.Fragment key={idx}>{shown}</React.Fragment>;
     });
   };
 
@@ -91,7 +134,7 @@ export const HumanCoachHeader: React.FC<HumanCoachHeaderProps> = ({
       <CoachAvatarSpeaker size="lg" speakingText={messageVi} mood={mood} />
 
       <div
-        onClick={() => setVisibleChars(messageVi.length)}
+        onClick={() => setVisibleChars(totalPlainChars)}
         className="relative flex-1 cursor-pointer rounded-xl bg-white px-4 py-3 text-[#262421] shadow-lg"
         title="Bấm để hiện toàn bộ lời thoại"
       >
@@ -128,8 +171,8 @@ export const HumanCoachHeader: React.FC<HumanCoachHeaderProps> = ({
         </div>
 
         <p className="min-h-[42px] text-[13.5px] lg:text-[14.5px] font-semibold leading-snug text-[#262421]">
-          {renderRichText(displayedText)}
-          {visibleChars < messageVi.length && (
+          {renderRichTokens()}
+          {visibleChars < totalPlainChars && (
             <span className="ml-0.5 inline-block h-3 w-0.5 animate-pulse bg-[#81B64C]" />
           )}
         </p>

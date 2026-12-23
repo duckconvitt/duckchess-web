@@ -85,25 +85,33 @@ export const CoachDialogCard: React.FC<CoachDialogCardProps> = ({
   };
 
   const renderRichMessage = (text: string) => {
-    const parts = text.split(/(\[[a-h][1-8]\])/gi);
+    const parts = text.split(/(\[[a-h][1-8]\]|\{\{#[0-9a-fA-F]{3,8}\|[^}]+\}\})/gi);
     return parts.map((part, idx) => {
       const match = /^\[([a-h][1-8])\]$/i.exec(part);
-      if (!match) {
-        return <React.Fragment key={idx}>{part}</React.Fragment>;
+      if (match) {
+        const sq = match[1].toLowerCase();
+        return (
+          <button
+            key={idx}
+            type="button"
+            onMouseEnter={() => onHoverSquare?.(sq)}
+            onMouseLeave={() => onHoverSquare?.(null)}
+            onClick={() => onHoverSquare?.(sq)}
+            className="mx-0.5 inline-flex items-center rounded border border-[#81B64C] bg-[#E8F2D6] px-1.5 py-0.2 font-mono text-xs font-extrabold text-[#3A6522] transition hover:bg-[#d7eab8]"
+          >
+            {sq}
+          </button>
+        );
       }
-      const sq = match[1].toLowerCase();
-      return (
-        <button
-          key={idx}
-          type="button"
-          onMouseEnter={() => onHoverSquare?.(sq)}
-          onMouseLeave={() => onHoverSquare?.(null)}
-          onClick={() => onHoverSquare?.(sq)}
-          className="mx-0.5 inline-flex items-center rounded border border-[#81B64C] bg-[#E8F2D6] px-1.5 py-0.2 font-mono text-xs font-extrabold text-[#3A6522] transition hover:bg-[#d7eab8]"
-        >
-          {sq}
-        </button>
-      );
+      const hlMatch = /^\{\{(#[0-9a-fA-F]{3,8})\|([^}]+)\}\}$/.exec(part);
+      if (hlMatch) {
+        return (
+          <strong key={idx} className="font-black" style={{ color: hlMatch[1] }}>
+            {hlMatch[2]}
+          </strong>
+        );
+      }
+      return <React.Fragment key={idx}>{part}</React.Fragment>;
     });
   };
 
@@ -140,13 +148,13 @@ export const CoachDialogCard: React.FC<CoachDialogCardProps> = ({
           mood={mood}
         />
 
-        <div className="relative flex-1 rounded-xl bg-[#F8F8F6] px-4 py-3 text-[#262421] shadow-md">
+        <div className="relative min-w-0 flex-1 rounded-xl bg-[#F8F8F6] px-3.5 py-3 text-[#262421] shadow-md">
           {/* Speech bubble tail */}
           <div className="absolute -left-2 top-4 h-0 w-0 border-y-[7px] border-r-[8px] border-y-transparent border-r-[#F8F8F6]" />
           {moveHeader && (
-            <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-[#E5E3DD] pb-1.5">
-              <div className="flex min-w-0 items-center gap-1.5 text-[13.5px] font-extrabold text-[#262421]">
-                <MoveQualityIcon quality={moveHeader.quality} size={19} />
+            <div className="mb-1.5 flex items-center justify-between gap-1.5 border-b border-[#E5E3DD] pb-1.5">
+              <div className="flex min-w-0 items-center gap-1.5 text-[12.5px] font-extrabold text-[#262421]">
+                <MoveQualityIcon quality={moveHeader.quality} size={18} />
                 <span className="truncate">
                   <SanMoveWithFigurine
                     san={moveHeader.san}

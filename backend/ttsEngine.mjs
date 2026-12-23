@@ -25,6 +25,7 @@ import {
   SECURITY_HEADERS,
   toSafePublicErrorMessage,
 } from '../cloudflare/securityGuard.mjs';
+import { syncGoogleFormVoiceRewards } from '../cloudflare/googleFormRewardSync.mjs';
 import { getDefaultDatabase } from './duckchessDb.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -40,6 +41,7 @@ function loadLocalVoiceSecretsMap() {
     dopamine: process.env.DOPAMINE_CODE_HASHES?.trim() || '',
     aatrox: process.env.AATROX_CODE_HASHES?.trim() || '',
     grantSecret: process.env.VOICE_GRANT_HMAC_SECRET?.trim() || '',
+    googleFormCsvUrl: process.env.GOOGLE_FORM_CSV_URL?.trim() || '',
   };
   if (fs.existsSync(DEV_VARS_PATH)) {
     try {
@@ -61,6 +63,11 @@ function loadLocalVoiceSecretsMap() {
         } else if (!out.grantSecret && trimmed.startsWith('VOICE_GRANT_HMAC_SECRET=')) {
           out.grantSecret = trimmed
             .slice('VOICE_GRANT_HMAC_SECRET='.length)
+            .trim()
+            .replace(/^["']|["']$/g, '');
+        } else if (!out.googleFormCsvUrl && trimmed.startsWith('GOOGLE_FORM_CSV_URL=')) {
+          out.googleFormCsvUrl = trimmed
+            .slice('GOOGLE_FORM_CSV_URL='.length)
             .trim()
             .replace(/^["']|["']$/g, '');
         }
@@ -979,7 +986,27 @@ export async function handleProtectedVoiceHttpRequest(req, res, customDb) {
         res.end(JSON.stringify({ ok: true, unlocked: false, unlockedVoices: [], grants: {} }));
         return;
       }
-      const unlocks = db.getVoiceUnlocksForUser(authUser.id);
+      let unlocks = db.getVoiceUnlocksForUser(authUser.id);
+      let newlyGrantedFromReview = false;
+      const forceFormSync = parsed.searchParams.get('syncForm') === '1';
+      if (
+        voiceSecrets.googleFormCsvUrl &&
+        (forceFormSync || !unlocks.some((u) => u.voiceId === 'mahiru'))
+      ) {
+        const hadMahiruBefore = unlocks.some((u) => u.voiceId === 'mahiru');
+        const syncOutcome = await syncGoogleFormVoiceRewards({
+          db,
+          csvUrl: voiceSecrets.googleFormCsvUrl,
+          force: forceFormSync,
+        });
+        if (syncOutcome.grantedUserIds.length > 0) {
+          unlocks = db.getVoiceUnlocksForUser(authUser.id);
+          if (!hadMahiruBefore && unlocks.some((u) => u.voiceId === 'mahiru')) {
+            newlyGrantedFromReview = true;
+          }
+        }
+      }
+
       const grants = {};
       const unlockedVoices = [];
       const setCookies = [];
@@ -1016,6 +1043,7 @@ export async function handleProtectedVoiceHttpRequest(req, res, customDb) {
         JSON.stringify({
           ok: true,
           unlocked: unlockedVoices.length > 0,
+          newlyGrantedFromReview,
           userId: authUser.id,
           unlockedVoices,
           grants,

@@ -379,6 +379,10 @@ export function composeDynamicChessPhraseSlugs(cleanText) {
   if (lower.includes('nước đi tuyệt vời')) {
     return ['op_great'];
   }
+  if (lower.includes('hiểm hóc') || lower.includes('gài bẫy')) {
+    const sq = mainSquares[0] || allSquares[0];
+    return sq ? ['m_pressure', `pos_${sq}`] : ['m_pressure'];
+  }
   if (lower.includes('sai lầm nghiêm trọng')) {
     const hangSq =
       lower.includes('bỏ không') && mainSquares.length > 0

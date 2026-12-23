@@ -544,7 +544,12 @@ export function extractMoveVisualAnnotations(
     addArrow({
       from: parsed.to,
       to: c.sq,
-      color: params.quality === 'brilliant' && c.kind === 'check' ? 'teal' : 'orange',
+      color:
+        params.quality === 'tricky'
+          ? 'purple'
+          : params.quality === 'brilliant' && c.kind === 'check'
+            ? 'teal'
+            : 'orange',
       isKnightL: movedType === 'n' || isKnightJumpGeometry(parsed.to, c.sq),
     });
   }
@@ -573,6 +578,10 @@ export function extractMoveVisualAnnotations(
   ) {
     explanations.unshift(
       `Nước thí quân thiên tài chấp nhận bỏ quân ở [${params.sacrificedSquare}] để mở toang mũi nhọn tấn công!`,
+    );
+  } else if (params.quality === 'tricky') {
+    explanations.unshift(
+      `Nước gài bẫy hiểm hóc (!?) đặt đối phương vào bài toán phòng thủ cực hẹp trong thực chiến!`,
     );
   }
 

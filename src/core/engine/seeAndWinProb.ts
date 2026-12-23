@@ -1,12 +1,22 @@
 import { Chess, type Move, type PieceSymbol, type Square } from 'chess.js';
 import type { MoveQuality } from '@/shared/types';
-import { PIECE_VALUE_CP } from '../chess/boardUtils';
+import { moveToUci, PIECE_VALUE_CP } from '../chess/boardUtils';
 
 export interface GenuineSacrifice {
   kind: 'direct' | 'indirect';
   sacrificedPiece: 'n' | 'b' | 'r' | 'q';
   sacrificedSquare: Square;
   netSacrificeCp: number;
+}
+
+export interface TrickyTacticalSignals {
+  wasInCheck: boolean;
+  isPassiveRetreat: boolean;
+  sameThreatAsBest: boolean;
+  oppEatsMovedPieceForFree: boolean;
+  oppBestIsTrivialEvasion: boolean;
+  createsTacticalThreat: boolean;
+  isKingZoneSacrificeOrCounterTrap: boolean;
 }
 
 export interface ClassifyMoveV2Input {
@@ -33,12 +43,30 @@ export interface ClassifyMoveV2Input {
   hasFailingAlternativeCapture: boolean;
   prevOppEpLost?: number;
   bestMoveIsTacticalShot?: boolean;
+  /** V3 Rating-Aware & Tricky (!?) Extensions */
+  moverElo?: number;
+  oppSharpness?: number;
+  oppMateIn?: number | null;
+  trickySignals?: TrickyTacticalSignals | null;
 }
 
 export function mateMovesToWhiteCp(mateMovesWhite: number): number {
   return mateMovesWhite > 0
     ? 90000 - Math.min(80, mateMovesWhite) * 100
     : -90000 + Math.min(80, Math.abs(mateMovesWhite)) * 100;
+}
+
+/**
+ * Computes Chess.com rating-dependent leniency factor `L(elo)`:
+ * - `L(1500) = 1.00` (neutral anchor when PGN omits Elo headers)
+ * - `L(600)  = 1.18` (more forgiving for beginners; wider practical gambit window)
+ * - `L(2250) = 0.85` (strict master thresholds)
+ */
+export function computeEloLeniency(moverElo?: number): number {
+  if (!moverElo || !Number.isFinite(moverElo)) return 1.0;
+  const clamped = Math.max(400, Math.min(2600, moverElo));
+  const raw = 1.18 - 0.18 * ((clamped - 600) / 900);
+  return Math.max(0.85, Math.min(1.22, raw));
 }
 
 export function winPctFromCp(cp: number): number {
@@ -82,9 +110,12 @@ export function detectGenuineSacrifice(
   afterChess: Chess,
   playedMove: Move,
   prevMoverAfterChess?: Chess | null,
+  nextMoverMove?: Move | null,
 ): GenuineSacrifice | null {
   if (afterChess.isCheckmate()) return null;
   const initGain = playedMove.captured ? PIECE_VALUE_CP[playedMove.captured] : 0;
+  const side = playedMove.color;
+  const opp = side === 'w' ? 'b' : 'w';
 
   // Helper: rejects pseudo-sacrifices that are really 1-for-1 deflections/trades across two squares (e.g. 14. Ba3 Qxa3 15. Qxf6)
   const isImmediateTradeOrDeflection = (sacSq: Square, netSacCp: number): boolean => {
@@ -110,7 +141,27 @@ export function detectGenuineSacrifice(
         bestImmediateRecoveryCp = netReplyGain;
       }
     }
-    return netSacCp - bestImmediateRecoveryCp < 150;
+    return bestImmediateRecoveryCp > 0 && netSacCp - bestImmediateRecoveryCp < 115;
+  };
+
+  // Desperado guard: if a capturing piece on `playedMove.from` was ALREADY completely trapped with zero safe escapes,
+  // grabbing a pawn before dying is desperado damage control rather than a voluntary Brilliant sacrifice.
+  const isDesperadoTrappedOrigin = (): boolean => {
+    if (!playedMove.captured || beforeChess.inCheck()) return false;
+    if (!beforeChess.isAttacked(playedMove.from, opp)) return false;
+    const pieceVal = PIECE_VALUE_CP[playedMove.piece];
+    const originMoves = beforeChess
+      .moves({ verbose: true })
+      .filter((m) => m.from === playedMove.from);
+    if (originMoves.length <= 1) return false;
+    const hasSafeEscape = originMoves.some((m) => {
+      const mGain = m.captured ? PIECE_VALUE_CP[m.captured] : 0;
+      beforeChess.move(m);
+      const netLoss = seeGain(beforeChess, m.to) - mGain;
+      beforeChess.undo();
+      return netLoss < pieceVal - 150;
+    });
+    return !hasSafeEscape;
   };
 
   // 1. Direct active sacrifice: moving a minor/major piece onto `playedMove.to` where opponent wins net >= 175cp
@@ -121,10 +172,12 @@ export function detectGenuineSacrifice(
   ) {
     const afterSee = seeGain(afterChess, playedMove.to);
     const netSacCp = afterSee - initGain;
+    // Direct sacrifice includes full piece sacrifices (>=175cp) AND classic minor-for-2-pawns sacrifices like Morphy's 10.Nxb5!! (>=115cp)
     if (
       afterSee >= 200 &&
-      netSacCp >= 175 &&
-      !isImmediateTradeOrDeflection(playedMove.to, netSacCp)
+      netSacCp >= 115 &&
+      !isImmediateTradeOrDeflection(playedMove.to, netSacCp) &&
+      !isDesperadoTrappedOrigin()
     ) {
       return {
         kind: 'direct',
@@ -133,11 +186,29 @@ export function detectGenuineSacrifice(
         netSacrificeCp: netSacCp,
       };
     }
+
+    // Deferred Exchange / Queen Sacrifice (e.g. Morphy's 13.Rxd7!! Rxd7 14.Rd1! where SEE assumes immediate Bxg7/Bxd7 liquidation,
+    // but the player sacrifices Rook/Queen for a minor piece and declines recapturing on `playedMove.to` on their next turn)
+    const rawUpExchangeLoss = PIECE_VALUE_CP[playedMove.piece] - initGain;
+    if (
+      PIECE_VALUE_CP[playedMove.piece] >= 500 &&
+      playedMove.captured &&
+      rawUpExchangeLoss >= 170 &&
+      afterChess.isAttacked(playedMove.to, opp) &&
+      nextMoverMove &&
+      nextMoverMove.to !== playedMove.to &&
+      !isDesperadoTrappedOrigin()
+    ) {
+      return {
+        kind: 'direct',
+        sacrificedPiece: playedMove.piece,
+        sacrificedSquare: playedMove.to,
+        netSacrificeCp: rawUpExchangeLoss,
+      };
+    }
   }
 
   // 2. Indirect / newly-exposed counter-sacrifice on `sq !== playedMove.to`
-  const side = playedMove.color;
-  const opp = side === 'w' ? 'b' : 'w';
   let bestIndirect: GenuineSacrifice | null = null;
 
   for (const row of afterChess.board()) {
@@ -155,7 +226,7 @@ export function detectGenuineSacrifice(
       const netSacCp = afterLoss - initGain;
       if (afterLoss < 200 || netSacCp < 200) continue;
 
-      // Reject standing offers left hanging from the mover's own previous turn (e.g. Re4 on 21...Rf8 after 20...Rxe4!!)
+      // Reject standing offers left hanging from the mover's own previous turn
       if (prevMoverAfterChess) {
         const prevCell = prevMoverAfterChess.get(sq);
         if (
@@ -215,7 +286,186 @@ export function detectGenuineSacrifice(
   return bestIndirect;
 }
 
+/**
+ * Extracts tactical & provocative trap signals for Chess.com's `Tricky (!?)` classification
+ * using already-available `beforeChess`, `afterChess`, `playedMove`, and opponent's `oppBestUci`.
+ */
+export function extractTrickySignals(params: {
+  beforeChess: Chess;
+  afterChess: Chess;
+  playedMove: Move;
+  bestMoveUci: string;
+  oppBestUci?: string | null;
+}): TrickyTacticalSignals {
+  const { beforeChess, afterChess, playedMove, bestMoveUci, oppBestUci } = params;
+  const side = playedMove.color;
+  const opp = side === 'w' ? 'b' : 'w';
+  const wasInCheck = beforeChess.inCheck();
+
+  const fromRank = Number(playedMove.from[1]) || 4;
+  const toRank = Number(playedMove.to[1]) || 4;
+  const rankDeltaPov = side === 'w' ? toRank - fromRank : fromRank - toRank;
+
+  const isPassiveRetreat =
+    rankDeltaPov < 0 &&
+    !playedMove.captured &&
+    !afterChess.inCheck() &&
+    beforeChess.isAttacked(playedMove.from, opp);
+
+  const bestTo = bestMoveUci.length >= 4 ? bestMoveUci.slice(2, 4) : '';
+  const bestFromPiece =
+    bestMoveUci.length >= 4 ? beforeChess.get(bestMoveUci.slice(0, 2) as Square) : null;
+  const sameThreatAsBest =
+    moveToUci(playedMove) !== bestMoveUci &&
+    bestTo === playedMove.to &&
+    bestFromPiece?.type === playedMove.piece;
+
+  const initGain = playedMove.captured ? PIECE_VALUE_CP[playedMove.captured] : 0;
+  const destSee = seeGain(afterChess, playedMove.to);
+  const netLossOnDest = destSee - initGain;
+
+  let oppBestFrom: Square | null = null;
+  let oppBestTo = '';
+  let oppBestPiece: PieceSymbol | null = null;
+  if (oppBestUci && oppBestUci.length >= 4) {
+    oppBestFrom = oppBestUci.slice(0, 2) as Square;
+    oppBestTo = oppBestUci.slice(2, 4);
+    oppBestPiece = afterChess.get(oppBestFrom)?.type ?? null;
+  }
+
+  // True when opponent's top move simply eats our moved minor/major piece for free (not a King-drag sacrifice)
+  const oppEatsMovedPieceForFree =
+    PIECE_VALUE_CP[playedMove.piece] >= 300 &&
+    oppBestTo === playedMove.to &&
+    oppBestPiece !== 'k' &&
+    netLossOnDest >= 210;
+
+  // Locate opponent's actual King square so king-zone threats respect O-O / O-O-O castling
+  const kingTargets = new Set<string>();
+  for (const row of afterChess.board()) {
+    for (const cell of row) {
+      if (cell && cell.color === opp && cell.type === 'k') {
+        const kf = cell.square.charCodeAt(0);
+        const kr = Number(cell.square[1]);
+        for (let df = -1; df <= 1; df += 1) {
+          for (let dr = -1; dr <= 1; dr += 1) {
+            const fCode = kf + df;
+            const rNum = kr + dr;
+            if (fCode >= 97 && fCode <= 104 && rNum >= 1 && rNum <= 8) {
+              kingTargets.add(`${String.fromCharCode(fCode)}${rNum}`);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  let oppBestIsTrivialEvasion = false;
+  let attacksKingZone = afterChess.inCheck();
+  let attacksImmobilizedValuablePiece = false;
+  let attacksValuableOrKingZone = afterChess.inCheck() || Boolean(playedMove.promotion);
+
+  if (!afterChess.isGameOver()) {
+    // Flip turn on `afterChess` FEN to inspect squares & pieces newly threatened by `side`
+    const parts = afterChess.fen().split(' ');
+    parts[1] = side;
+    parts[3] = '-';
+    try {
+      const moverView = new Chess(parts.join(' '));
+      if (
+        oppBestFrom &&
+        oppBestPiece &&
+        PIECE_VALUE_CP[oppBestPiece] >= 500 &&
+        !beforeChess.isAttacked(oppBestFrom, side) &&
+        moverView.isAttacked(oppBestFrom, side)
+      ) {
+        oppBestIsTrivialEvasion = true;
+      }
+
+      const nextAttacks = moverView.moves({ verbose: true });
+      let valuableTargetsFromDest = 0;
+      for (const m of nextAttacks) {
+        if (m.san.includes('#')) {
+          attacksKingZone = true;
+          attacksValuableOrKingZone = true;
+          break;
+        }
+        if (m.from === playedMove.to) {
+          if (kingTargets.has(m.to)) {
+            attacksKingZone = true;
+            attacksValuableOrKingZone = true;
+          } else if (m.captured && PIECE_VALUE_CP[m.captured] >= 300) {
+            valuableTargetsFromDest += 1;
+            attacksValuableOrKingZone = true;
+            // Trapped corner Rook (e.g. Englund 5...Qxb2!? / Winawer Qxg2!?) or King-pinned piece with 0 legal escapes
+            if (afterChess.moves({ square: m.to, verbose: true }).length === 0) {
+              attacksImmobilizedValuablePiece = true;
+            }
+          }
+        }
+      }
+      if (valuableTargetsFromDest >= 2) {
+        attacksValuableOrKingZone = true;
+      }
+    } catch {
+      // Ignore synthetic side-flip errors when opponent is already in check
+      attacksKingZone = true;
+      attacksValuableOrKingZone = true;
+    }
+  }
+
+  // Check for pawn/minor gambit bait left en prise on `sq !== playedMove.to`:
+  // Either newly left en prise by our move (e.g. Blackburne 3...Nd4!? abandoning e5)
+  // OR left en prise while we counter-attack straight into the enemy King zone (e.g. Traxler 4...Bc5!? targeting f2).
+  let beforeOppView: Chess | null = null;
+  if (!beforeChess.inCheck()) {
+    const bParts = beforeChess.fen().split(' ');
+    bParts[1] = opp;
+    bParts[3] = '-';
+    try {
+      beforeOppView = new Chess(bParts.join(' '));
+    } catch {
+      beforeOppView = null;
+    }
+  }
+
+  let leavesGambitBait = false;
+  for (const row of afterChess.board()) {
+    for (const cell of row) {
+      if (!cell || cell.color !== side || cell.square === playedMove.to || cell.type === 'k') {
+        continue;
+      }
+      const afterBaitLoss = seeGain(afterChess, cell.square);
+      if (afterBaitLoss < 85) continue;
+      const beforeBaitLoss = beforeOppView ? seeGain(beforeOppView, cell.square) : afterBaitLoss;
+      const newlyLeftEnPrise = beforeBaitLoss < 50;
+      if (newlyLeftEnPrise || attacksKingZone) {
+        leavesGambitBait = true;
+        break;
+      }
+    }
+    if (leavesGambitBait) break;
+  }
+
+  const isKingZoneSacrificeOrCounterTrap =
+    (kingTargets.has(playedMove.to) && netLossOnDest >= 175 && oppBestPiece === 'k') ||
+    (attacksKingZone && rankDeltaPov > 0 && !playedMove.captured && PIECE_VALUE_CP[playedMove.piece] === 320) ||
+    (attacksImmobilizedValuablePiece && rankDeltaPov > 0) ||
+    (leavesGambitBait && attacksValuableOrKingZone && rankDeltaPov >= 0);
+
+  return {
+    wasInCheck,
+    isPassiveRetreat,
+    sameThreatAsBest,
+    oppEatsMovedPieceForFree,
+    oppBestIsTrivialEvasion,
+    createsTacticalThreat: attacksValuableOrKingZone || leavesGambitBait,
+    isKingZoneSacrificeOrCounterTrap,
+  };
+}
+
 export function classifyChessComMoveV2(input: ClassifyMoveV2Input): MoveQuality {
+  const L = computeEloLeniency(input.moverElo);
   const epLost = Math.max(0, (input.bestWinPctPov - input.playedWinPctPov) / 100);
   if (input.inBook && epLost <= 0.05) return 'book';
 
@@ -225,7 +475,11 @@ export function classifyChessComMoveV2(input: ClassifyMoveV2Input): MoveQuality 
       : input.beforeWinPctPov;
 
   const isSoundSacrifice =
-    input.playedWinPctPov >= 50 || (minBeforeWinPct <= 22 && input.playedWinPctPov >= 44);
+    input.playedWinPctPov >= 50 ||
+    (input.playedWinPctPov >= 36 &&
+      input.secondBestWinPctPov !== null &&
+      input.playedWinPctPov - input.secondBestWinPctPov >= 12) ||
+    (minBeforeWinPct <= 25 && input.playedWinPctPov >= 42);
 
   const altForcesMate =
     input.secondBestMateInPov !== null &&
@@ -250,7 +504,7 @@ export function classifyChessComMoveV2(input: ClassifyMoveV2Input): MoveQuality 
 
   const winCeilingOk =
     input.sacrifice?.kind === 'direct'
-      ? input.beforeWinPctPov <= 94.5 || isForcedMateSacrifice
+      ? input.beforeWinPctPov <= 95.3 || isForcedMateSacrifice
       : input.beforeWinPctPov <= 85 || isForcedMateSacrifice;
 
   if (
@@ -258,8 +512,8 @@ export function classifyChessComMoveV2(input: ClassifyMoveV2Input): MoveQuality 
     !input.isCheckmate &&
     input.legalMoveCount > 1 &&
     input.sacrifice !== null &&
-    epLost <= 0.022 &&
-    (input.cpLoss <= 35 || isForcedMateSacrifice) &&
+    epLost <= 0.022 * L &&
+    (input.cpLoss <= Math.round(35 * L) || isForcedMateSacrifice) &&
     isSoundSacrifice &&
     winCeilingOk &&
     !altAlreadyWinning
@@ -278,7 +532,13 @@ export function classifyChessComMoveV2(input: ClassifyMoveV2Input): MoveQuality 
   const excludedFromGreat =
     (input.isRoutineRecapture || input.isUndefendedFreeCapture) && !bypassGreatExclusion;
 
-  const greatSecondBestCap = input.isUnderpromotion ? 85 : 65;
+  const greatSecondBestCap = input.isUnderpromotion ? 85 : 72.5;
+  const mySharpness =
+    input.secondBestWinPctPov !== null
+      ? input.playedWinPctPov - input.secondBestWinPctPov
+      : 0;
+  const isOutcomeFlipGreat =
+    input.beforeWinPctPov < 48 && input.playedWinPctPov >= 55 && mySharpness >= 11;
 
   if (
     !input.inBook &&
@@ -287,7 +547,7 @@ export function classifyChessComMoveV2(input: ClassifyMoveV2Input): MoveQuality 
     input.legalMoveCount >= 2 &&
     input.playedWinPctPov >= 40 &&
     input.secondBestWinPctPov !== null &&
-    input.playedWinPctPov - input.secondBestWinPctPov >= 15 &&
+    (mySharpness >= 15 || isOutcomeFlipGreat) &&
     input.secondBestWinPctPov < greatSecondBestCap &&
     !excludedFromGreat
   ) {
@@ -306,45 +566,109 @@ export function classifyChessComMoveV2(input: ClassifyMoveV2Input): MoveQuality 
     input.playedWinPctPov >= 42 &&
     epLost >= 0.06;
 
+  const prevOppErr = input.prevOppEpLost ?? 0;
+  const missedOpponentBlunderGift =
+    !stillForcesMate &&
+    prevOppErr >= 0.075 &&
+    epLost >= 0.08 &&
+    epLost >= prevOppErr * 0.6 &&
+    epLost <= prevOppErr * 1.45 &&
+    input.playedWinPctPov >= 40 &&
+    input.playedWinPctPov <= 80 &&
+    input.bestWinPctPov >= 58;
+
   const missedTacticalPunishment =
     !stillForcesMate &&
     epLost >= 0.08 &&
     input.playedWinPctPov >= 36 &&
     input.playedWinPctPov <= 65 &&
     input.bestWinPctPov >= 57 &&
-    ((input.prevOppEpLost ?? 0) >= 0.075 || Boolean(input.bestMoveIsTacticalShot));
+    (prevOppErr >= 0.075 || Boolean(input.bestMoveIsTacticalShot));
 
-  if (missedForcedMate || missedTacticalPunishment) {
+  if (missedForcedMate || missedOpponentBlunderGift || missedTacticalPunishment) {
     return 'miss';
+  }
+
+  // Exact Best Move check BEFORE Tricky — except sub-50% non-best piece sacrifices (e.g. Fishing Pole 5...h5!?)
+  const isSub50SpeculativeSacrifice =
+    input.playedUci !== input.bestUci &&
+    input.sacrifice !== null &&
+    input.playedWinPctPov < 49;
+  if (
+    input.playedUci === input.bestUci ||
+    (epLost <= 0.008 && input.cpLoss <= 15 && !isSub50SpeculativeSacrifice)
+  ) {
+    return 'best';
+  }
+
+  // Tricky (!? / Hiểm hóc): Chess.com Dec-2026 spec — "An OK move (Good/Inaccuracy) that is difficult to play against"
+  const ts = input.trickySignals;
+  const oppSharp = input.oppSharpness ?? 0;
+  const opponentForcesMate =
+    input.oppMateIn !== null && input.oppMateIn !== undefined && input.oppMateIn > 0;
+
+  if (
+    !input.inBook &&
+    !input.isCheckmate &&
+    !input.isRoutineRecapture &&
+    !opponentForcesMate &&
+    ts &&
+    !ts.wasInCheck &&
+    !ts.isPassiveRetreat &&
+    !ts.sameThreatAsBest &&
+    (epLost >= 0.009 || isSub50SpeculativeSacrifice) &&
+    epLost <= 0.148 * L &&
+    input.cpLoss <= Math.round(185 * L) &&
+    input.playedWinPctPov >= 27 &&
+    input.beforeWinPctPov <= 90
+  ) {
+    const sharpTightropeTrap =
+      !ts.oppEatsMovedPieceForFree &&
+      !ts.oppBestIsTrivialEvasion &&
+      oppSharp >= 13.5 / L &&
+      (ts.createsTacticalThreat || input.sacrifice !== null);
+
+    const speculativeGambitTrap =
+      (input.sacrifice !== null || ts.isKingZoneSacrificeOrCounterTrap) &&
+      (!ts.oppEatsMovedPieceForFree || oppSharp >= 9.0) &&
+      (epLost >= 0.009 || isSub50SpeculativeSacrifice) &&
+      input.playedWinPctPov >= 28;
+
+    if (sharpTightropeTrap || speculativeGambitTrap) {
+      return 'tricky';
+    }
   }
 
   if (!stillForcesMate && input.playedWinPctPov < 98) {
     if (
-      epLost > 0.2 ||
-      (input.cpLoss >= 450 && input.playedWinPctPov < 85 && input.beforeWinPctPov >= 22)
+      epLost > 0.2 * L ||
+      (input.cpLoss >= Math.round(450 * L) &&
+        input.playedWinPctPov < 85 &&
+        input.beforeWinPctPov >= 22)
     ) {
       return 'blunder';
     }
     if (
-      (epLost > 0.105 && input.cpLoss >= 95) ||
-      (input.cpLoss >= 180 && input.beforeWinPctPov >= 8 && epLost >= 0.035)
+      (epLost > 0.105 * L && input.cpLoss >= Math.round(95 * L)) ||
+      (input.cpLoss >= Math.round(180 * L) &&
+        input.beforeWinPctPov >= 8 &&
+        epLost >= 0.035 * L)
     ) {
       return 'mistake';
     }
     if (
-      (epLost > 0.062 && input.cpLoss >= 68) ||
-      (input.cpLoss >= 115 && input.beforeWinPctPov >= 10 && epLost >= 0.03)
+      (epLost > 0.062 * L && input.cpLoss >= Math.round(68 * L)) ||
+      (input.cpLoss >= Math.round(115 * L) &&
+        input.beforeWinPctPov >= 10 &&
+        epLost >= 0.03 * L)
     ) {
       return 'inaccuracy';
     }
   }
 
-  if (input.playedUci === input.bestUci || (epLost <= 0.008 && input.cpLoss <= 15)) {
-    return 'best';
-  }
-  if (epLost <= 0.062 || input.cpLoss < 68) return 'good';
-  if (epLost <= 0.105) return 'inaccuracy';
-  if (epLost <= 0.2) return 'mistake';
+  if (epLost <= 0.062 * L || input.cpLoss < Math.round(68 * L)) return 'good';
+  if (epLost <= 0.105 * L) return 'inaccuracy';
+  if (epLost <= 0.2 * L) return 'mistake';
   return 'blunder';
 }
 
@@ -361,14 +685,19 @@ export function computeMoveAccuracy(
 
 export function computeGameAccuracy(
   whiteWinPcts: number[],
-  sideItems: Array<{ plyIdx: number; acc: number }>,
+  sideItems: Array<{ plyIdx: number; acc: number; isBook?: boolean }>,
 ): number {
   if (sideItems.length === 0) return 90;
+  // Chess.com CAPS2 excludes Opening Book plies unless every move played by that side was Book
+  const nonBookItems = sideItems.filter((it) => !it.isBook);
+  const activeItems = nonBookItems.length > 0 ? nonBookItems : sideItems;
+  if (nonBookItems.length === 0) return 98.5;
+
   let weightedSum = 0;
   let weightTotal = 0;
   let invAccSum = 0;
 
-  for (const item of sideItems) {
+  for (const item of activeItems) {
     const start = Math.max(0, item.plyIdx - 2);
     const end = Math.min(whiteWinPcts.length - 1, item.plyIdx + 2);
     const slice = whiteWinPcts.slice(start, end + 1);
@@ -386,7 +715,7 @@ export function computeGameAccuracy(
   }
 
   const weightedMean = weightTotal > 0 ? weightedSum / weightTotal : 90;
-  const harmonicMean = invAccSum > 0 ? sideItems.length / invAccSum : weightedMean;
+  const harmonicMean = invAccSum > 0 ? activeItems.length / invAccSum : weightedMean;
   return Math.max(12, Math.min(99, Math.round((0.5 * weightedMean + 0.5 * harmonicMean) * 10) / 10));
 }
 

@@ -1,8 +1,15 @@
+import { STORAGE_KEYS } from '@/shared/constants';
+
 export type SoundKind =
   | 'move'
   | 'capture'
   | 'castle'
   | 'check'
+  | 'promote'
+  | 'gameStart'
+  | 'victory'
+  | 'defeat'
+  | 'lowTime'
   | 'success'
   | 'wrong'
   | 'pawnHop';
@@ -12,6 +19,35 @@ export type ChessSoundKind = SoundKind;
 let sharedCtx: AudioContext | null = null;
 let cachedCtx: AudioContext | null = null;
 const bufferCache = new Map<SoundKind, AudioBuffer>();
+let boardSfxMutedMem: boolean | null = null;
+
+export function isBoardSfxMuted(): boolean {
+  if (boardSfxMutedMem !== null) return boardSfxMutedMem;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      boardSfxMutedMem = localStorage.getItem(STORAGE_KEYS.BOARD_SFX_MUTED) === '1';
+      return boardSfxMutedMem;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return false;
+}
+
+export function setBoardSfxMuted(muted: boolean): void {
+  boardSfxMutedMem = Boolean(muted);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (muted) {
+        localStorage.setItem(STORAGE_KEYS.BOARD_SFX_MUTED, '1');
+      } else {
+        localStorage.removeItem(STORAGE_KEYS.BOARD_SFX_MUTED);
+      }
+    }
+  } catch {
+    // Ignore storage write errors
+  }
+}
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -367,6 +403,122 @@ function synthesizeSound(ctx: AudioContext, kind: SoundKind): AudioBuffer {
       });
       return finalizeBuffer(ctx, data, 0.68);
     }
+
+    case 'promote': {
+      // Royal wood placement + ascending golden fifth & octave shimmer (C5 -> G5 -> C6)
+      const data = new Float32Array(Math.ceil(sr * 0.46));
+      addWoodTok(data, sr, 0, {
+        durationSec: 0.078,
+        noiseFreqHz: 980,
+        noiseQ: 2.2,
+        noiseAmp: 0.56,
+        bodyStartHz: 225,
+        bodyEndHz: 105,
+        bodyAmp: 0.5,
+        bodyDecay: 46,
+        overtoneHz: 510,
+        overtoneAmp: 0.18,
+        seed: 701,
+      });
+      const notes = [523.25, 783.99, 1046.5];
+      notes.forEach((freq, idx) => {
+        const start = Math.floor((0.025 + idx * 0.065) * sr);
+        const len = Math.min(data.length - start, Math.floor(0.28 * sr));
+        for (let i = 0; i < len; i++) {
+          const t = i / sr;
+          const env = Math.min(1, t / 0.004) * Math.exp(-t * 7.5);
+          data[start + i] +=
+            (Math.sin(2 * Math.PI * freq * t) * 0.24 +
+              Math.sin(2 * Math.PI * freq * 2 * t) * 0.08) *
+            env;
+        }
+      });
+      return finalizeBuffer(ctx, data, 0.75);
+    }
+
+    case 'gameStart': {
+      // Crisp wooden board ready double-tap + warm fifth interval
+      const data = new Float32Array(Math.ceil(sr * 0.3));
+      addWoodTok(data, sr, 0, {
+        durationSec: 0.065,
+        noiseFreqHz: 820,
+        noiseQ: 2.1,
+        noiseAmp: 0.48,
+        bodyStartHz: 195,
+        bodyEndHz: 100,
+        bodyAmp: 0.42,
+        bodyDecay: 52,
+        overtoneHz: 440,
+        overtoneAmp: 0.15,
+        seed: 733,
+      });
+      const chimeStart = Math.floor(sr * 0.045);
+      const chimeLen = data.length - chimeStart;
+      for (let i = 0; i < chimeLen; i++) {
+        const t = i / sr;
+        const env = Math.min(1, t / 0.004) * Math.exp(-t * 10.5);
+        data[chimeStart + i] +=
+          (Math.sin(2 * Math.PI * 440 * t) * 0.18 +
+            Math.sin(2 * Math.PI * 659.25 * t) * 0.16) *
+          env;
+      }
+      return finalizeBuffer(ctx, data, 0.72);
+    }
+
+    case 'victory': {
+      // Triumphant major fanfare: C5 - E5 - G5 - B5 - C6
+      const notes = [523.25, 659.25, 783.99, 987.77, 1046.5];
+      const spacingSec = 0.075;
+      const tailSec = 0.48;
+      const data = new Float32Array(Math.ceil(sr * (spacingSec * 4 + tailSec)));
+      notes.forEach((freq, idx) => {
+        const start = Math.floor(idx * spacingSec * sr);
+        const len = Math.min(data.length - start, Math.floor(tailSec * sr));
+        const gain = idx === notes.length - 1 ? 0.32 : 0.22;
+        for (let i = 0; i < len; i++) {
+          const t = i / sr;
+          const env = Math.min(1, t / 0.004) * Math.exp(-t * (idx === 4 ? 4.8 : 8.5));
+          data[start + i] +=
+            (Math.sin(2 * Math.PI * freq * t) +
+              Math.sin(2 * Math.PI * freq * 2 * t) * 0.2 * Math.exp(-t * 10)) *
+            env *
+            gain;
+        }
+      });
+      return finalizeBuffer(ctx, data, 0.76);
+    }
+
+    case 'defeat': {
+      // Soft descending minor cadence: E4 -> C4 -> A3
+      const notes = [329.63, 261.63, 220.0];
+      const spacingSec = 0.11;
+      const tailSec = 0.38;
+      const data = new Float32Array(Math.ceil(sr * (spacingSec * 2 + tailSec)));
+      notes.forEach((freq, idx) => {
+        const start = Math.floor(idx * spacingSec * sr);
+        const len = Math.min(data.length - start, Math.floor(tailSec * sr));
+        for (let i = 0; i < len; i++) {
+          const t = i / sr;
+          const env = Math.min(1, t / 0.006) * Math.exp(-t * 6.5);
+          data[start + i] += Math.sin(2 * Math.PI * freq * t) * env * 0.24;
+        }
+      });
+      return finalizeBuffer(ctx, data, 0.68);
+    }
+
+    case 'lowTime': {
+      // Subtle crisp clock tick (1.15kHz wood-rim click)
+      const data = new Float32Array(Math.ceil(sr * 0.06));
+      for (let i = 0; i < data.length; i++) {
+        const t = i / sr;
+        const env = Math.min(1, t / 0.001) * Math.exp(-t * 85);
+        data[i] =
+          (Math.sin(2 * Math.PI * 1150 * t) * 0.28 +
+            Math.sin(2 * Math.PI * 1720 * t) * 0.12) *
+          env;
+      }
+      return finalizeBuffer(ctx, data, 0.62);
+    }
   }
 }
 
@@ -383,6 +535,7 @@ function getSoundBuffer(ctx: AudioContext, kind: SoundKind): AudioBuffer {
 }
 
 export function playMoveSound(kind: SoundKind): void {
+  if (isBoardSfxMuted()) return;
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
@@ -393,5 +546,25 @@ export function playMoveSound(kind: SoundKind): void {
     src.start(ctx.currentTime);
   } catch {
     // Safe no-op in headless/test environments without AudioContext
+  }
+}
+
+/**
+ * Plays a pitch-ascending crystal combo chime for Puzzle Rush & Coordinate streaks.
+ */
+export function playStreakChime(streak: number): void {
+  if (isBoardSfxMuted()) return;
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const buffer = getSoundBuffer(ctx, 'success');
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const clampedSteps = Math.max(0, Math.min(12, streak - 1));
+    src.playbackRate.value = Math.pow(2, clampedSteps / 18);
+    src.connect(ctx.destination);
+    src.start(ctx.currentTime);
+  } catch {
+    // Safe no-op in headless/test environments
   }
 }

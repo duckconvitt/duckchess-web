@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  ExternalLink,
   Flame,
   Gauge,
   KeyRound,
   Lock,
   Mic2,
   Palette,
+  PenLine,
   Play,
   Settings,
   Smartphone,
@@ -16,9 +18,10 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { BOARD_THEMES } from '@/shared/constants';
+import { BOARD_THEMES, buildMahiruFeedbackFormUrl } from '@/shared/constants';
 import type { BoardThemeId, VoiceGender } from '@/shared/types';
 import { useApp } from '@/state/AppContext';
+import { playMoveSound } from '@/utils/chessSounds';
 import {
   getProtectedCoachAssetUrl,
   prefetchVietnameseTts,
@@ -76,16 +79,20 @@ export const SettingsView: React.FC = () => {
     setVoiceGender,
     voiceVolume,
     setVoiceVolume,
+    user,
     voiceMuted,
     toggleVoiceMute,
     voiceRate,
     setVoiceRate,
+    sfxMuted,
+    toggleSfxMute,
     voiceGrants,
     isMahiruUnlocked,
     isDopamineUnlocked,
     isAatroxUnlocked,
     unlockInternalVoice,
     lockInternalVoice,
+    refreshVoiceStatus,
   } = useApp();
 
   const isSpeaking = useIsSpeaking();
@@ -96,6 +103,7 @@ export const SettingsView: React.FC = () => {
 
   const [inviteCodeInput, setInviteCodeInput] = useState<string>('');
   const [unlockLoading, setUnlockLoading] = useState<boolean>(false);
+  const [reviewCheckLoading, setReviewCheckLoading] = useState<boolean>(false);
   const [unlockFeedback, setUnlockFeedback] = useState<{
     ok: boolean;
     text: string;
@@ -715,6 +723,55 @@ export const SettingsView: React.FC = () => {
                 {unlockFeedback.text}
               </p>
             )}
+            {!isMahiruUnlocked && (
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#2E2C28] pt-2 text-[11px]">
+                <span className="text-[#9E9B95]">
+                  Gửi đánh giá trên Google Form để hệ thống tự động mở khóa Mahiru theo ID:
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={buildMahiruFeedbackFormUrl(user)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-extrabold text-[#F0C77B] transition hover:text-[#FFE3A8] hover:underline"
+                  >
+                    <PenLine className="h-3.5 w-3.5" />
+                    <span>Viết đánh giá tặng Voice Mahiru</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                  <button
+                    type="button"
+                    data-testid="check-review-reward-btn"
+                    disabled={reviewCheckLoading}
+                    onClick={async () => {
+                      setReviewCheckLoading(true);
+                      setUnlockFeedback(null);
+                      try {
+                        const res = await refreshVoiceStatus({ forceFormSync: true });
+                        if (res.mahiruUnlocked) {
+                          setUnlockFeedback({
+                            ok: true,
+                            text: 'Đã xác nhận đánh giá và tự động mở khóa Trợ lý Mahiru cho tài khoản của bạn!',
+                          });
+                        } else {
+                          setUnlockFeedback({
+                            ok: false,
+                            text: `Chưa tìm thấy đánh giá khớp với ID ${
+                              user?.publicCode ?? `@${user?.username ?? ''}`
+                            }. Hãy bấm Gửi (Submit) trên Google Form rồi bấm lại nhé!`,
+                          });
+                        }
+                      } finally {
+                        setReviewCheckLoading(false);
+                      }
+                    }}
+                    className="rounded-lg border border-[#E5B869]/45 bg-[#2B2418] px-2.5 py-1 font-bold text-[#F5CE7E] transition hover:border-[#E5B869] hover:text-white disabled:opacity-50"
+                  >
+                    {reviewCheckLoading ? 'Đang đối chiếu...' : 'Đã gửi Form? Nhận ngay'}
+                  </button>
+                </div>
+              </div>
+            )}
           </form>
         )}
       </section>
@@ -888,47 +945,97 @@ export const SettingsView: React.FC = () => {
         </section>
       </div>
 
-      {/* Section 3: Board Color Theme */}
-      <section className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg space-y-3.5">
-        <div className="flex items-center gap-2">
-          <Palette className="h-4 w-4 text-[#81B64C]" />
-          <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
-            4. Chủ Đề Màu Bàn Cờ
-          </h2>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {(Object.keys(BOARD_THEMES) as BoardThemeId[]).map((id) => {
-            const t = BOARD_THEMES[id];
-            const active = boardTheme === id;
-            return (
+      {/* Section 3: Board Color Theme & Wooden Sound Effects */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <section className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Swords className="h-4 w-4 text-[#81B64C]" />
+              <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
+                4. Âm Thanh Quân Cờ & Hiệu Ứng Bàn Cờ
+              </h2>
+            </div>
+            <button
+              type="button"
+              data-testid="settings-toggle-sfx-btn"
+              onClick={toggleSfxMute}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
+                !sfxMuted
+                  ? 'bg-[#81B64C]/20 text-[#A7DC74] ring-1 ring-[#81B64C]/50 hover:bg-[#81B64C]/30'
+                  : 'bg-[#33302C] text-[#A7A6A2] hover:text-white'
+              }`}
+            >
+              {sfxMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+              {sfxMuted ? 'Đang tắt tiếng cờ' : 'Đang bật tiếng cờ'}
+            </button>
+          </div>
+          <p className="text-xs leading-relaxed text-[#A7A6A2]">
+            Tách biệt hoàn toàn với Giọng đọc Huấn luyện viên: bạn có thể tắt tiếng gõ quân cờ gỗ hoặc giữ tiếng gõ cờ thực chiến khi tắt giọng bình luận.
+          </p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 pt-1">
+            {(
+              [
+                { kind: 'move', labelVi: 'Đi quân' },
+                { kind: 'capture', labelVi: 'Ăn quân' },
+                { kind: 'check', labelVi: 'Chiếu Vua' },
+                { kind: 'promote', labelVi: 'Phong cấp' },
+              ] as const
+            ).map((btn) => (
               <button
-                key={id}
+                key={btn.kind}
                 type="button"
-                onClick={() => setBoardTheme(id)}
-                className={`flex items-center gap-3 rounded-xl border-2 p-3 text-left transition ${
-                  active
-                    ? 'border-[#81B64C] bg-[#2A2D25] text-white'
-                    : 'border-[#34312D] bg-[#1C1B19] text-[#A7A6A2] hover:text-white'
-                }`}
+                disabled={sfxMuted}
+                onClick={() => playMoveSound(btn.kind)}
+                className="flex items-center justify-center gap-1.5 rounded-xl border border-[#34312D] bg-[#1C1B19] px-3 py-2 text-xs font-bold text-[#E5E4E2] transition hover:border-[#81B64C]/60 hover:text-white disabled:opacity-40"
               >
-                <div className="grid h-10 w-10 shrink-0 grid-cols-2 overflow-hidden rounded-lg shadow">
-                  <div style={{ backgroundColor: t.lightHex }} />
-                  <div style={{ backgroundColor: t.darkHex }} />
-                  <div style={{ backgroundColor: t.darkHex }} />
-                  <div style={{ backgroundColor: t.lightHex }} />
-                </div>
-                <div>
-                  <div className="text-xs font-extrabold text-white">{t.labelVi}</div>
-                  <div className="font-mono text-[10px] text-[#8E8C88]">
-                    {t.lightHex} • {t.darkHex}
-                  </div>
-                </div>
+                <Volume2 className="h-3.5 w-3.5 text-[#81B64C]" />
+                {btn.labelVi}
               </button>
-            );
-          })}
-        </div>
-      </section>
+            ))}
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg space-y-3.5">
+          <div className="flex items-center gap-2">
+            <Palette className="h-4 w-4 text-[#81B64C]" />
+            <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
+              5. Chủ Đề Màu Bàn Cờ
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            {(Object.keys(BOARD_THEMES) as BoardThemeId[]).map((id) => {
+              const t = BOARD_THEMES[id];
+              const active = boardTheme === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setBoardTheme(id)}
+                  className={`flex items-center gap-2.5 rounded-xl border-2 p-2.5 text-left transition ${
+                    active
+                      ? 'border-[#81B64C] bg-[#2A2D25] text-white'
+                      : 'border-[#34312D] bg-[#1C1B19] text-[#A7A6A2] hover:text-white'
+                  }`}
+                >
+                  <div className="grid h-9 w-9 shrink-0 grid-cols-2 overflow-hidden rounded-lg shadow">
+                    <div style={{ backgroundColor: t.lightHex }} />
+                    <div style={{ backgroundColor: t.darkHex }} />
+                    <div style={{ backgroundColor: t.darkHex }} />
+                    <div style={{ backgroundColor: t.lightHex }} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-extrabold text-white">{t.labelVi}</div>
+                    <div className="truncate font-mono text-[10px] text-[#8E8C88]">
+                      {t.lightHex}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      </div>
     </div>
   );
 };

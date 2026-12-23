@@ -9,6 +9,8 @@ import { useApp } from '@/state/AppContext';
 const SHOWCASE_FEN = 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQK2R w KQkq - 4 5';
 const INPUT_CLS = 'w-full rounded-lg border border-[#3B3936] bg-[#302E2B] px-3.5 py-2 text-sm text-white placeholder:text-[#787570] focus:border-[#81B64C] focus:outline-none';
 
+type PendingConsentAction = 'register' | 'quick' | 'guest' | null;
+
 export const AuthView: React.FC = () => {
   const { authLoading, loginWithPassword, registerWithPassword, loginWithProvider, registerQuickAccount } = useApp();
   const [tab, setTab] = useState<'login' | 'register'>('login');
@@ -26,29 +28,50 @@ export const AuthView: React.FC = () => {
   const [acceptPrivacy, setAcceptPrivacy] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [legalInitialDoc, setLegalInitialDoc] = useState<'terms' | 'privacy'>('terms');
+  const [pendingAction, setPendingAction] = useState<PendingConsentAction>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [legalWarn, setLegalWarn] = useState(false);
 
   const openLegalDoc = (doc: 'terms' | 'privacy') => {
+    setPendingAction(null);
     setLegalInitialDoc(doc);
     setLegalModalOpen(true);
   };
 
-  const ensureConsentOrWarn = (): boolean => {
-    if (!acceptTerms || !acceptPrivacy) {
-      setLegalWarn(true);
-      setErrorMsg('Theo Điều 9 Luật Bảo vệ dữ liệu cá nhân 91/2025/QH15 & Điều 11 Nghị định 13/2023/NĐ-CP, vui lòng tích chọn đồng ý cả 2 mục pháp lý bên dưới trước khi tạo tài khoản hoặc vào trải nghiệm lần đầu.');
-      return false;
+  const executeRegister = async (consent: { acceptTerms: boolean; acceptPrivacy: boolean }) => {
+    const cleanUser = regUsername.trim();
+    try {
+      await registerWithPassword({
+        username: cleanUser,
+        displayName: regDisplayName.trim() || cleanUser,
+        password: regPassword,
+        acceptTerms: consent.acceptTerms,
+        acceptPrivacy: consent.acceptPrivacy,
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể tạo tài khoản.');
     }
-    setLegalWarn(false);
-    return true;
+  };
+
+  const executeQuick = async (consent: { acceptTerms: boolean; acceptPrivacy: boolean }) => {
+    try {
+      await registerQuickAccount(quickName, consent);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể tạo tài khoản nhanh.');
+    }
+  };
+
+  const executeGuest = async (consent: { acceptTerms: boolean; acceptPrivacy: boolean }) => {
+    try {
+      await loginWithProvider('guest', consent);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể vào chế độ khách lúc này.');
+    }
   };
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (authLoading) return;
     setErrorMsg(null);
-    setLegalWarn(false);
     if (!identifier.trim() || !loginPassword) {
       setErrorMsg('Vui lòng nhập đầy đủ Username / Mã ID và Mật khẩu.');
       return;
@@ -64,7 +87,6 @@ export const AuthView: React.FC = () => {
     e.preventDefault();
     if (authLoading) return;
     setErrorMsg(null);
-    if (!ensureConsentOrWarn()) return;
     const cleanUser = regUsername.trim();
     if (cleanUser.length < 3 || cleanUser.length > 24) {
       setErrorMsg('Tên đăng nhập (Username) cần từ 3 đến 24 ký tự.');
@@ -74,43 +96,57 @@ export const AuthView: React.FC = () => {
       setErrorMsg('Mật khẩu cần tối thiểu 6 ký tự.');
       return;
     }
-    try {
-      await registerWithPassword({
-        username: cleanUser,
-        displayName: regDisplayName.trim() || cleanUser,
-        password: regPassword,
-        acceptTerms,
-        acceptPrivacy,
-      });
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể tạo tài khoản.');
+    if (!acceptTerms || !acceptPrivacy) {
+      setPendingAction('register');
+      setLegalInitialDoc('terms');
+      setLegalModalOpen(true);
+      return;
     }
+    await executeRegister({ acceptTerms: true, acceptPrivacy: true });
   };
 
   const handleQuickSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (authLoading) return;
     setErrorMsg(null);
-    if (!ensureConsentOrWarn()) return;
-    try {
-      await registerQuickAccount(quickName, { acceptTerms, acceptPrivacy });
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể tạo tài khoản nhanh.');
+    if (!acceptTerms || !acceptPrivacy) {
+      setPendingAction('quick');
+      setLegalInitialDoc('terms');
+      setLegalModalOpen(true);
+      return;
     }
+    await executeQuick({ acceptTerms: true, acceptPrivacy: true });
   };
 
   const handleGuestClick = async () => {
     if (authLoading) return;
     setErrorMsg(null);
-    if (!ensureConsentOrWarn()) return;
-    try {
-      await loginWithProvider('guest', {
-        acceptTerms,
-        acceptPrivacy,
-      });
-    } catch (err) {
-      setLegalWarn(true);
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể vào chế độ khách lúc này.');
+    if (!acceptTerms || !acceptPrivacy) {
+      setPendingAction('guest');
+      setLegalInitialDoc('terms');
+      setLegalModalOpen(true);
+      return;
+    }
+    await executeGuest({ acceptTerms: true, acceptPrivacy: true });
+  };
+
+  const handleModalClose = () => {
+    setLegalModalOpen(false);
+    setPendingAction(null);
+  };
+
+  const handleModalAcceptBoth = () => {
+    const actionToRun = pendingAction;
+    setAcceptTerms(true);
+    setAcceptPrivacy(true);
+    setErrorMsg(null);
+    setPendingAction(null);
+    if (actionToRun === 'register') {
+      void executeRegister({ acceptTerms: true, acceptPrivacy: true });
+    } else if (actionToRun === 'quick') {
+      void executeQuick({ acceptTerms: true, acceptPrivacy: true });
+    } else if (actionToRun === 'guest') {
+      void executeGuest({ acceptTerms: true, acceptPrivacy: true });
     }
   };
 
@@ -160,15 +196,10 @@ export const AuthView: React.FC = () => {
             </div>
 
             {errorMsg && (
-              <div className={`mb-3.5 flex items-start gap-2.5 rounded-lg border p-3 text-xs leading-relaxed ${legalWarn ? 'border-[#F5C563]/50 bg-[#F5C563]/10 text-[#F5C563]' : 'border-[#FA412D]/50 bg-[#FA412D]/15 text-[#ff8b7e]'}`}>
+              <div className="mb-3.5 flex items-start gap-2.5 rounded-lg border border-[#FA412D]/50 bg-[#FA412D]/15 p-3 text-xs leading-relaxed text-[#ff8b7e]">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                 <div className="flex-1">
                   <span>{errorMsg}</span>
-                  {legalWarn && (
-                    <button type="button" onClick={() => openLegalDoc('terms')} className="ml-1.5 font-bold underline hover:text-white">
-                      Mở văn bản & Đồng ý nhanh
-                    </button>
-                  )}
                 </div>
               </div>
             )}
@@ -216,7 +247,7 @@ export const AuthView: React.FC = () => {
                 </div>
                 <div className="flex items-start gap-2 rounded-lg border border-[#81B64C]/30 bg-[#81B64C]/10 px-3 py-2 text-[11px] leading-relaxed text-[#CFE5B9]">
                   <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#81B64C]" />
-                  <span>Tài khoản có mật khẩu giúp bạn <strong>đăng nhập xuyên suốt điện thoại & máy tính</strong>, lưu trọn lịch sử đấu và kích hoạt mã giọng đọc nội bộ an toàn.</span>
+                  <span>Tài khoản có mật khẩu giúp bạn <strong>đăng nhập xuyên suốt điện thoại &amp; máy tính</strong>, lưu trọn lịch sử đấu và kích hoạt mã giọng đọc nội bộ an toàn.</span>
                 </div>
                 <button type="submit" disabled={authLoading} className="btn-chess-primary w-full py-2.5">
                   {authLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
@@ -226,13 +257,13 @@ export const AuthView: React.FC = () => {
             )}
 
             {/* Mandatory Vietnamese Legal Checkboxes */}
-            <div className={`mt-3.5 space-y-2 rounded-xl border p-3 text-xs ${legalWarn ? 'border-[#F5C563]/60 bg-[#21201D]' : 'border-[#3B3936] bg-[#21201D]/80'}`}>
+            <div className="mt-3.5 space-y-2 rounded-xl border border-[#3B3936] bg-[#21201D]/80 p-3 text-xs">
               <label className="flex cursor-pointer items-start gap-2.5 text-[#D4D3CF]">
-                <input type="checkbox" checked={acceptTerms} onChange={(e) => { setAcceptTerms(e.target.checked); if (e.target.checked && acceptPrivacy) setLegalWarn(false); }} className="mt-0.5 h-4 w-4 rounded border-[#565352] bg-[#302E2B] accent-[#81B64C]" />
+                <input type="checkbox" checked={acceptTerms} onChange={(e) => setAcceptTerms(e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-[#565352] bg-[#302E2B] accent-[#81B64C]" />
                 <span>Tôi đã đọc và đồng ý với <button type="button" onClick={() => openLegalDoc('terms')} className="font-bold text-[#81B64C] underline">Điều khoản sử dụng dịch vụ DuckChess</button></span>
               </label>
               <label className="flex cursor-pointer items-start gap-2.5 text-[#D4D3CF]">
-                <input type="checkbox" checked={acceptPrivacy} onChange={(e) => { setAcceptPrivacy(e.target.checked); if (acceptTerms && e.target.checked) setLegalWarn(false); }} className="mt-0.5 h-4 w-4 rounded border-[#565352] bg-[#302E2B] accent-[#81B64C]" />
+                <input type="checkbox" checked={acceptPrivacy} onChange={(e) => setAcceptPrivacy(e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-[#565352] bg-[#302E2B] accent-[#81B64C]" />
                 <span>Tôi đồng ý cho phép xử lý dữ liệu theo <button type="button" onClick={() => openLegalDoc('privacy')} className="font-bold text-[#F5C563] underline">Chính sách bảo vệ dữ liệu cá nhân</button></span>
               </label>
             </div>
@@ -272,8 +303,8 @@ export const AuthView: React.FC = () => {
       <LegalTermsModal
         open={legalModalOpen}
         initialDoc={legalInitialDoc}
-        onClose={() => setLegalModalOpen(false)}
-        onAcceptBoth={() => { setAcceptTerms(true); setAcceptPrivacy(true); setLegalWarn(false); setErrorMsg(null); }}
+        onClose={handleModalClose}
+        onAcceptBoth={handleModalAcceptBoth}
       />
     </div>
   );

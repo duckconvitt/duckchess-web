@@ -10,6 +10,7 @@
 import { resolveChessImportQuery } from '../backend/chessImport.mjs';
 import { createCloudflareD1Service } from './d1Service.mjs';
 import { handleEdgeTtsRequest } from './edgeTts.mjs';
+import { syncGoogleFormVoiceRewards } from './googleFormRewardSync.mjs';
 import {
   extractSubmittedVoiceKey,
   getVerifiedInternalCodeInfo,
@@ -602,7 +603,28 @@ export default {
         if (!authUser) {
           return jsonResponse({ ok: true, unlocked: false, unlockedVoices: [], grants: {} });
         }
-        const unlocks = await db.getVoiceUnlocksForUser(authUser.id);
+        let unlocks = await db.getVoiceUnlocksForUser(authUser.id);
+        let newlyGrantedFromReview = false;
+        const googleFormCsvUrl = String(env?.GOOGLE_FORM_CSV_URL || '').trim();
+        const forceFormSync = url.searchParams.get('syncForm') === '1';
+        if (
+          googleFormCsvUrl &&
+          (forceFormSync || !unlocks.some((u) => u.voiceId === 'mahiru'))
+        ) {
+          const hadMahiruBefore = unlocks.some((u) => u.voiceId === 'mahiru');
+          const syncOutcome = await syncGoogleFormVoiceRewards({
+            db,
+            csvUrl: googleFormCsvUrl,
+            force: forceFormSync,
+          });
+          if (syncOutcome.grantedUserIds.length > 0) {
+            unlocks = await db.getVoiceUnlocksForUser(authUser.id);
+            if (!hadMahiruBefore && unlocks.some((u) => u.voiceId === 'mahiru')) {
+              newlyGrantedFromReview = true;
+            }
+          }
+        }
+
         const grants = {};
         const unlockedVoices = [];
         const setCookies = [];
@@ -627,6 +649,7 @@ export default {
           {
             ok: true,
             unlocked: unlockedVoices.length > 0,
+            newlyGrantedFromReview,
             userId: authUser.id,
             unlockedVoices,
             grants,

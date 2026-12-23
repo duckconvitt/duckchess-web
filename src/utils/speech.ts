@@ -193,8 +193,11 @@ function checkSuffixToSpokenVi(mark?: string): string {
 }
 
 export function cleanTextForVietnameseSpeech(raw: string): string {
-  // 0. Strip parenthetical move-quality symbols like (!!), (!), (?), (??) so they don't split clauses mid-sentence
-  let out = raw.replace(/\(\s*[!?]+\s*\)/g, '');
+  // 0a. Unwrap colored-bold UI tokens like {{#DC2626|tấn công mạnh}} -> tấn công mạnh
+  let out = raw.replace(/\{\{#[0-9a-fA-F]{3,8}\|([^}]+)\}\}/g, '$1');
+
+  // 0b. Strip parenthetical move-quality symbols like (!!), (!), (?), (??) so they don't split clauses mid-sentence
+  out = out.replace(/\(\s*[!?]+\s*\)/g, '');
 
   // 1. Strip move-number prefixes right before SAN/coordinates (e.g. 1.e4, 3...g6, 2.Nf3)
   out = out.replace(
