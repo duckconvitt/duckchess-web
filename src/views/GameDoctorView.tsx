@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import {
-  Activity,
   AlertCircle,
   ArrowLeftRight,
   ArrowRight,
@@ -15,25 +14,21 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  Crown,
   Download,
   FileText,
-  Flame,
   History,
-  Lightbulb,
   Link2,
   Loader2,
   Pause,
   Play,
   RotateCcw,
   Search,
-  Sparkles,
-  Swords,
   UserSearch,
 } from 'lucide-react';
 import { CapturedMaterialStrip } from '@/components/CapturedMaterialStrip';
 import { CoachDialogCard, type CoachMoveBubbleHeader } from '@/components/CoachDialogCard';
 import { EvalBar } from '@/components/EvalBar';
+import { GameIcon, SideColorChip } from '@/components/GameIcon';
 import { InteractiveBoard } from '@/components/InteractiveBoard';
 import { MoveQualityIcon, SanMoveWithFigurine } from '@/components/MoveQualityIcon';
 import { applyUciMove, getKingSquare, parseUciMove } from '@/core/chess/boardUtils';
@@ -94,19 +89,18 @@ const DEFAULT_START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 
 const QUALITY_STATS_ROWS: Array<{
   key: MoveQuality;
   labelVi: string;
-  symbol: string;
   alwaysShow: boolean;
 }> = [
-  { key: 'brilliant', labelVi: 'Thiên tài', symbol: '!!', alwaysShow: true },
-  { key: 'great', labelVi: 'Tuyệt vời', symbol: '!', alwaysShow: false },
-  { key: 'tricky', labelVi: 'Hiểm hóc', symbol: '!?', alwaysShow: true },
-  { key: 'best', labelVi: 'Tốt nhất', symbol: '★', alwaysShow: true },
-  { key: 'book', labelVi: 'Sách', symbol: '📖', alwaysShow: true },
-  { key: 'good', labelVi: 'Ổn định', symbol: '✓', alwaysShow: true },
-  { key: 'inaccuracy', labelVi: 'Chưa tối ưu', symbol: '?!', alwaysShow: true },
-  { key: 'mistake', labelVi: 'Sai lầm', symbol: '?', alwaysShow: true },
-  { key: 'miss', labelVi: 'Bỏ lỡ', symbol: '✖', alwaysShow: true },
-  { key: 'blunder', labelVi: 'Sai lầm nghiêm trọng', symbol: '??', alwaysShow: true },
+  { key: 'brilliant', labelVi: 'Thiên tài', alwaysShow: true },
+  { key: 'great', labelVi: 'Tuyệt vời', alwaysShow: false },
+  { key: 'tricky', labelVi: 'Hiểm hóc', alwaysShow: true },
+  { key: 'best', labelVi: 'Tốt nhất', alwaysShow: true },
+  { key: 'book', labelVi: 'Sách', alwaysShow: true },
+  { key: 'good', labelVi: 'Ổn định', alwaysShow: true },
+  { key: 'inaccuracy', labelVi: 'Chưa tối ưu', alwaysShow: true },
+  { key: 'mistake', labelVi: 'Sai lầm', alwaysShow: true },
+  { key: 'miss', labelVi: 'Bỏ lỡ', alwaysShow: true },
+  { key: 'blunder', labelVi: 'Sai lầm nghiêm trọng', alwaysShow: true },
 ];
 
 const MOVE_VERDICT_PHRASE_VI: Record<MoveQuality, string> = {
@@ -1183,7 +1177,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
               title="Bên chiến thắng"
               className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white/85 bg-[#81B64C] text-white shadow-sm"
             >
-              <Crown className="h-3 w-3 fill-white text-white" />
+              <GameIcon name="crown" className="h-3 w-3 text-white" />
             </span>
           )}
 
@@ -1230,7 +1224,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
       <div className="rounded-xl border border-[#3B3936] bg-[#262421] px-4 py-3.5 shadow-md">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <Activity className="h-5 w-5 text-[#81B64C]" />
+            <GameIcon name="magnifying-glass" className="h-5 w-5 text-[#81B64C]" />
             <div>
               <h2 className="text-base font-extrabold text-white leading-tight">
                 Phân Tích Ván Đấu (Game Review)
@@ -1631,7 +1625,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
       {/* Empty */}
       {status === 'idle' && !report && (
         <div className="rounded-xl border border-dashed border-[#3B3936] bg-[#262421]/70 p-10 text-center">
-          <Sparkles className="mx-auto h-9 w-9 text-[#F5C563]" />
+          <GameIcon name="sparkles" className="mx-auto h-9 w-9 text-[#F5C563]" />
           <h3 className="mt-3 text-lg font-bold text-white">Chưa có ván đấu nào được chọn</h3>
           <p className="mx-auto mt-1 max-w-md text-xs text-[#A7A6A2]">
             Dán link ván đấu Chess.com / Lichess, nhập Username ở trên hoặc bấm ngay nút{' '}
@@ -1690,7 +1684,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
               >
                 <div className="flex items-center justify-between gap-1 mb-0.5">
                   <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-[#5C5A56]">
-                    <span>⬜</span>
+                    <SideColorChip side="w" />
                     <span>Quân Trắng</span>
                   </span>
                   {playerSide === 'w' && (
@@ -1731,7 +1725,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
               >
                 <div className="flex items-center justify-between gap-1 mb-0.5">
                   <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-[#A7A6A2]">
-                    <span>⬛</span>
+                    <SideColorChip side="b" />
                     <span>Quân Đen</span>
                   </span>
                   {playerSide === 'b' && (
@@ -1878,12 +1872,19 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                       onClick={() => loadClinicStep(0)}
                       className="inline-flex items-center gap-1 rounded-md border border-[#F5C563]/60 bg-gradient-to-r from-[#F5C563]/20 to-[#E58F2A]/20 px-2.5 py-1 text-[11px] font-extrabold text-[#FFE29A] transition hover:border-[#F5C563] hover:text-white"
                     >
-                      <Flame className="h-3.5 w-3.5 text-[#F5C563]" />
+                      <GameIcon name="anvil-impact" className="h-3.5 w-3.5 text-[#F5C563]" />
                       Sửa sai cả ván ({clinicMistakeIndices.length} lỗi)
                     </button>
                   ) : (
-                    <span className="text-[10px] font-semibold text-[#8E8C88]">
-                      {clinicMistakeIndices.length === 0 ? '✓ Không có lỗi nặng!' : '🔥 Đang mở khóa sửa sai'}
+                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#8E8C88]">
+                      {clinicMistakeIndices.length === 0 ? (
+                        '✓ Không có lỗi nặng!'
+                      ) : (
+                        <>
+                          <GameIcon name="anvil-impact" className="h-3 w-3 text-[#F5C563]" />
+                          <span>Đang mở khóa sửa sai</span>
+                        </>
+                      )}
                     </span>
                   )}
 
@@ -1904,7 +1905,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                         title="Chuyển thế cờ hiện tại sang Đấu Bot để thử nghiệm"
                         className="inline-flex items-center gap-1 rounded border border-[#3B3936] bg-[#2D2B28] px-2 py-0.5 text-[10px] font-bold text-[#D4D2CE] hover:border-[#81B64C] hover:text-white"
                       >
-                        <Swords className="h-3 w-3 text-[#81B64C]" />
+                        <GameIcon name="crossed-swords" className="h-3 w-3 text-[#81B64C]" />
                         Đấu tiếp với Bot
                       </button>
                     )}
@@ -1966,7 +1967,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                   onHoverSquare={setHoveredSquare}
                 />
 
-                {/* Chess.com 3-Button Action Strip: 💡 Giải thích · ★ Tốt nhất · → Tiếp theo */}
+                {/* Chess.com 3-Button Action Strip: Giải thích · Tốt nhất · Tiếp theo */}
                 <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
@@ -1985,7 +1986,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                         : 'border-[#3B3936] bg-[#33312E] text-[#E5E4E2] hover:bg-[#3F3C39] hover:text-white'
                     }`}
                   >
-                    <Lightbulb className="h-3.5 w-3.5 text-[#FFA800]" />
+                    <GameIcon name="light-bulb" className="h-3.5 w-3.5 text-[#FFA800]" />
                     <span>Giải thích</span>
                   </button>
 
@@ -2060,7 +2061,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#FFE29A]">
-                      <Flame className="h-4 w-4 text-[#F5C563]" />
+                      <GameIcon name="anvil-impact" className="h-4 w-4 text-[#F5C563]" />
                       Khóa Sửa Sai Ván Đấu · Câu {clinicCursor + 1}/{clinicMistakeIndices.length}
                     </span>
                     <button
@@ -2087,8 +2088,11 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
 
                   {clinicCompleted ? (
                     <div className="space-y-2 pt-0.5 text-xs">
-                      <p className="font-extrabold text-[#B8E68B]">
-                        🎉 Xuất sắc! Bạn đã sửa xong toàn bộ {clinicMistakeIndices.length} sai lầm trong ván đấu này!
+                      <p className="inline-flex items-start gap-1.5 font-extrabold text-[#B8E68B]">
+                        <GameIcon name="laurel-crown" className="mt-0.5 h-4 w-4 shrink-0 text-[#F5C563]" />
+                        <span>
+                          Xuất sắc! Bạn đã sửa xong toàn bộ {clinicMistakeIndices.length} sai lầm trong ván đấu này!
+                        </span>
                       </p>
                       <button
                         type="button"
@@ -2120,9 +2124,19 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                               setRetryFeedback(hintSpeech);
                               speakMove(hintSpeech, false);
                             }}
-                            className="rounded-lg border border-[#38BDF8]/50 bg-[#38BDF8]/15 px-2.5 py-1.5 text-[11px] font-bold text-[#BAE6FD] hover:bg-[#38BDF8]/25"
+                            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#38BDF8]/50 bg-[#38BDF8]/15 px-2.5 py-1.5 text-[11px] font-bold text-[#BAE6FD] hover:bg-[#38BDF8]/25"
                           >
-                            {clinicHintLevel === 0 ? '💡 Gợi ý quân cần đi' : '🎯 Hiện mũi tên đáp án'}
+                            {clinicHintLevel === 0 ? (
+                              <>
+                                <GameIcon name="light-bulb" className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+                                <span>Gợi ý quân cần đi</span>
+                              </>
+                            ) : (
+                              <>
+                                <GameIcon name="target-arrows" className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+                                <span>Hiện mũi tên đáp án</span>
+                              </>
+                            )}
                           </button>
                           <button
                             type="button"
@@ -2141,9 +2155,16 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                                 );
                               }
                             }}
-                            className="rounded-lg border border-[#FA412D]/45 bg-[#FA412D]/15 px-2.5 py-1.5 text-[11px] font-bold text-[#FFB4AB] hover:bg-[#FA412D]/25"
+                            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#FA412D]/45 bg-[#FA412D]/15 px-2.5 py-1.5 text-[11px] font-bold text-[#FFB4AB] hover:bg-[#FA412D]/25"
                           >
-                            {clinicShowRefutation ? 'Ẩn đòn phạt' : `⚠️ Vì sao ${activeMove.san} sai?`}
+                            {clinicShowRefutation ? (
+                              <span>Ẩn đòn phạt</span>
+                            ) : (
+                              <>
+                                <GameIcon name="hazard-sign" className="h-3.5 w-3.5 shrink-0 text-[#FA412D]" />
+                                <span>Vì sao {activeMove.san} sai?</span>
+                              </>
+                            )}
                           </button>
                         </div>
                       ) : (
@@ -2164,9 +2185,14 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                           }}
                           className="btn-chess-primary w-full py-1.5 text-xs"
                         >
-                          {clinicCursor + 1 < clinicMistakeIndices.length
-                            ? `Tình huống tiếp theo (${clinicCursor + 2}/${clinicMistakeIndices.length}) →`
-                            : '🏆 Hoàn thành khóa sửa sai & Nhận XP!'}
+                          {clinicCursor + 1 < clinicMistakeIndices.length ? (
+                            `Tình huống tiếp theo (${clinicCursor + 2}/${clinicMistakeIndices.length}) →`
+                          ) : (
+                            <span className="inline-flex items-center justify-center gap-1.5">
+                              <GameIcon name="trophy-cup" className="h-3.5 w-3.5 shrink-0" />
+                              <span>Hoàn thành khóa sửa sai &amp; Nhận XP!</span>
+                            </span>
+                          )}
                         </button>
                       )}
                     </>

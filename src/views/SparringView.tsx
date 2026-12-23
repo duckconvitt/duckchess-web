@@ -1,25 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import {
-  Activity,
   ArrowUpDown,
-  BookOpen,
-  Bot,
   Check,
-  Clock,
   Copy,
   Flag,
-  Lightbulb,
   RotateCcw,
-  ShieldAlert,
-  ShieldCheck,
-  Trophy,
   Undo2,
   X,
 } from 'lucide-react';
 import { CapturedMaterialStrip } from '@/components/CapturedMaterialStrip';
 import { ChessPieceSvg } from '@/components/ChessPieces';
 import { EvalBar } from '@/components/EvalBar';
+import { GameIcon } from '@/components/GameIcon';
 import { HumanCoachHeader } from '@/components/HumanCoachHeader';
 import { InteractiveBoard, type SolvedCelebration } from '@/components/InteractiveBoard';
 import {
@@ -877,7 +870,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
               : 'border-[#3B3936] bg-[#1D1C19] text-[#9E9C97]'
         }`}
       >
-        <Clock className="h-3 w-3" />
+        <GameIcon name="stopwatch" className="h-3 w-3" />
         {formatBossClockMs(ms)}
       </span>
     );
@@ -924,7 +917,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
                 className="hidden md:inline-flex max-w-[230px] items-center gap-1 truncate rounded-md border border-[#3B3936] bg-[#21201D] px-2 py-0.5 text-[10px] font-bold text-[#D4D2CE]"
                 title={`${detectedOpening.ecoCode} · ${detectedOpening.nameVi}`}
               >
-                <BookOpen className="h-3 w-3 shrink-0 text-[#F5C563]" />
+                <GameIcon name="open-book" className="h-3 w-3 shrink-0 text-[#F5C563]" />
                 <span className="font-mono text-[#F5C563]">{detectedOpening.ecoCode}</span>
                 <span className="truncate">{detectedOpening.nameVi}</span>
               </span>
@@ -987,7 +980,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
       <div className="flex shrink-0 flex-col rounded-xl border border-[#3B3936] bg-[#262421] shadow-2xl chess-panel-height chess-side-panel lg:my-8 overflow-visible">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border-b border-[#1E1D1A] bg-[#21201D] px-4 py-3">
           <div className="flex items-center gap-2 text-sm font-extrabold text-white">
-            <Bot className="h-4 w-4 text-[#81B64C]" />
+            <GameIcon name="robot-antennas" className="h-4 w-4 text-[#81B64C]" />
             Đấu Với Bot Gia Sư
           </div>
           <button
@@ -1005,11 +998,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
                 : 'bg-[#3C3A37] text-[#A7A6A2]'
             }`}
           >
-            {blunderShield && !isTimedMatch ? (
-              <ShieldCheck className="h-3.5 w-3.5" />
-            ) : (
-              <ShieldAlert className="h-3.5 w-3.5" />
-            )}
+            <GameIcon name="magic-shield" className="h-3.5 w-3.5" />
             Khiên Gia Sư: {blunderShield && !isTimedMatch ? 'BẬT' : 'TẮT'}
           </button>
         </div>
@@ -1032,8 +1021,9 @@ export const SparringView: React.FC<SparringViewProps> = ({
         <div className="flex flex-1 flex-col gap-2.5 p-3.5 min-h-0 overflow-hidden">
           {customScenarioLabel && (
             <div className="flex items-center justify-between gap-2 rounded-lg border border-[#F5C563]/45 bg-[#F5C563]/10 px-3 py-1.5 text-[11px]">
-              <span className="truncate font-bold text-[#FFE29A]">
-                🎯 Thế cờ: {customScenarioLabel}
+              <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-bold text-[#FFE29A]">
+                <GameIcon name="bullseye" className="h-3.5 w-3.5 shrink-0 text-[#F5C563]" />
+                <span className="truncate">Thế cờ: {customScenarioLabel}</span>
               </span>
               <button
                 type="button"
@@ -1193,7 +1183,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
                 onClick={() => void handleRequestHint()}
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#3B3936] bg-[#2F2D2A] px-2.5 py-1.5 text-[11px] font-bold text-[#FFE29A] transition hover:border-[#F5C563] hover:text-white disabled:opacity-40"
               >
-                <Lightbulb className="h-3.5 w-3.5 text-[#F5C563]" />
+                <GameIcon name="light-bulb" className="h-3.5 w-3.5 text-[#F5C563]" />
                 {hintLoading ? 'Đang tính...' : 'Gợi ý nước đi'}
               </button>
             </div>
@@ -1201,8 +1191,11 @@ export const SparringView: React.FC<SparringViewProps> = ({
 
           {activePremove && (
             <div className="shrink-0 flex items-center justify-between rounded-lg border border-[#EB4436]/55 bg-[#EB4436]/15 px-3 py-1.5 text-xs font-bold text-[#ffb4ad]">
-              <span>
-                ⚡ Đặt trước: <span className="font-mono text-white">{activePremove.from} → {activePremove.to}</span>
+              <span className="inline-flex items-center gap-1.5">
+                <GameIcon name="power-lightning" className="h-3.5 w-3.5 text-[#F5C563]" />
+                <span>
+                  Đặt trước: <span className="font-mono text-white">{activePremove.from} → {activePremove.to}</span>
+                </span>
               </span>
               <span className="text-[10px] text-[#ffb4ad]/80">Chuột phải / Esc hủy</span>
             </div>
@@ -1210,8 +1203,9 @@ export const SparringView: React.FC<SparringViewProps> = ({
 
           {pendingBlunderWarning && (
             <div className="shrink-0 rounded-lg border border-[#E58F2A]/60 bg-[#E58F2A]/15 p-3">
-              <div className="text-xs font-extrabold text-[#F5C563]">
-                🛡️ Khiên Gia Sư phát hiện nước đi nguy hiểm!
+              <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#F5C563]">
+                <GameIcon name="magic-shield" className="h-4 w-4 text-[#F5C563]" />
+                <span>Khiên Gia Sư phát hiện nước đi nguy hiểm!</span>
               </div>
               <p className="mt-1 text-xs text-[#EBEBEB]">
                 Rút lại nước vừa đi? Gợi ý tốt hơn:{' '}
@@ -1294,7 +1288,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
               }}
               className="btn-chess-primary shrink-0 py-2 text-xs"
             >
-              <Trophy className="h-3.5 w-3.5" />
+              <GameIcon name="trophy-cup" className="h-3.5 w-3.5" />
               Hơn {(playerMaterialLeadCp / 100).toFixed(0)} điểm quân — Nhận Thắng!
             </button>
           )}
@@ -1311,7 +1305,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
                       onClick={() => onReviewCompletedMatch(lastCompletedPgn, playerColor)}
                       className="btn-chess-primary flex-1 py-1.5 text-xs"
                     >
-                      <Activity className="h-3.5 w-3.5" />
+                      <GameIcon name="magnifying-glass" className="h-3.5 w-3.5" />
                       Phân tích ngay ván vừa đấu
                     </button>
                   )}

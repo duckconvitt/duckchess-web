@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
-import { ArrowLeft, ArrowRight, CheckCircle2, HelpCircle, RotateCcw, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, HelpCircle, RotateCcw } from 'lucide-react';
 import { CoachDialogCard } from '@/components/CoachDialogCard';
 import { EvalBar } from '@/components/EvalBar';
+import { GameIcon } from '@/components/GameIcon';
 import { InteractiveBoard } from '@/components/InteractiveBoard';
 import { applyUciMove } from '@/core/chess/boardUtils';
 import { evaluatePositionCp } from '@/core/engine/localEngine';
@@ -108,7 +109,7 @@ export const LessonPlayerView: React.FC<LessonPlayerViewProps> = ({ lesson, onBa
     return (
       <div className="mx-auto max-w-xl rounded-xl border border-[#3B3936] bg-[#262421] p-8 text-center shadow-2xl">
         <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#81B64C]/20 text-[#81B64C]">
-          <Sparkles className="h-9 w-9" />
+          <GameIcon name="sparkles" className="h-9 w-9" />
         </div>
         <h2 className="text-2xl font-extrabold text-white">Hoàn thành bài học!</h2>
         <p className="mt-2 text-sm text-[#A7A6A2]">{lesson.titleVi}</p>
@@ -196,8 +197,11 @@ export const LessonPlayerView: React.FC<LessonPlayerViewProps> = ({ lesson, onBa
           />
 
           {showHint && (
-            <div className="rounded-lg border border-[#E58F2A]/40 bg-[#E58F2A]/10 p-3 text-xs leading-relaxed text-[#F5C563]">
-              💡 <strong>Gợi ý:</strong> {currentStep.hintVi}
+            <div className="flex items-start gap-1.5 rounded-lg border border-[#E58F2A]/40 bg-[#E58F2A]/10 p-3 text-xs leading-relaxed text-[#F5C563]">
+              <GameIcon name="light-bulb" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F5C563]" />
+              <span>
+                <strong>Gợi ý:</strong> {currentStep.hintVi}
+              </span>
             </div>
           )}
         </div>

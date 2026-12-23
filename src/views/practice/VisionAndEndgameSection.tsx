@@ -2,18 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import {
   CheckCircle2,
-  Crown,
   Eye,
   EyeOff,
-  Lightbulb,
   Play,
   RotateCcw,
-  Sparkles,
-  Target,
-  Trophy,
   Undo2,
 } from 'lucide-react';
 import { EvalBar } from '@/components/EvalBar';
+import { GameIcon } from '@/components/GameIcon';
 import { HumanCoachHeader } from '@/components/HumanCoachHeader';
 import { InteractiveBoard, type SolvedCelebration } from '@/components/InteractiveBoard';
 import { applyUciMove, FILES, getKingSquare, RANKS } from '@/core/chess/boardUtils';
@@ -368,7 +364,7 @@ export const VisionAndEndgameSection: React.FC = () => {
               : 'text-[#A7A6A2] hover:text-white'
           }`}
         >
-          <Crown className="h-3.5 w-3.5" />
+          <GameIcon name="chess-king" className="h-3.5 w-3.5" />
           6 Tàn Cuộc Cốt Lõi
         </button>
         <button
@@ -381,7 +377,7 @@ export const VisionAndEndgameSection: React.FC = () => {
               : 'text-[#A7A6A2] hover:text-white'
           }`}
         >
-          <Target className="h-3.5 w-3.5" />
+          <GameIcon name="empty-chessboard" className="h-3.5 w-3.5" />
           Đua Tọa Độ 60 Giây
         </button>
       </div>
@@ -420,7 +416,7 @@ export const VisionAndEndgameSection: React.FC = () => {
           <div className="flex shrink-0 flex-col rounded-xl border border-[#3B3936] bg-[#262421] shadow-2xl chess-panel-height chess-side-panel lg:my-8 overflow-visible">
             <div className="flex items-center justify-between rounded-t-xl border-b border-[#1E1D1A] bg-[#21201D] px-4 py-3">
               <div className="flex items-center gap-2 text-sm font-extrabold text-white">
-                <Crown className="h-4 w-4 text-[#F5C563]" />
+                <GameIcon name="crown" className="h-4 w-4 text-[#F5C563]" />
                 Thực Chiến Tàn Cuộc Chuẩn
               </div>
               <span className="font-mono text-[11px] font-bold text-[#81B64C]">
@@ -531,7 +527,7 @@ export const VisionAndEndgameSection: React.FC = () => {
                 }}
                 className="btn-chess-secondary py-1.5 text-xs text-[#FFE29A] disabled:opacity-40"
               >
-                <Lightbulb className="h-3.5 w-3.5 text-[#F5C563]" />
+                <GameIcon name="light-bulb" className="h-3.5 w-3.5 text-[#F5C563]" />
                 Gợi ý
               </button>
               <button
@@ -579,11 +575,12 @@ export const VisionAndEndgameSection: React.FC = () => {
             <div className="space-y-3">
               <div className="flex items-center justify-between border-b border-[#3B3936] pb-3">
                 <div className="flex items-center gap-2 text-sm font-extrabold text-white">
-                  <Target className="h-4 w-4 text-[#81B64C]" />
+                  <GameIcon name="bullseye" className="h-4 w-4 text-[#81B64C]" />
                   Phản Xạ Tọa Độ 60 Giây
                 </div>
-                <span className="inline-flex items-center gap-1 rounded bg-[#F5C563]/15 px-2 py-0.5 font-mono text-xs font-extrabold text-[#F5C563]">
-                  <Trophy className="h-3.5 w-3.5" /> Kỷ lục: {user?.coordBest60s ?? 0}
+                <span className="inline-flex items-center gap-1.5 rounded bg-[#F5C563]/15 px-2 py-0.5 font-mono text-xs font-extrabold text-[#F5C563]">
+                  <GameIcon name="trophy-cup" className="h-3.5 w-3.5 text-[#F5C563]" />
+                  <span>Kỷ lục: {user?.coordBest60s ?? 0}</span>
                 </span>
               </div>
 
@@ -658,9 +655,9 @@ export const VisionAndEndgameSection: React.FC = () => {
 
               {coordFinished && (
                 <div className="rounded-xl border border-[#81B64C]/60 bg-[#81B64C]/15 p-3 text-center space-y-1">
-                  <div className="inline-flex items-center gap-1 text-sm font-black text-white">
-                    <Sparkles className="h-4 w-4 text-[#F5C563]" />
-                    Kết quả: {coordScore} ô chính xác!
+                  <div className="inline-flex items-center gap-1.5 text-sm font-black text-white">
+                    <GameIcon name="laurel-crown" className="h-5 w-5 text-[#F5C563]" />
+                    <span>Kết quả: {coordScore} ô chính xác!</span>
                   </div>
                   <p className="text-xs text-[#D4D2CE]">
                     Độ chính xác:{' '}

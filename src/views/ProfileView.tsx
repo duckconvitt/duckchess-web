@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Award, BookOpen, Check, CheckCircle2, Copy, Edit3, Flame, KeyRound, Loader2, LogOut, RefreshCw,
-  Search, Send, Shield, Swords, Target, Trophy, UserCheck, UserMinus, UserPlus, Users, X, Zap,
+  Check, CheckCircle2, Copy, Edit3, KeyRound, Loader2, LogOut, RefreshCw,
+  Search, Send, UserCheck, UserMinus, UserPlus, Users, X,
 } from 'lucide-react';
+import { GameIcon, SideColorChip, VietnamFlagBadge } from '@/components/GameIcon';
 import {
   apiFetchFriendsOverview, apiFetchMatchHistory, apiRespondFriendRequest,
   apiSearchUsersForFriend, apiSendFriendRequest,
@@ -356,7 +357,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) =>
             <div className="min-w-0 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-xl sm:text-2xl font-extrabold text-white">{user.displayName}</h1>
-                <span title="Việt Nam" className="text-base">🇻🇳</span>
+                <VietnamFlagBadge />
                 <span className="inline-flex items-center gap-1 rounded border border-[#81B64C]/40 bg-[#81B64C]/15 px-2 py-0.5 text-[11px] font-bold text-[#9fd367]">Kỳ thủ DuckChess</span>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs text-[#A7A6A2]">
@@ -529,17 +530,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) =>
           <div className="space-y-5 lg:col-span-8">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               <div className="rounded-xl border border-[#3B3936] bg-[#262421] p-3.5">
-                <div className="flex items-center gap-2 text-xs font-semibold text-[#A7A6A2]"><Trophy className="h-4 w-4 text-[#81B64C]" /> Elo Hiện Tại</div>
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#A7A6A2]"><GameIcon name="trophy-cup" className="h-4 w-4 text-[#81B64C]" /> Elo Hiện Tại</div>
                 <p className="mt-1 text-2xl font-black text-white">{user.eloRating}</p>
                 <p className="text-[11px] font-semibold text-[#81B64C]">{tierInfo.labelVi}</p>
               </div>
               <div className="rounded-xl border border-[#3B3936] bg-[#262421] p-3.5">
-                <div className="flex items-center gap-2 text-xs font-semibold text-[#A7A6A2]"><Flame className="h-4 w-4 text-[#FFA459]" /> Chuỗi & Kinh Nghiệm</div>
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#A7A6A2]"><GameIcon name="flame" className="h-4 w-4 text-[#FFA459]" /> Chuỗi & Kinh Nghiệm</div>
                 <p className="mt-1 text-xl font-black text-white">{user.streak} ngày · <span className="text-[#F5C563]">{user.xp} XP</span></p>
                 <p className="text-[11px] text-[#A7A6A2]">Hạng: {user.tier.toUpperCase()}</p>
               </div>
               <div className="col-span-2 sm:col-span-1 rounded-xl border border-[#3B3936] bg-[#262421] p-3.5">
-                <div className="flex items-center gap-2 text-xs font-semibold text-[#A7A6A2]"><BookOpen className="h-4 w-4 text-[#56B4E9]" /> Bài Học & Tỉ Lệ Thắng</div>
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#A7A6A2]"><GameIcon name="open-book" className="h-4 w-4 text-[#56B4E9]" /> Bài Học & Tỉ Lệ Thắng</div>
                 <p className="mt-1 text-xl font-black text-white">{user.completedLessonIds.length} <span className="text-sm text-[#A7A6A2]">/ 56 bài</span></p>
                 <p className="text-[11px] font-semibold text-[#D4D3CF]"><span className="text-[#81B64C]">{wins}T</span> / {draws}H / <span className="text-[#FA412D]">{losses}B</span> ({winRate}%)</p>
               </div>
@@ -550,7 +551,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) =>
               <div className="rounded-xl border border-[#3B3936] bg-[#262421] p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#F5C563]">
-                    <Zap className="h-4 w-4 text-[#F5C563]" /> Kỷ Lục Phòng Tập
+                    <GameIcon name="power-lightning" className="h-4 w-4 text-[#F5C563]" /> Kỷ Lục Phòng Tập
                   </div>
                   <span className="font-mono text-[11px] font-bold text-[#A7A6A2]">
                     {(user.masteredOpeningIds ?? []).length}/8 Khai cuộc · {(user.completedEndgameIds ?? []).length}/6 Tàn cuộc
@@ -562,7 +563,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) =>
                     <p className="mt-0.5 font-mono text-lg font-black text-white">{user.puzzleBestBlitz ?? 0}</p>
                   </div>
                   <div className="rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
-                    <p className="text-[10px] font-bold text-[#A7A6A2]">Sinh Tồn 3❤️</p>
+                    <p className="inline-flex items-center justify-center text-[10px] font-bold text-[#A7A6A2]">
+                      Sinh Tồn 3
+                      <GameIcon name="hearts" className="inline h-3 w-3 text-[#FA412D] ml-0.5" />
+                    </p>
                     <p className="mt-0.5 font-mono text-lg font-black text-white">{user.puzzleBestSurvival ?? 0}</p>
                   </div>
                   <div className="rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
@@ -575,7 +579,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) =>
               <div className="rounded-xl border border-[#3B3936] bg-[#262421] p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#9fd367]">
-                    <Target className="h-4 w-4 text-[#81B64C]" /> Nhiệm Vụ Hôm Nay
+                    <GameIcon name="bullseye" className="h-4 w-4 text-[#81B64C]" /> Nhiệm Vụ Hôm Nay
                   </div>
                   <span className="font-mono text-[11px] font-bold text-[#81B64C]">
                     {dailyQuestsList.filter((q) => q.current >= q.target).length}/3 hoàn tất
@@ -623,7 +627,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) =>
                 </div>
               ) : matches.length === 0 ? (
                 <div className="space-y-2 px-6 py-10 text-center">
-                  <Swords className="mx-auto h-8 w-8 text-[#81B64C]" />
+                  <GameIcon name="crossed-swords" className="mx-auto h-8 w-8 text-[#81B64C]" />
                   <p className="text-sm font-bold text-white">Chưa có ván đấu nào được ghi nhận</p>
                   <p className="text-xs text-[#A7A6A2]">Hãy vào mục <strong>Luyện Đấu Bot</strong> hoặc <strong>Bác Sĩ Cờ (Phân tích PGN)</strong> để hoàn thành ván cờ đầu tiên và xem lại đánh giá độ chính xác tại đây!</p>
                 </div>
@@ -642,11 +646,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) =>
                         return (
                           <tr key={m.id} className="transition hover:bg-[#2C2A27]">
                             <td className="whitespace-nowrap px-4 py-3 font-semibold text-[#D4D3CF]">
-                              <div className="flex items-center gap-2">{m.mode === 'boss' ? <Shield className="h-4 w-4 text-[#F5C563]" /> : m.mode === 'review' ? <Award className="h-4 w-4 text-[#56B4E9]" /> : <Swords className="h-4 w-4 text-[#81B64C]" />}<span>{modeVi}</span></div>
+                              <div className="flex items-center gap-2">{m.mode === 'boss' ? <GameIcon name="crowned-skull" className="h-4 w-4 text-[#F5C563]" /> : m.mode === 'review' ? <GameIcon name="magnifying-glass" className="h-4 w-4 text-[#56B4E9]" /> : <GameIcon name="crossed-swords" className="h-4 w-4 text-[#81B64C]" />}<span>{modeVi}</span></div>
                             </td>
                             <td className="px-3 py-3 space-y-1">
-                              <div className="flex items-center gap-2"><span className="h-3 w-3 shrink-0 rounded-[3px] border border-[#3B3936] bg-[#EEEED2]" /><span className="font-bold text-white">{m.whiteName}</span>{m.whiteElo != null && <span className="text-[#A7A6A2]">({m.whiteElo})</span>}</div>
-                              <div className="flex items-center gap-2"><span className="h-3 w-3 shrink-0 rounded-[3px] border border-[#8E8C88] bg-[#3C3A37]" /><span className="font-bold text-white">{m.blackName}</span>{m.blackElo != null && <span className="text-[#A7A6A2]">({m.blackElo})</span>}</div>
+                              <div className="flex items-center gap-2"><SideColorChip side="w" /><span className="font-bold text-white">{m.whiteName}</span>{m.whiteElo != null && <span className="text-[#A7A6A2]">({m.whiteElo})</span>}</div>
+                              <div className="flex items-center gap-2"><SideColorChip side="b" /><span className="font-bold text-white">{m.blackName}</span>{m.blackElo != null && <span className="text-[#A7A6A2]">({m.blackElo})</span>}</div>
                             </td>
                             <td className="px-3 py-3">
                               <div className="flex items-center justify-center gap-2">

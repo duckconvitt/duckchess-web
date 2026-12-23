@@ -2,22 +2,18 @@ import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   ExternalLink,
-  Flame,
   Gauge,
   KeyRound,
   Lock,
   Mic2,
   Palette,
-  PenLine,
   Play,
-  Settings,
   Smartphone,
-  Sparkles,
   Square,
-  Swords,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { GameIcon } from '@/components/GameIcon';
 import { BOARD_THEMES, buildMahiruFeedbackFormUrl } from '@/shared/constants';
 import type { BoardThemeId, VoiceGender } from '@/shared/types';
 import { useApp } from '@/state/AppContext';
@@ -256,7 +252,7 @@ export const SettingsView: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#383531] bg-[#24221F] px-5 py-4 shadow-lg">
         <div className="flex items-center gap-3.5">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#81B64C]/15 text-[#9FD367] ring-1 ring-[#81B64C]/30">
-            <Settings className="h-6 w-6" />
+            <GameIcon name="cog" className="h-6 w-6" />
           </div>
           <div>
             <h1 className="text-lg sm:text-xl font-black tracking-tight text-white">
@@ -336,7 +332,7 @@ export const SettingsView: React.FC = () => {
                   <div className="flex-1 space-y-2.5 text-center sm:text-left">
                     <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                       <span className="inline-flex items-center gap-1 rounded-full bg-[#EF4444]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#FCA5A5] ring-1 ring-[#EF4444]/40">
-                        <Swords className="h-3 w-3" />
+                        <GameIcon name="crossed-swords" className="h-3 w-3" />
                         Nội bộ riêng tư • 24/7
                       </span>
                       {voiceGender === 'aatrox' && (
@@ -432,7 +428,7 @@ export const SettingsView: React.FC = () => {
                   <div className="flex-1 space-y-2.5 text-center sm:text-left">
                     <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                       <span className="inline-flex items-center gap-1 rounded-full bg-[#FF9F43]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#FFC078] ring-1 ring-[#FF9F43]/40">
-                        <Flame className="h-3 w-3" />
+                        <GameIcon name="flame" className="h-3 w-3" />
                         Nội bộ riêng tư • 24/7
                       </span>
                       {voiceGender === 'dopamine' && (
@@ -528,7 +524,7 @@ export const SettingsView: React.FC = () => {
                   <div className="flex-1 space-y-2.5 text-center sm:text-left">
                     <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                       <span className="inline-flex items-center gap-1 rounded-full bg-[#E5B869]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#F5D28B] ring-1 ring-[#E5B869]/40">
-                        <Sparkles className="h-3 w-3" />
+                        <GameIcon name="sparkles" className="h-3 w-3" />
                         Nội bộ riêng tư • 24/7
                       </span>
                       {voiceGender === 'mahiru' && (
@@ -735,7 +731,7 @@ export const SettingsView: React.FC = () => {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 font-extrabold text-[#F0C77B] transition hover:text-[#FFE3A8] hover:underline"
                   >
-                    <PenLine className="h-3.5 w-3.5" />
+                    <GameIcon name="quill-ink" className="h-3.5 w-3.5" />
                     <span>Viết đánh giá tặng Voice Mahiru</span>
                     <ExternalLink className="h-3 w-3" />
                   </a>
@@ -950,7 +946,7 @@ export const SettingsView: React.FC = () => {
         <section className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg space-y-3.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Swords className="h-4 w-4 text-[#81B64C]" />
+              <GameIcon name="crossed-swords" className="h-4 w-4 text-[#81B64C]" />
               <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
                 4. Âm Thanh Quân Cờ & Hiệu Ứng Bàn Cờ
               </h2>
@@ -1036,6 +1032,10 @@ export const SettingsView: React.FC = () => {
           </div>
         </section>
       </div>
+
+      <p className="pt-1 text-center text-[11px] text-[#787570]">
+        Biểu tượng trò chơi: Game-Icons.net (CC BY 3.0)
+      </p>
     </div>
   );
 };

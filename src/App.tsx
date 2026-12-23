@@ -3,17 +3,13 @@ import {
   CheckCircle2,
   ChevronRight,
   ExternalLink,
-  Flame,
   Loader2,
   LogOut,
   Palette,
-  PenLine,
-  Settings,
-  Sparkles,
-  Target,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { GameIcon, type GameIconName } from './components/GameIcon';
 import { BOARD_THEMES, buildMahiruFeedbackFormUrl } from './shared/constants';
 import type {
   AppTab,
@@ -149,29 +145,34 @@ export function App() {
     return <AuthView />;
   }
 
-  const navItems = [
+  const navItems: Array<{
+    id: 'learn' | 'sparring' | 'practice' | 'doctor';
+    label: string;
+    iconName: GameIconName;
+    accentColor: string;
+  }> = [
     {
-      id: 'learn' as const,
+      id: 'learn',
       label: 'Học Vượt Ải',
-      iconSrc: '/assets/icons/hoc.png',
+      iconName: 'graduate-cap',
       accentColor: '#56B4E9',
     },
     {
-      id: 'sparring' as const,
+      id: 'sparring',
       label: 'Đấu Bot',
-      iconSrc: '/assets/icons/bot.png',
+      iconName: 'robot-antennas',
       accentColor: '#81B64C',
     },
     {
-      id: 'practice' as const,
+      id: 'practice',
       label: 'Luyện Tập',
-      iconSrc: '/assets/icons/luyentap.png',
+      iconName: 'chess-knight',
       accentColor: '#A855F7',
     },
     {
-      id: 'doctor' as const,
+      id: 'doctor',
       label: 'Phân Tích Ván',
-      iconSrc: '/assets/icons/phantich.png',
+      iconName: 'magnifying-glass',
       accentColor: '#E58F2A',
     },
   ];
@@ -215,7 +216,7 @@ export function App() {
             </div>
           </button>
 
-          {/* 4 Main Nav Items with Custom Transparent 3D PNG Icons */}
+          {/* 4 Main Nav Items with Cohesive Game-Icons.net Vector Badges */}
           <nav className="space-y-1">
             {navItems.map((tab) => {
               const isActive = activeTab === tab.id;
@@ -225,22 +226,25 @@ export function App() {
                   type="button"
                   data-testid={`nav-tab-${tab.id}`}
                   onClick={() => switchTab(tab.id)}
-                  className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-[14px] font-bold transition ${
+                  className={`group flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-[14px] font-bold transition ${
                     isActive
-                      ? 'bg-[#2A2825] text-white shadow-inner ring-1 ring-white/5'
+                      ? 'bg-[#2A2825] text-white shadow-inner ring-1 ring-white/10'
                       : 'text-[#A7A6A2] hover:bg-[#22201D] hover:text-white'
                   }`}
                 >
                   <span
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition"
                     style={{
-                      backgroundColor: isActive ? `${tab.accentColor}24` : 'rgba(255,255,255,0.03)',
+                      backgroundColor: isActive ? `${tab.accentColor}22` : 'rgba(255,255,255,0.03)',
+                      borderColor: isActive ? `${tab.accentColor}55` : 'rgba(255,255,255,0.05)',
+                      color: isActive ? tab.accentColor : '#C7C3BC',
+                      boxShadow: isActive ? `0 0 12px ${tab.accentColor}2E` : undefined,
                     }}
                   >
-                    <img
-                      src={tab.iconSrc}
-                      alt={tab.label}
-                      className="h-8 w-8 object-contain drop-shadow-sm"
+                    <GameIcon
+                      name={tab.iconName}
+                      className="h-5 w-5 transition-transform duration-150 group-hover:scale-105"
+                      style={!isActive ? { color: tab.accentColor, opacity: 0.85 } : undefined}
                     />
                   </span>
                   <span className="truncate">{tab.label}</span>
@@ -253,23 +257,30 @@ export function App() {
               type="button"
               data-testid="nav-tab-settings"
               onClick={() => switchTab('settings')}
-              className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-[14px] font-bold transition ${
+              className={`group flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-[14px] font-bold transition ${
                 isSettingsActive
-                  ? 'bg-[#2A2825] text-white shadow-inner ring-1 ring-white/5'
+                  ? 'bg-[#2A2825] text-white shadow-inner ring-1 ring-white/10'
                   : 'text-[#A7A6A2] hover:bg-[#22201D] hover:text-white'
               }`}
             >
               <span
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition"
                 style={{
                   backgroundColor: isSettingsActive
                     ? 'rgba(229,184,105,0.18)'
                     : 'rgba(255,255,255,0.03)',
+                  borderColor: isSettingsActive
+                    ? 'rgba(229,184,105,0.45)'
+                    : 'rgba(255,255,255,0.05)',
+                  boxShadow: isSettingsActive ? '0 0 12px rgba(229,184,105,0.22)' : undefined,
                 }}
               >
-                <Settings
+                <GameIcon
+                  name="cog"
                   className={`h-5 w-5 transition-transform duration-300 ${
-                    isSettingsActive ? 'rotate-45 text-[#E5B869]' : 'text-[#CFCBC4]'
+                    isSettingsActive
+                      ? 'rotate-45 text-[#E5B869]'
+                      : 'text-[#CFCBC4] group-hover:text-[#E5B869]'
                   }`}
                 />
               </span>
@@ -301,8 +312,8 @@ export function App() {
             className="w-full rounded-xl border border-[#2A2825] bg-[#1F1D1B] p-2.5 text-left transition hover:border-[#3E3B37]"
           >
             <div className="mb-1.5 flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider">
-              <span className="inline-flex items-center gap-1 text-[#9fd367]">
-                <Target className="h-3 w-3 text-[#81B64C]" />
+              <span className="inline-flex items-center gap-1.5 text-[#9fd367]">
+                <GameIcon name="bullseye" className="h-3.5 w-3.5 text-[#81B64C]" />
                 Nhiệm Vụ Ngày
               </span>
               <span className="font-mono text-[#F5C563]">{completedQuestsCount}/3</span>
@@ -398,14 +409,14 @@ export function App() {
             className="group flex w-full items-center gap-2.5 rounded-xl border border-[#E5B869]/40 bg-gradient-to-r from-[#2A2318] via-[#221D16] to-[#1C1A16] px-2.5 py-2 text-left shadow-sm transition hover:border-[#E5B869]/85 hover:from-[#352C1D] hover:to-[#252019]"
           >
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#E5B869]/20 text-[#F5CE7E] ring-1 ring-[#E5B869]/35 transition group-hover:bg-[#E5B869]/30 group-hover:text-[#FFE3A8]">
-              <PenLine className="h-4 w-4" />
+              <GameIcon name="quill-ink" className="h-4 w-4" />
             </span>
             <div className="min-w-0 flex-1">
               <div className="truncate text-[11.5px] font-extrabold leading-tight text-[#F8E2AF] group-hover:text-white">
                 Viết đánh giá
               </div>
               <div className="truncate text-[10.5px] font-bold text-[#E5B869]">
-                {isMahiruUnlocked ? '✓ Đã nhận Mahiru' : 'Tặng Voice Mahiru'}
+                {isMahiruUnlocked ? 'Đã nhận Mahiru' : 'Tặng Voice Mahiru'}
               </div>
             </div>
             <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#A89F8D] transition group-hover:translate-x-0.5 group-hover:text-[#F5CE7E]" />
@@ -452,11 +463,11 @@ export function App() {
 
             <div className="mt-2 flex items-center justify-between border-t border-[#2C2A27] pt-1.5 font-mono text-[10px]">
               <span className="font-bold text-[#F5C563]">{user.eloRating} Elo</span>
-              <span className="inline-flex items-center gap-0.5 text-[#FFA459]">
-                <Flame className="h-3 w-3" /> {user.streak}
+              <span className="inline-flex items-center gap-1 text-[#FFA459]">
+                <GameIcon name="flame" className="h-3 w-3" /> {user.streak}
               </span>
-              <span className="inline-flex items-center gap-0.5 text-[#81B64C]">
-                <Sparkles className="h-3 w-3" /> {user.xp}
+              <span className="inline-flex items-center gap-1 text-[#81B64C]">
+                <GameIcon name="emerald" className="h-3 w-3" /> {user.xp}
               </span>
             </div>
 
@@ -527,12 +538,9 @@ export function App() {
                       ? 'bg-[#2A2825] ring-1 ring-white/15 shadow-inner'
                       : 'opacity-80 hover:bg-[#22201D] hover:opacity-100'
                   }`}
+                  style={{ color: tab.accentColor }}
                 >
-                  <img
-                    src={tab.iconSrc}
-                    alt={tab.label}
-                    className="h-7 w-7 object-contain drop-shadow-sm"
-                  />
+                  <GameIcon name={tab.iconName} className="h-5 w-5" />
                 </button>
               );
             })}
@@ -545,7 +553,7 @@ export function App() {
               title="Viết đánh giá tặng Voice Mahiru"
               className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#E5B869]/35 bg-[#2A2318] text-[#F5CE7E] transition hover:border-[#E5B869]/75 hover:text-white"
             >
-              <PenLine className="h-4 w-4" />
+              <GameIcon name="quill-ink" className="h-4 w-4" />
             </a>
 
             <button
@@ -559,7 +567,7 @@ export function App() {
                   : 'text-[#CFCBC4] opacity-85 hover:bg-[#22201D] hover:opacity-100'
               }`}
             >
-              <Settings className="h-5 w-5" />
+              <GameIcon name="cog" className="h-5 w-5" />
             </button>
 
             <button
@@ -595,7 +603,7 @@ export function App() {
             data-testid="review-reward-toast"
             className="fixed right-4 top-4 z-50 flex max-w-md items-start gap-3 rounded-2xl border border-[#E5B869]/70 bg-[#221D15]/95 px-4 py-3 text-xs text-[#FDF1D6] shadow-2xl backdrop-blur"
           >
-            <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-[#F5CE7E]" />
+            <GameIcon name="sparkles" className="mt-0.5 h-5 w-5 shrink-0 text-[#F5CE7E]" />
             <div className="min-w-0 flex-1 space-y-1">
               <div className="font-extrabold text-[#FFE3A8]">Quà Tặng Đánh Giá DuckChess</div>
               <p className="leading-relaxed text-[#E7DFCE]">{reviewRewardToast}</p>

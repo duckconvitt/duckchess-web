@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Eye, EyeOff, Loader2, LogIn, Sparkles, UserCheck, UserPlus, Zap } from 'lucide-react';
+import { AlertTriangle, Eye, EyeOff, Loader2, LogIn, UserCheck, UserPlus } from 'lucide-react';
 import { ChessPieceSvg } from '@/components/ChessPieces';
 import { EvalBar } from '@/components/EvalBar';
+import { GameIcon } from '@/components/GameIcon';
 import { InteractiveBoard } from '@/components/InteractiveBoard';
 import { LegalTermsModal } from '@/components/LegalTermsModal';
 import { useApp } from '@/state/AppContext';
@@ -246,7 +247,7 @@ export const AuthView: React.FC = () => {
                   </div>
                 </div>
                 <div className="flex items-start gap-2 rounded-lg border border-[#81B64C]/30 bg-[#81B64C]/10 px-3 py-2 text-[11px] leading-relaxed text-[#CFE5B9]">
-                  <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#81B64C]" />
+                  <GameIcon name="sparkles" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#81B64C]" />
                   <span>Tài khoản có mật khẩu giúp bạn <strong>đăng nhập xuyên suốt điện thoại &amp; máy tính</strong>, lưu trọn lịch sử đấu và kích hoạt mã giọng đọc nội bộ an toàn.</span>
                 </div>
                 <button type="submit" disabled={authLoading} className="btn-chess-primary w-full py-2.5">
@@ -277,7 +278,7 @@ export const AuthView: React.FC = () => {
 
             <div className="grid grid-cols-2 gap-2">
               <button type="button" disabled={authLoading} onClick={() => setShowQuickForm((v) => !v)} className="btn-chess-secondary py-2 text-xs">
-                <Zap className="h-3.5 w-3.5 text-[#F5C563]" /> Tạo nhanh chỉ cần Tên
+                <GameIcon name="power-lightning" className="h-3.5 w-3.5 text-[#F5C563]" /> Tạo nhanh chỉ cần Tên
               </button>
               <button type="button" disabled={authLoading} onClick={() => void handleGuestClick()} className="btn-chess-secondary py-2 text-xs">
                 <UserCheck className="h-3.5 w-3.5 text-[#81B64C]" /> Khách trải nghiệm

@@ -3,20 +3,17 @@ import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import {
   ArrowLeft,
   ArrowRight,
-  Award,
   BookOpen,
   CheckCircle2,
-  Compass,
   HelpCircle,
   ShieldAlert,
   SkipForward,
-  Sparkles,
-  Target,
   XCircle,
 } from 'lucide-react';
 import { ChessPieceSvg } from '@/components/ChessPieces';
 import { CoachDialogCard } from '@/components/CoachDialogCard';
 import { EvalBar } from '@/components/EvalBar';
+import { GameIcon } from '@/components/GameIcon';
 import { InteractiveBoard, type SolvedCelebration } from '@/components/InteractiveBoard';
 import { applyUciMove, getStepHintPieceSpeechVi } from '@/core/chess/boardUtils';
 import {
@@ -804,7 +801,7 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
 
           <div className="mb-7 text-center">
             <div className="inline-flex items-center gap-1.5 rounded-full border border-[#3B3936] bg-[#262421] px-3.5 py-1 text-xs font-bold text-[#F5C563]">
-              <Compass className="h-3.5 w-3.5 text-[#81B64C]" />
+              <GameIcon name="compass" className="h-3.5 w-3.5 text-[#81B64C]" />
               Định vị Elo Thích ứng · 10 thử thách đa chiều
             </div>
             <h1 className="mt-3 text-2xl font-extrabold text-white sm:text-3xl">
@@ -915,7 +912,7 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
           {/* Hero Elo & Confidence Badge */}
           <div className="text-center">
             <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#E58F2A]/20 text-[#F5C563]">
-              <Award className="h-8 w-8" />
+              <GameIcon name="laurel-crown" className="h-8 w-8 text-[#F5C563]" />
             </div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#81B64C]/20 px-3.5 py-1 text-xs font-bold text-[#9fd367]">
               Báo Cáo Chẩn Đoán Năng Lực Cờ Vua Đa Chiều
@@ -993,8 +990,9 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
             <div className="rounded-xl border border-[#81B64C]/40 bg-[#81B64C]/10 p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-extrabold text-[#9fd367]">
-                  💪 Điểm mạnh nổi bật
+                <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#9fd367]">
+                  <GameIcon name="biceps" className="h-4 w-4 text-[#81B64C]" />
+                  <span>Điểm mạnh nổi bật</span>
                 </span>
                 <span className="rounded bg-[#21201D] px-2 py-0.5 text-[11px] font-bold text-[#EBEBEB]">
                   {ELO_PILLAR_META[strongest].shortVi}
@@ -1007,8 +1005,9 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
 
             <div className="rounded-xl border border-[#E58F2A]/40 bg-[#E58F2A]/10 p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-extrabold text-[#F5C563]">
-                  🎯 Điểm cần bồi đắp
+                <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#F5C563]">
+                  <GameIcon name="target-arrows" className="h-4 w-4 text-[#F5C563]" />
+                  <span>Điểm cần bồi đắp</span>
                 </span>
                 <span className="rounded bg-[#21201D] px-2 py-0.5 text-[11px] font-bold text-[#EBEBEB]">
                   {ELO_PILLAR_META[weakest].shortVi}
@@ -1027,7 +1026,7 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
             {finalResult.actionPlanVi && finalResult.actionPlanVi.length > 0 && (
               <div className="mt-4 border-t border-[#302E2B] pt-3.5">
                 <div className="mb-2.5 flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#81B64C]">
-                  <Target className="h-3.5 w-3.5" />
+                  <GameIcon name="bullseye" className="h-3.5 w-3.5" />
                   Kế hoạch 3 bước đề xuất cho bạn
                 </div>
                 <div className="space-y-2">
@@ -1058,7 +1057,7 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
               }}
               className="btn-chess-primary w-full py-3.5 text-base"
             >
-              <Sparkles className="h-5 w-5" />
+              <GameIcon name="sparkles" className="h-5 w-5" />
               Vào Lộ Trình Học Phù Hợp Ngay
               <ArrowRight className="h-5 w-5" />
             </button>
@@ -1282,13 +1281,19 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
                   }`}
                 >
                   {hintLevel === 1 ? (
-                    <>
-                      💡 <strong>Gợi ý 1/2 (Hỗ trợ nhẹ):</strong> {activeHint1.speechVi}
-                    </>
+                    <span className="inline-flex items-start gap-1.5">
+                      <GameIcon name="light-bulb" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+                      <span>
+                        <strong>Gợi ý 1/2 (Hỗ trợ nhẹ):</strong> {activeHint1.speechVi}
+                      </span>
+                    </span>
                   ) : (
-                    <>
-                      🎯 <strong>Gợi ý 2/2 (Học bài — không cộng Elo):</strong> {activeFullHintVi}
-                    </>
+                    <span className="inline-flex items-start gap-1.5">
+                      <GameIcon name="target-arrows" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F5C563]" />
+                      <span>
+                        <strong>Gợi ý 2/2 (Học bài — không cộng Elo):</strong> {activeFullHintVi}
+                      </span>
+                    </span>
                   )}
                 </div>
               )}

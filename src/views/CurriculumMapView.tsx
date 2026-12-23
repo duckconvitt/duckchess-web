@@ -1,5 +1,6 @@
 import React from 'react';
 import { CheckCircle2, Clock, Lock, Play, Star } from 'lucide-react';
+import { StageBadgeIcon } from '@/components/GameIcon';
 import { CURRICULUM_STAGES } from '@/data/curriculum';
 import type { Lesson } from '@/shared/types';
 import { useApp } from '@/state/AppContext';
@@ -56,8 +57,8 @@ export const CurriculumMapView: React.FC<CurriculumMapViewProps> = ({
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-start gap-3">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#3B3936] bg-[#21201D] text-xl">
-                    {stage.badgeIcon}
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#3B3936] bg-[#21201D] text-[#9fd367]">
+                    <StageBadgeIcon badge={stage.badgeIcon} className="h-5 w-5 text-[#9fd367]" />
                   </div>
                   <div>
                     <div className="flex flex-wrap items-center gap-2">

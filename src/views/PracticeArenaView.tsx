@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BookOpen, Crown, Trophy, Zap } from 'lucide-react';
+import { GameIcon } from '@/components/GameIcon';
 import { useApp } from '@/state/AppContext';
 import { OpeningExplorerSection } from './practice/OpeningExplorerSection';
 import { TacticalRushSection } from './practice/TacticalRushSection';
@@ -24,26 +24,31 @@ export const PracticeArenaView: React.FC<PracticeArenaViewProps> = ({
   const tabs: Array<{
     id: PracticePillarTab;
     labelVi: string;
-    badgeVi: string;
+    badge: React.ReactNode;
     icon: React.ReactNode;
   }> = [
     {
       id: 'tactics',
       labelVi: 'Đấu Trường Chiến Thuật',
-      badgeVi: `PB ⚡${user?.puzzleBestBlitz ?? 0}`,
-      icon: <Zap className="h-4 w-4 text-[#F5C563]" />,
+      badge: (
+        <>
+          <GameIcon name="power-lightning" className="h-3 w-3 text-[#F5C563]" />
+          <span>PB {user?.puzzleBestBlitz ?? 0}</span>
+        </>
+      ),
+      icon: <GameIcon name="power-lightning" className="h-4 w-4 text-[#F5C563]" />,
     },
     {
       id: 'openings',
       labelVi: 'Sổ Tay Khai Cuộc & Bẫy',
-      badgeVi: `${(user?.masteredOpeningIds ?? []).length}/8 thuộc`,
-      icon: <BookOpen className="h-4 w-4 text-[#81B64C]" />,
+      badge: `${(user?.masteredOpeningIds ?? []).length}/8 thuộc`,
+      icon: <GameIcon name="open-book" className="h-4 w-4 text-[#81B64C]" />,
     },
     {
       id: 'skills',
       labelVi: 'Tàn Cuộc & Tọa Độ 60s',
-      badgeVi: `${(user?.completedEndgameIds ?? []).length}/6 tàn cuộc`,
-      icon: <Crown className="h-4 w-4 text-[#38BDF8]" />,
+      badge: `${(user?.completedEndgameIds ?? []).length}/6 tàn cuộc`,
+      icon: <GameIcon name="crown" className="h-4 w-4 text-[#38BDF8]" />,
     },
   ];
 
@@ -68,8 +73,8 @@ export const PracticeArenaView: React.FC<PracticeArenaViewProps> = ({
               >
                 {tab.icon}
                 <span>{tab.labelVi}</span>
-                <span className="rounded bg-[#181715] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#D4D2CE]">
-                  {tab.badgeVi}
+                <span className="inline-flex items-center gap-1 rounded bg-[#181715] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#D4D2CE]">
+                  {tab.badge}
                 </span>
               </button>
             );
@@ -77,7 +82,7 @@ export const PracticeArenaView: React.FC<PracticeArenaViewProps> = ({
         </div>
 
         <div className="hidden xl:inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#A7A6A2]">
-          <Trophy className="h-3.5 w-3.5 text-[#F5C563]" />
+          <GameIcon name="trophy-cup" className="h-4 w-4 text-[#F5C563]" />
           <span>Rèn phản xạ chiến thuật, thuộc khai cuộc & chinh phục tàn cuộc chuẩn</span>
         </div>
       </div>

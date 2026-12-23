@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { GameIcon } from '@/components/GameIcon';
 
 export interface AdventureMapNode {
   id: string;
@@ -1655,7 +1656,7 @@ export const IsometricAdventureMap: React.FC<IsometricAdventureMapProps> = (prop
                       >
                         {isCompleted
                           ? `✓ Thắng Bot ${node.bossElo ?? ''}`
-                          : `⚔️ Bot ${node.bossElo ?? ''}`}
+                          : `Bot ${node.bossElo ?? ''}`}
                       </text>
                     </g>
                   )}
@@ -1826,15 +1827,22 @@ export const IsometricAdventureMap: React.FC<IsometricAdventureMapProps> = (prop
               {hoveredNode.titleVi}
             </div>
             <div className="mt-0.5 text-[10px] font-semibold text-[#C8C6C2]">
-              {hoveredNode.completed
-                ? 'Đã hoàn thành ✓'
-                : hoveredNode.sequenceLocked || !hoveredNode.unlocked
-                  ? hoveredNode.prerequisiteIndex
-                    ? `Hoàn thành Ải #${hoveredNode.prerequisiteIndex} trước để mở 🔒`
-                    : 'Hoàn thành ải trước để mở khóa 🔒'
-                  : hoveredNode.kind === 'boss'
-                    ? `Thách đấu Bot ${hoveredNode.bossElo ?? ''} Elo`
-                    : `Ải #${hoveredNode.index} • Nhấn để vào bài`}
+              {hoveredNode.completed ? (
+                'Đã hoàn thành ✓'
+              ) : hoveredNode.sequenceLocked || !hoveredNode.unlocked ? (
+                <span className="inline-flex items-center justify-center">
+                  <span>
+                    {hoveredNode.prerequisiteIndex
+                      ? `Hoàn thành Ải #${hoveredNode.prerequisiteIndex} trước để mở`
+                      : 'Hoàn thành ải trước để mở khóa'}
+                  </span>
+                  <GameIcon name="padlock" className="inline h-3 w-3 ml-1 text-[#F5C563]" />
+                </span>
+              ) : hoveredNode.kind === 'boss' ? (
+                `Thách đấu Bot ${hoveredNode.bossElo ?? ''} Elo`
+              ) : (
+                `Ải #${hoveredNode.index} • Nhấn để vào bài`
+              )}
             </div>
           </div>
         )}

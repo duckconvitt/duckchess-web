@@ -2,22 +2,17 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import {
   ArrowLeft,
-  BookOpen,
   ChevronRight,
   Clock,
-  Crown,
-  Flame,
   HelpCircle,
   List,
   Lock,
   RotateCcw,
   Search,
-  Sparkles,
-  Swords,
-  Trophy,
   Undo2,
 } from 'lucide-react';
 import { EvalBar } from '@/components/EvalBar';
+import { GameIcon, StageBadgeIcon } from '@/components/GameIcon';
 import { HumanCoachHeader } from '@/components/HumanCoachHeader';
 import {
   InteractiveBoard,
@@ -370,7 +365,6 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
     playMoveSound('success');
     setBossFinished('win');
     setLevelCompleteBanner({
-      badgeNumber: '🏆',
       titleVi: `Thắng Giờ ${stage.boss.nameVi}!`,
       subtitleVi: `+${stage.boss.xpReward} XP · Mở khóa Chặng sau`,
       xpGain: stage.boss.xpReward,
@@ -870,7 +864,6 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
         labelVi: 'Hạ Gục Boss!',
       });
       setLevelCompleteBanner({
-        badgeNumber: '🏆',
         titleVi: `Hạ Gục ${stage.boss.nameVi}!`,
         subtitleVi: `+${stage.boss.xpReward} XP · +30 Elo`,
         xpGain: stage.boss.xpReward,
@@ -1148,7 +1141,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                 <ArrowLeft className="h-4 w-4" />
               </button>
             )}
-            <span className="text-lg shrink-0">{stage.badgeIcon}</span>
+            <StageBadgeIcon badge={stage.badgeIcon} className="h-5 w-5 shrink-0 text-[#F5C563]" />
             <div className="min-w-0">
               <div className="truncate text-[15px] font-extrabold text-white leading-tight">
                 {mode === 'boss'
@@ -1158,15 +1151,21 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                     : stage.titleVi}
               </div>
               <div className="text-[11px] font-bold text-white/80">
-                {mode === 'boss'
-                  ? `Thực chiến Tốt nghiệp · ${stage.boss.elo} Elo · ⏱ ${bossClockSpec.shortLabelVi}`
-                  : `${stage.eloRangeLabel} · ${totalCompletedNodes}/${allNodes.length} ải toàn khóa`}
+                {mode === 'boss' ? (
+                  <span className="inline-flex flex-wrap items-center gap-1">
+                    <span>Thực chiến Tốt nghiệp · {stage.boss.elo} Elo ·</span>
+                    <GameIcon name="stopwatch" className="h-3 w-3 text-[#F5C563]" />
+                    <span>{bossClockSpec.shortLabelVi}</span>
+                  </span>
+                ) : (
+                  `${stage.eloRangeLabel} · ${totalCompletedNodes}/${allNodes.length} ải toàn khóa`
+                )}
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0 rounded-lg bg-black/25 px-3 py-1.5 text-xs font-mono font-bold text-[#F5C563]">
-            <Sparkles className="h-3.5 w-3.5 text-[#F0B323]" />
+            <GameIcon name="sparkles" className="h-3.5 w-3.5 text-[#F0B323]" />
             {user?.xp ?? 0}
           </div>
         </div>
@@ -1245,7 +1244,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-white">{user?.xp ?? 0} XP</span>
                   <span className="inline-flex items-center gap-0.5 text-[#FFA459]">
-                    <Flame className="h-3.5 w-3.5" /> {user?.streak ?? 1}
+                    <GameIcon name="flame" className="h-3.5 w-3.5" /> {user?.streak ?? 1}
                   </span>
                 </div>
                 <span className="inline-flex items-center gap-1 font-mono text-[#A7A6A2]">
@@ -1265,7 +1264,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                 <div className="rounded-lg border border-[#3B3936] bg-[#21201D] p-3 space-y-2">
                   {activeLesson.sourceRef && (
                     <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#9fd367]">
-                      <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                      <GameIcon name="open-book" className="h-3.5 w-3.5 shrink-0" />
                       <span>Giáo trình: {activeLesson.sourceRef.replace(/^Giáo trình:?\s*/i, '')}</span>
                     </div>
                   )}
@@ -1293,21 +1292,27 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                   }`}
                 >
                   {hintLevel === 1 ? (
-                    <>
-                      💡 <strong>Gợi ý 1/2 (Chọn quân):</strong>{' '}
-                      {
-                        getStepHintPieceSpeechVi(
-                          activeStep.fen,
-                          activeStep.arrowUci ?? activeStep.expectedMovesUci[0],
-                          activeStep.hintPieceVi,
-                        ).speechVi
-                      }{' '}
-                      <span className="opacity-80">(Bấm &quot;Chỉ đường đi&quot; bên dưới nếu vẫn cần xem nước đi)</span>
-                    </>
+                    <span className="inline-flex items-start gap-1.5">
+                      <GameIcon name="light-bulb" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+                      <span>
+                        <strong>Gợi ý 1/2 (Chọn quân):</strong>{' '}
+                        {
+                          getStepHintPieceSpeechVi(
+                            activeStep.fen,
+                            activeStep.arrowUci ?? activeStep.expectedMovesUci[0],
+                            activeStep.hintPieceVi,
+                          ).speechVi
+                        }{' '}
+                        <span className="opacity-80">(Bấm &quot;Chỉ đường đi&quot; bên dưới nếu vẫn cần xem nước đi)</span>
+                      </span>
+                    </span>
                   ) : (
-                    <>
-                      🎯 <strong>Gợi ý 2/2 (Chỉ đường đi):</strong> {activeStep.hintVi}
-                    </>
+                    <span className="inline-flex items-start gap-1.5">
+                      <GameIcon name="target-arrows" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F5C563]" />
+                      <span>
+                        <strong>Gợi ý 2/2 (Chỉ đường đi):</strong> {activeStep.hintVi}
+                      </span>
+                    </span>
                   )}
                 </div>
               )}
@@ -1427,7 +1432,6 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                   playMoveSound('success');
                   setBossFinished('win');
                   setLevelCompleteBanner({
-                    badgeNumber: '🏆',
                     titleVi: `Bot ${stage.boss.elo} Xin Thua!`,
                     subtitleVi: `+${stage.boss.xpReward} XP · Mở khóa Chặng sau`,
                     xpGain: stage.boss.xpReward,
@@ -1441,7 +1445,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                 }}
                 className="btn-chess-primary mt-2.5 w-full py-2 text-xs"
               >
-                <Trophy className="h-4 w-4" />
+                <GameIcon name="trophy-cup" className="h-4 w-4" />
                 Hơn {(bossMaterialLeadCp / 100).toFixed(0)} điểm quân — Nhận Thắng & Qua Chặng!
               </button>
             )}
@@ -1454,15 +1458,26 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
 
             {bossFinished === 'loss' && (
               <div className="mt-2.5 rounded-lg border border-[#FA412D]/60 bg-[#FA412D]/15 p-2.5 text-center text-xs font-extrabold text-[#FF9B8E]">
-                {bossWhiteDisplayMs <= 0
-                  ? '⏰ Hết giờ thi đấu (5p + 1s)! Bấm "Đấu lại" bên dưới để phục thù Boss ngay.'
-                  : '⚔️ Boss đã giành chiến thắng ván này — bấm "Đấu lại" để thử lại nhé!'}
+                {bossWhiteDisplayMs <= 0 ? (
+                  <span className="inline-flex items-center justify-center gap-1.5">
+                    <GameIcon name="stopwatch" className="h-3.5 w-3.5 shrink-0" />
+                    <span>Hết giờ thi đấu (5p + 1s)! Bấm &quot;Đấu lại&quot; bên dưới để phục thù Boss ngay.</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center justify-center gap-1.5">
+                    <GameIcon name="crossed-swords" className="h-3.5 w-3.5 shrink-0" />
+                    <span>Boss đã giành chiến thắng ván này — bấm &quot;Đấu lại&quot; để thử lại nhé!</span>
+                  </span>
+                )}
               </div>
             )}
 
             {bossFinished === 'draw' && (
               <div className="mt-2.5 rounded-lg border border-[#E5B869]/50 bg-[#E5B869]/12 p-2.5 text-center text-xs font-extrabold text-[#F5C563]">
-                🤝 Ván đấu Hòa — bạn cần Chiến thắng trước Boss để mở khóa Chặng kế tiếp!
+                <span className="inline-flex items-center justify-center gap-1.5">
+                  <GameIcon name="shaking-hands" className="h-3.5 w-3.5 shrink-0" />
+                  <span>Ván đấu Hòa — bạn cần Chiến thắng trước Boss để mở khóa Chặng kế tiếp!</span>
+                </span>
               </div>
             )}
           </div>
@@ -1529,21 +1544,24 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="text-xl shrink-0">{s.badgeIcon}</span>
+                      <StageBadgeIcon badge={s.badgeIcon} className="h-5 w-5 shrink-0 text-[#9fd367]" />
                       <div className="min-w-0">
                         <div className="truncate text-xs font-extrabold text-white">{s.titleVi}</div>
-                        <div className="text-[11px] text-[#A7A6A2]">
-                          Ải {firstNum}–{lastLessonNum} + ⚔️ Bot {s.boss.elo} Elo ({resolveBossClockSpec(s.boss).shortLabelVi})
+                        <div className="flex flex-wrap items-center gap-1 text-[11px] text-[#A7A6A2]">
+                          <span>Ải {firstNum}–{lastLessonNum} +</span>
+                          <GameIcon name="crossed-swords" className="h-3 w-3 text-[#F5C563]" />
+                          <span>Bot {s.boss.elo} Elo ({resolveBossClockSpec(s.boss).shortLabelVi})</span>
                         </div>
                         {s.sourceRef && (
-                          <div className="truncate text-[10px] font-semibold text-[#81B64C]">
-                            📚 {s.sourceRef}
+                          <div className="flex items-center gap-1 truncate text-[10px] font-semibold text-[#81B64C]">
+                            <GameIcon name="book-cover" className="h-3 w-3 shrink-0 text-[#81B64C]" />
+                            <span className="truncate">{s.sourceRef}</span>
                           </div>
                         )}
                       </div>
                     </div>
                     {isBeat ? (
-                      <Crown className="h-4 w-4 shrink-0 text-[#F5C563]" />
+                      <GameIcon name="crown" className="h-4 w-4 shrink-0 text-[#F5C563]" />
                     ) : !isStageOpen ? (
                       <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#2B2926] px-2 py-1 text-[10px] font-bold text-[#A7A6A2]">
                         <Lock className="h-3 w-3" />
@@ -1569,7 +1587,10 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                     style={{ width: `${stagePct}%` }}
                   />
                 </div>
-                <span className="font-mono text-[#F5C563]">⚔️ {stage.boss.elo}</span>
+                <span className="inline-flex items-center gap-1 font-mono text-[#F5C563]">
+                  <GameIcon name="crowned-skull" className="h-3.5 w-3.5 text-[#F5C563]" />
+                  {stage.boss.elo}
+                </span>
               </div>
 
               <div className="flex items-center gap-2">
@@ -1613,7 +1634,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                 >
                   {selectedNode?.kind === 'boss' ? (
                     <>
-                      <Swords className="h-4 w-4" />
+                      <GameIcon name="crossed-swords" className="h-4 w-4" />
                       Đấu Boss {stage.boss.elo} Elo ({bossClockSpec.shortLabelVi})
                     </>
                   ) : lastSolvedGlobalIdx !== null ? (
@@ -1623,7 +1644,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                     </>
                   ) : (
                     <>
-                      <Sparkles className="h-4 w-4" />
+                      <GameIcon name="sparkles" className="h-4 w-4" />
                       Giải Ải {safeGlobalIdx + 1}
                     </>
                   )}

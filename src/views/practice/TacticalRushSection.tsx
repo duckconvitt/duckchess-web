@@ -2,20 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import {
   ArrowRight,
-  Flame,
-  Heart,
-  Lightbulb,
   Play,
   RotateCcw,
   SkipForward,
-  Sparkles,
-  Swords,
-  Target,
-  Timer,
-  Trophy,
-  Zap,
 } from 'lucide-react';
 import { CapturedMaterialStrip } from '@/components/CapturedMaterialStrip';
+import { GameIcon, type GameIconName, SideColorChip } from '@/components/GameIcon';
 import { HumanCoachHeader } from '@/components/HumanCoachHeader';
 import { InteractiveBoard, type SolvedCelebration } from '@/components/InteractiveBoard';
 import { applyUciMove, parseUciMove } from '@/core/chess/boardUtils';
@@ -428,9 +420,10 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
             {streak >= 2 && runStatus === 'active' && (
               <span
                 data-testid="puzzle-combo-badge"
-                className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#FF9F43] to-[#FA412D] px-2.5 py-0.5 font-mono text-[11px] font-black text-white shadow"
+                className="inline-flex items-center gap-1 rounded-full border border-[#FFA459]/45 bg-[#2A1C13] px-2.5 py-0.5 font-mono text-[11px] font-black text-white shadow"
               >
-                <Flame className="h-3 w-3 fill-current" /> x{streak}
+                <GameIcon name="flame" className="h-3.5 w-3.5 text-[#FFA459]" />
+                <span>x{streak}</span>
               </span>
             )}
             <CapturedMaterialStrip
@@ -455,10 +448,13 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
         />
 
         <div className="mt-1.5 flex w-full items-center justify-between pl-2 text-xs font-bold text-[#EBEBEB]">
-          <span>
-            Lượt đi:{' '}
-            <strong className="text-[#81B64C]">
-              {activePuzzle?.sideToMove === 'b' ? '⬛ Quân Đen đi' : '⬜ Quân Trắng đi'}
+          <span className="inline-flex items-center gap-1.5">
+            <span>Lượt đi:</span>
+            <strong className="inline-flex items-center gap-1.5 text-[#81B64C]">
+              <SideColorChip side={activePuzzle?.sideToMove === 'b' ? 'b' : 'w'} />
+              <span>
+                {activePuzzle?.sideToMove === 'b' ? 'Quân Đen đi' : 'Quân Trắng đi'}
+              </span>
             </strong>
           </span>
           {activePuzzle && (
@@ -471,9 +467,9 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                   playerColor: activePuzzle.sideToMove,
                 })
               }
-              className="inline-flex items-center gap-1 rounded border border-[#3B3936] bg-[#262421] px-2.5 py-1 text-[11px] font-bold text-[#D4D2CE] hover:border-[#81B64C] hover:text-white"
+              className="inline-flex items-center gap-1.5 rounded border border-[#3B3936] bg-[#262421] px-2.5 py-1 text-[11px] font-bold text-[#D4D2CE] hover:border-[#81B64C] hover:text-white"
             >
-              <Swords className="h-3 w-3 text-[#81B64C]" />
+              <GameIcon name="crossed-swords" className="h-3.5 w-3.5 text-[#81B64C]" />
               Đánh thế cờ này với Bot
             </button>
           )}
@@ -484,11 +480,20 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
       <div className="flex shrink-0 flex-col rounded-xl border border-[#3B3936] bg-[#262421] shadow-2xl chess-panel-height chess-side-panel lg:my-8 overflow-visible">
         <div className="flex items-center justify-between gap-2 rounded-t-xl border-b border-[#1E1D1A] bg-[#21201D] px-4 py-3">
           <div className="flex items-center gap-2 text-sm font-extrabold text-white">
-            <Zap className="h-4 w-4 text-[#F5C563]" />
-            Đấu Trường Chiến Thuật ({TACTICAL_PUZZLES.length} bài)
+            <GameIcon name="power-lightning" className="h-4 w-4 text-[#F5C563]" />
+            <span>Đấu Trường Chiến Thuật ({TACTICAL_PUZZLES.length} bài)</span>
           </div>
-          <span className="font-mono text-[11px] font-bold text-[#F5C563]">
-            PB: ⚡{user?.puzzleBestBlitz ?? 0} · ❤️{user?.puzzleBestSurvival ?? 0}
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-[#34322F] bg-[#181715] px-2 py-0.5 font-mono text-[11px] font-bold text-[#F5C563]">
+            <span>PB:</span>
+            <span className="inline-flex items-center gap-0.5">
+              <GameIcon name="power-lightning" className="h-3 w-3 text-[#F5C563]" />
+              {user?.puzzleBestBlitz ?? 0}
+            </span>
+            <span className="text-[#5C5954]">·</span>
+            <span className="inline-flex items-center gap-0.5 text-[#FF8A7A]">
+              <GameIcon name="hearts" className="h-3 w-3 text-[#FA412D]" />
+              {user?.puzzleBestSurvival ?? 0}
+            </span>
           </span>
         </div>
 
@@ -500,7 +505,7 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                 ? reviewingMissedOnly
                   ? `Ôn tập câu sai · Câu ${cursor + 1}/${queue.length}`
                   : `Câu ${cursor + 1} · ${activePuzzle?.motifLabelVi ?? 'Chiến thuật'}`
-                : 'Huấn luyện viên Chiến thuật'
+                : undefined
             }
             turnColor={activePuzzle?.sideToMove ?? 'w'}
             mood={
@@ -516,12 +521,27 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
 
         <div className="flex flex-1 flex-col gap-3 p-3.5 min-h-0 overflow-y-auto">
           {/* 3 Run Modes */}
-          <div className="grid grid-cols-3 gap-1.5 shrink-0">
+          <div className="flex items-stretch gap-1.5 shrink-0">
             {(
               [
-                { id: 'blitz_3m' as const, label: '⚡ Blitz 3 Phút' },
-                { id: 'survival_3' as const, label: '❤️ Sinh Tồn 3 Mạng' },
-                { id: 'themed' as const, label: '🎯 Theo Chủ Đề' },
+                {
+                  id: 'blitz_3m' as const,
+                  label: 'Blitz 3 Phút',
+                  icon: 'power-lightning' as GameIconName,
+                  iconClass: 'text-[#F5C563]',
+                },
+                {
+                  id: 'survival_3' as const,
+                  label: 'Sinh Tồn 3 Mạng',
+                  icon: 'hearts' as GameIconName,
+                  iconClass: 'text-[#FA412D]',
+                },
+                {
+                  id: 'themed' as const,
+                  label: 'Theo Chủ Đề',
+                  icon: 'bullseye' as GameIconName,
+                  iconClass: 'text-[#81B64C]',
+                },
               ]
             ).map((m) => (
               <button
@@ -537,13 +557,14 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                     setRunStatus('idle');
                   }
                 }}
-                className={`rounded-lg border py-2 text-[11px] font-extrabold transition ${
+                className={`flex-1 inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-2 text-[10.5px] font-extrabold whitespace-nowrap transition ${
                   mode === m.id
                     ? 'border-[#81B64C] bg-[#81B64C]/25 text-white shadow-sm'
                     : 'border-[#3B3936] bg-[#21201D] text-[#A7A6A2] hover:text-white'
                 }`}
               >
-                {m.label}
+                <GameIcon name={m.icon} className={`h-3.5 w-3.5 shrink-0 ${m.iconClass}`} />
+                <span>{m.label}</span>
               </button>
             ))}
           </div>
@@ -564,27 +585,26 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
               <div className="rounded-xl border border-[#3B3936] bg-[#21201D] p-2.5">
                 <div className="text-[10px] font-bold uppercase text-[#8E8C88]">Đồng hồ</div>
                 <div
-                  className={`mt-0.5 inline-flex items-center gap-1 font-mono text-xl font-black ${
+                  className={`mt-0.5 inline-flex items-center gap-1.5 font-mono text-xl font-black ${
                     secondsLeft <= 15 && runStatus === 'active'
                       ? 'animate-pulse text-[#FA412D]'
                       : 'text-white'
                   }`}
                 >
-                  <Timer className="h-4 w-4 text-[#F5C563]" />
+                  <GameIcon name="stopwatch" className="h-4 w-4 text-[#F5C563]" />
                   {formatSecMmSs(secondsLeft)}
                 </div>
               </div>
             ) : mode === 'survival_3' ? (
               <div className="rounded-xl border border-[#3B3936] bg-[#21201D] p-2.5">
                 <div className="text-[10px] font-bold uppercase text-[#8E8C88]">Mạng còn lại</div>
-                <div className="mt-1 flex items-center justify-center gap-1">
+                <div className="mt-1.5 flex items-center justify-center gap-1.5">
                   {[0, 1, 2].map((idx) => (
-                    <Heart
+                    <GameIcon
                       key={idx}
-                      className={`h-5 w-5 ${
-                        idx < livesLeft
-                          ? 'fill-[#FA412D] text-[#FA412D]'
-                          : 'text-[#4A4743]'
+                      name="hearts"
+                      className={`h-4 w-4 transition-colors ${
+                        idx < livesLeft ? 'text-[#FA412D]' : 'text-[#4A4743]'
                       }`}
                     />
                   ))}
@@ -658,7 +678,12 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
           {/* Idle / Finished / Active Contextual Panel */}
           {runStatus === 'idle' && (
             <div className="rounded-xl border border-[#3B3936] bg-[#21201D] p-4 text-center space-y-3">
-              <Trophy className="mx-auto h-8 w-8 text-[#F5C563]" />
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-[#F5C563]/35 bg-gradient-to-b from-[#352D1E] to-[#241F17] shadow-[0_6px_20px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(245,197,99,0.2)]">
+                <GameIcon
+                  name="trophy-cup"
+                  className="h-9 w-9 text-[#F5C563] drop-shadow-[0_2px_8px_rgba(245,197,99,0.35)]"
+                />
+              </div>
               <div className="space-y-1">
                 <h4 className="text-sm font-extrabold text-white">
                   {mode === 'blitz_3m'
@@ -690,7 +715,7 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
             >
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-sm font-black text-white">
-                  <Sparkles className="h-4 w-4 text-[#F5C563]" />
+                  <GameIcon name="laurel-crown" className="h-5 w-5 text-[#F5C563]" />
                   Tổng kết: {score} điểm · Combo x{bestStreakInRun}
                 </span>
                 <span className="rounded bg-[#81B64C]/25 px-2 py-0.5 font-mono text-xs font-extrabold text-[#B8E68B]">
@@ -703,9 +728,10 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                   type="button"
                   data-testid="retry-missed-puzzles-btn"
                   onClick={() => startRun('themed', 'all', missedPuzzles)}
-                  className="w-full rounded-lg border border-[#F5C563]/60 bg-[#2E2618] px-3 py-2 text-xs font-extrabold text-[#FFE29A] transition hover:border-[#F5C563] hover:text-white"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#F5C563]/60 bg-[#2E2618] px-3 py-2 text-xs font-extrabold text-[#FFE29A] transition hover:border-[#F5C563] hover:text-white"
                 >
-                  🔁 Giải lại ngay {missedPuzzles.length} câu vừa sai (có gợi ý 2 bước)
+                  <GameIcon name="anticlockwise-rotation" className="h-3.5 w-3.5 text-[#F5C563]" />
+                  <span>Giải lại ngay {missedPuzzles.length} câu vừa sai (có gợi ý 2 bước)</span>
                 </button>
               )}
 
@@ -751,7 +777,7 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                   }}
                   className="btn-chess-secondary w-full py-2 text-xs text-[#BAE6FD]"
                 >
-                  <Lightbulb className="h-3.5 w-3.5 text-[#F5C563]" />
+                  <GameIcon name="light-bulb" className="h-3.5 w-3.5 text-[#F5C563]" />
                   {hintLevel === 0
                     ? 'Gợi ý bước 1 (Khoanh quân cần đi)'
                     : 'Gợi ý bước 2 (Hiện mũi tên & lời giải)'}
@@ -772,8 +798,8 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
         </div>
 
         <div className="flex items-center justify-between gap-2 rounded-b-xl border-t border-[#1E1D1A] bg-[#21201D] px-4 py-2.5 text-[11px] text-[#8E8C88]">
-          <span className="inline-flex items-center gap-1">
-            <Target className="h-3.5 w-3.5 text-[#81B64C]" />
+          <span className="inline-flex items-center gap-1.5">
+            <GameIcon name="bullseye" className="h-3.5 w-3.5 text-[#81B64C]" />
             7 nhóm đòn chiến thuật chuẩn hóa tiếng Việt
           </span>
           {runStatus === 'active' && mode !== 'themed' && (

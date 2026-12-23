@@ -1,21 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import {
-  AlertTriangle,
-  BookOpen,
-  Brain,
   CheckCircle2,
   ChevronFirst,
   ChevronLast,
   ChevronLeft,
   ChevronRight,
-  Lightbulb,
   RotateCcw,
-  Sparkles,
-  Swords,
 } from 'lucide-react';
 import { CapturedMaterialStrip } from '@/components/CapturedMaterialStrip';
 import { EvalBar } from '@/components/EvalBar';
+import { GameIcon, SideColorChip } from '@/components/GameIcon';
 import { HumanCoachHeader } from '@/components/HumanCoachHeader';
 import { InteractiveBoard, type SolvedCelebration } from '@/components/InteractiveBoard';
 import { applyUciMove, parseUciMove } from '@/core/chess/boardUtils';
@@ -157,7 +152,7 @@ export const OpeningExplorerSection: React.FC<OpeningExplorerSectionProps> = ({
     items.push({
       fen: c.fen(),
       lastUci: activeOpening.trap.badMoveUci,
-      labelVi: `❌ Nước sai lầm thường gặp: ${activeOpening.trap.badMoveSan}`,
+      labelVi: `Nước sai lầm thường gặp: ${activeOpening.trap.badMoveSan}`,
       arrows: [
         ...(badParsed
           ? [
@@ -188,7 +183,7 @@ export const OpeningExplorerSection: React.FC<OpeningExplorerSectionProps> = ({
       items.push({
         fen: c.fen(),
         lastUci: refUci,
-        labelVi: `⚡ Đòn trừng phạt (${idx + 1}/${activeOpening.trap.refutationUcis.length}): ${
+        labelVi: `Đòn trừng phạt (${idx + 1}/${activeOpening.trap.refutationUcis.length}): ${
           activeOpening.trap.refutationSans[idx] ?? refUci
         }`,
         arrows: parsed
@@ -483,12 +478,13 @@ export const OpeningExplorerSection: React.FC<OpeningExplorerSectionProps> = ({
         </div>
 
         <div className="mt-1.5 flex w-full items-center justify-between pl-8 text-xs font-bold text-[#EBEBEB]">
-          <span className="text-[#A7A6A2]">
-            Dành cho bên:{' '}
-            <strong className="text-white">
-              {activeOpening.playerSide === 'w' ? 'Quân Trắng' : 'Quân Đen'}
-            </strong>{' '}
-            · {activeOpening.difficultyLabelVi}
+          <span className="inline-flex items-center gap-1.5 text-[#A7A6A2]">
+            <span>Dành cho bên:</span>
+            <strong className="inline-flex items-center gap-1 text-white">
+              <SideColorChip side={activeOpening.playerSide} />
+              <span>{activeOpening.playerSide === 'w' ? 'Quân Trắng' : 'Quân Đen'}</span>
+            </strong>
+            <span>· {activeOpening.difficultyLabelVi}</span>
           </span>
           <button
             type="button"
@@ -504,9 +500,9 @@ export const OpeningExplorerSection: React.FC<OpeningExplorerSectionProps> = ({
                 playerColor: activeOpening.playerSide,
               });
             }}
-            className="inline-flex items-center gap-1 rounded-md border border-[#81B64C]/60 bg-[#81B64C]/20 px-2.5 py-1 text-[11px] font-extrabold text-[#B8E68B] transition hover:bg-[#81B64C] hover:text-white"
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#81B64C]/60 bg-[#81B64C]/20 px-2.5 py-1 text-[11px] font-extrabold text-[#B8E68B] transition hover:bg-[#81B64C] hover:text-white"
           >
-            <Swords className="h-3.5 w-3.5" />
+            <GameIcon name="crossed-swords" className="h-3.5 w-3.5" />
             Đánh tiếp thế cờ này với Bot
           </button>
         </div>
@@ -516,7 +512,7 @@ export const OpeningExplorerSection: React.FC<OpeningExplorerSectionProps> = ({
       <div className="flex shrink-0 flex-col rounded-xl border border-[#3B3936] bg-[#262421] shadow-2xl chess-panel-height chess-side-panel lg:my-8 overflow-visible">
         <div className="flex items-center justify-between gap-2 rounded-t-xl border-b border-[#1E1D1A] bg-[#21201D] px-4 py-3">
           <div className="flex items-center gap-2 text-sm font-extrabold text-white">
-            <BookOpen className="h-4 w-4 text-[#F5C563]" />
+            <GameIcon name="open-book" className="h-4 w-4 text-[#F5C563]" />
             Sổ Tay Khai Cuộc Tương Tác
           </div>
           <span className="font-mono text-[11px] font-bold text-[#81B64C]">
@@ -551,22 +547,23 @@ export const OpeningExplorerSection: React.FC<OpeningExplorerSectionProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             {(
               [
-                { id: 'all', label: 'Tất cả (8)' },
-                { id: 'w', label: '⬜ Trắng (4)' },
-                { id: 'b', label: '⬛ Đen (4)' },
+                { id: 'all', label: 'Tất cả (8)', chipSide: null },
+                { id: 'w', label: 'Trắng (4)', chipSide: 'w' },
+                { id: 'b', label: 'Đen (4)', chipSide: 'b' },
               ] as const
             ).map((f) => (
               <button
                 key={f.id}
                 type="button"
                 onClick={() => setSideFilter(f.id)}
-                className={`flex-1 rounded-lg border px-2 py-1 text-[11px] font-extrabold transition ${
+                className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-extrabold transition ${
                   sideFilter === f.id
                     ? 'border-[#81B64C] bg-[#81B64C]/20 text-white'
                     : 'border-[#3B3936] bg-[#21201D] text-[#A7A6A2] hover:text-white'
                 }`}
               >
-                {f.label}
+                {f.chipSide && <SideColorChip side={f.chipSide} />}
+                <span>{f.label}</span>
               </button>
             ))}
           </div>
@@ -611,39 +608,39 @@ export const OpeningExplorerSection: React.FC<OpeningExplorerSectionProps> = ({
               type="button"
               data-testid="opening-mode-guided"
               onClick={() => selectOpening(activeOpening, 'guided')}
-              className={`flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[11px] font-extrabold transition ${
+              className={`flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-[11px] font-extrabold transition ${
                 subMode === 'guided'
                   ? 'border-[#81B64C] bg-[#81B64C]/25 text-white'
                   : 'border-[#3B3936] bg-[#21201D] text-[#A7A6A2] hover:text-white'
               }`}
             >
-              <BookOpen className="h-3.5 w-3.5 text-[#81B64C]" />
+              <GameIcon name="open-book" className="h-3.5 w-3.5 text-[#81B64C]" />
               Học Kế Hoạch
             </button>
             <button
               type="button"
               data-testid="opening-mode-trap"
               onClick={() => selectOpening(activeOpening, 'trap')}
-              className={`flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[11px] font-extrabold transition ${
+              className={`flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-[11px] font-extrabold transition ${
                 subMode === 'trap'
                   ? 'border-[#FA412D] bg-[#FA412D]/20 text-white'
                   : 'border-[#3B3936] bg-[#21201D] text-[#A7A6A2] hover:text-white'
               }`}
             >
-              <AlertTriangle className="h-3.5 w-3.5 text-[#FA412D]" />
+              <GameIcon name="wolf-trap" className="h-3.5 w-3.5 text-[#FA412D]" />
               Xem Cạm Bẫy
             </button>
             <button
               type="button"
               data-testid="opening-mode-drill"
               onClick={() => selectOpening(activeOpening, 'drill')}
-              className={`flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[11px] font-extrabold transition ${
+              className={`flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-[11px] font-extrabold transition ${
                 subMode === 'drill'
                   ? 'border-[#38BDF8] bg-[#38BDF8]/20 text-white'
                   : 'border-[#3B3936] bg-[#21201D] text-[#A7A6A2] hover:text-white'
               }`}
             >
-              <Brain className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <GameIcon name="chess-knight" className="h-3.5 w-3.5 text-[#38BDF8]" />
               Thi Thuộc Bài
             </button>
           </div>
@@ -693,7 +690,7 @@ export const OpeningExplorerSection: React.FC<OpeningExplorerSectionProps> = ({
           {subMode === 'trap' && (
             <div className="space-y-2 rounded-lg border border-[#FA412D]/40 bg-[#2A1D1B] p-3">
               <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#FFB4AB]">
-                <AlertTriangle className="h-4 w-4 text-[#FA412D]" />
+                <GameIcon name="wolf-trap" className="h-4 w-4 text-[#FA412D]" />
                 {activeOpening.trap.titleVi}
               </div>
               <p className="text-xs leading-relaxed text-[#F5DFDC]">
@@ -734,7 +731,7 @@ export const OpeningExplorerSection: React.FC<OpeningExplorerSectionProps> = ({
                 </span>
                 {drillCompleted && (
                   <span className="inline-flex items-center gap-1 text-[#A6DC70]">
-                    <Sparkles className="h-3.5 w-3.5" /> +25 XP
+                    <GameIcon name="sparkles" className="h-3.5 w-3.5 text-[#F5C563]" /> +25 XP
                   </span>
                 )}
               </div>
@@ -769,7 +766,7 @@ export const OpeningExplorerSection: React.FC<OpeningExplorerSectionProps> = ({
                     }}
                     className="btn-chess-secondary flex-1 py-1.5 text-xs text-[#BAE6FD]"
                   >
-                    <Lightbulb className="h-3.5 w-3.5 text-[#F5C563]" />
+                    <GameIcon name="light-bulb" className="h-3.5 w-3.5 text-[#F5C563]" />
                     {drillHintLevel === 0 ? 'Gợi ý quân đi' : 'Hiện mũi tên'}
                   </button>
                 )}

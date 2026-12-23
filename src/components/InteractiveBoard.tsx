@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
-import { Check, Crown, Sparkles } from 'lucide-react';
+import { Check } from 'lucide-react';
+import { GameIcon } from './GameIcon';
 import {
   FILES,
   getCompanionRookCastleMove,
@@ -816,7 +817,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
               animationDelay: '420ms',
             }}
           >
-            <Sparkles className="h-3.5 w-3.5 text-[#5A3900]" />
+            <GameIcon name="sparkles" className="h-3.5 w-3.5 text-[#5A3900]" />
             <span>+{solvedCelebration.xpGain}</span>
           </div>
         )}
@@ -831,7 +832,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
             }}
           >
             <div className="animate-ct-badge-pop inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#FFF2B2] bg-gradient-to-r from-[#F0B323] to-[#D9910B] px-2.5 py-0.5 text-[11px] font-extrabold text-[#231700] shadow-[0_4px_14px_rgba(0,0,0,0.55)]">
-              <Crown className="h-3 w-3 text-[#231700]" />
+              <GameIcon name="crown" className="h-3 w-3 text-[#231700]" />
               <span>Chiến thắng</span>
             </div>
           </div>
@@ -1211,8 +1212,9 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
       </div>
 
       {queuedPremove && (
-        <div className="pointer-events-none absolute bottom-2 left-2 z-[25] rounded-full border border-[#F2796B]/70 bg-[#3B1210]/92 px-2.5 py-1 text-[11px] font-bold text-[#FFD8D3] shadow-[0_4px_14px_rgba(0,0,0,0.55)] backdrop-blur-[2px]">
-          ⚡ Nước đặt trước: {queuedPremove.from} → {queuedPremove.to} · Chuột phải / Esc hủy
+        <div className="pointer-events-none absolute bottom-2 left-2 z-[25] inline-flex items-center gap-1.5 rounded-full border border-[#F2796B]/70 bg-[#3B1210]/92 px-2.5 py-1 text-[11px] font-bold text-[#FFD8D3] shadow-[0_4px_14px_rgba(0,0,0,0.55)] backdrop-blur-[2px]">
+          <GameIcon name="power-lightning" className="h-3.5 w-3.5 text-[#F5C563]" />
+          <span>Nước đặt trước: {queuedPremove.from} → {queuedPremove.to} · Chuột phải / Esc hủy</span>
         </div>
       )}
 
@@ -1297,7 +1299,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
                   {levelCompleteBanner.badgeNumber}
                 </span>
               ) : (
-                <Crown className="h-10 w-10 text-[#FFF3C4] drop-shadow" />
+                <GameIcon name="trophy-cup" className="h-10 w-10 text-[#FFF3C4] drop-shadow" />
               )}
               <span className="absolute -right-2 -top-2 h-3 w-3 rounded-full bg-[#F5C563]" />
               <span className="absolute -bottom-1 -left-2 h-2.5 w-2.5 rounded-full bg-[#81B64C]" />
@@ -1315,7 +1317,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
 
             {typeof levelCompleteBanner.xpGain === 'number' && levelCompleteBanner.xpGain > 0 && (
               <div className="mt-3 inline-flex items-center gap-1.5 rounded-full border-2 border-[#FFF3C4] bg-gradient-to-r from-[#FFE07D] via-[#F0B323] to-[#D9910B] px-3.5 py-1 font-mono text-sm font-black text-[#2A1B00] shadow-[0_4px_16px_rgba(240,179,35,0.55)]">
-                <Sparkles className="h-4 w-4 text-[#5A3900]" />
+                <GameIcon name="sparkles" className="h-4 w-4 text-[#5A3900]" />
                 <span>+{levelCompleteBanner.xpGain} XP</span>
               </div>
             )}
