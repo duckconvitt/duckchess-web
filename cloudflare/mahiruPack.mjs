@@ -369,21 +369,21 @@ export function composeDynamicChessPhraseSlugs(cleanText) {
   const mainSquares = extractSpokenSquares(mainPart);
   const bestRec = parseRecommendedBestMoveSlugs(recTail);
 
-  if (lower.includes('chiếu hết')) {
+  // STRICT TEMPLATE MATCHING ONLY:
+  // Only genuine dynamic move-commentary sentences matching the recorded templates may compose
+  // phrase clips. Unscripted UI / Practice Arena / Tricky lines MUST return `[]` (stay silent)
+  // rather than playing unrelated canned clips.
+  if (/^tuyệt đỉnh![^]*chiếu hết/iu.test(lower)) {
     return ['op_checkmate'];
   }
-  if (lower.includes('thiên tài')) {
+  if (/^(?:nước đi thiên tài|nước thí quân thiên tài)(?![\p{L}\p{N}])/iu.test(lower)) {
     const sacSq = mainSquares[0] || allSquares[0];
     return sacSq ? ['op_brilliant', `sac_${sacSq}`] : ['op_brilliant', 'm_pressure'];
   }
-  if (lower.includes('nước đi tuyệt vời')) {
+  if (/^nước đi tuyệt vời!/iu.test(lower)) {
     return ['op_great'];
   }
-  if (lower.includes('hiểm hóc') || lower.includes('gài bẫy')) {
-    const sq = mainSquares[0] || allSquares[0];
-    return sq ? ['m_pressure', `pos_${sq}`] : ['m_pressure'];
-  }
-  if (lower.includes('sai lầm nghiêm trọng')) {
+  if (/^sai lầm nghiêm trọng!/iu.test(lower)) {
     const hangSq =
       lower.includes('bỏ không') && mainSquares.length > 0
         ? mainSquares[mainSquares.length - 1]
@@ -394,7 +394,7 @@ export function composeDynamicChessPhraseSlugs(cleanText) {
       ...bestRec,
     ];
   }
-  if (lower.startsWith('sai lầm') || lower.includes('sai lầm!')) {
+  if (/^sai lầm!/iu.test(lower)) {
     const hangSq =
       (lower.includes('không ai bảo vệ') || lower.includes('bỏ không')) && mainSquares.length > 0
         ? mainSquares[mainSquares.length - 1]
@@ -405,62 +405,61 @@ export function composeDynamicChessPhraseSlugs(cleanText) {
       ...bestRec,
     ];
   }
-  if (lower.startsWith('đáng tiếc') || lower.includes('bỏ lỡ')) {
+  if (/^đáng tiếc![^]*bỏ lỡ/iu.test(lower)) {
     return ['op_miss', 'm_miss_tactic', ...bestRec];
   }
   if (
-    lower.includes('chậm nhịp') ||
-    lower.includes('chưa tối ưu') ||
-    lower.includes('nước tối ưu là') ||
-    lower.includes('làm giảm ưu thế')
+    /^nước\s+.+\s+hơi chậm nhịp[,;]/iu.test(lower) ||
+    /^nước đi tại\s+.+\s+làm giảm ưu thế[,;]/iu.test(lower)
   ) {
     return ['op_inaccuracy', ...bestRec];
   }
-  if (lower.includes('khai cuộc')) {
+  if (/^đúng bài khai cuộc(?![\p{L}\p{N}])/iu.test(lower)) {
     const sq = mainSquares[mainSquares.length - 1];
     return sq ? ['op_book', `pos_${sq}`] : ['op_book'];
   }
-  if (lower.includes('nhập thành cánh hậu')) {
-    return ['op_castle_q'];
+  if (
+    /^rất tốt!\s+.+\s+nhập thành/iu.test(lower) ||
+    /^nhập thành đưa vua về(?![\p{L}\p{N}])/iu.test(lower)
+  ) {
+    return lower.includes('nhập thành cánh hậu') ? ['op_castle_q'] : ['op_castle_k'];
   }
-  if (lower.includes('nhập thành')) {
-    return ['op_castle_k'];
-  }
-  if (lower.includes('ăn hơn quân')) {
+  if (/^chính xác!\s+.+\s+ăn hơn quân và gia tăng ưu thế/iu.test(lower)) {
     return ['op_capture_gain'];
   }
-  if (lower.includes('hậu ra sớm') || lower.includes('hậu ra quá sớm')) {
+  if (/^lưu ý[,:]?\s+.+\s+đưa hậu ra (?:quá )?sớm/iu.test(lower)) {
     return ['op_early_queen'];
   }
-  if (lower.includes('tấn công kép') || lower.includes('chĩa đôi')) {
+  if (/^(?:đòn tấn công kép!|chính xác!\s+đòn chĩa đôi(?![\p{L}\p{N}]))/iu.test(lower)) {
     const sq = mainSquares[0];
     return sq ? ['m_fork', `pos_${sq}`] : ['m_fork'];
   }
-  if (lower.includes('ghim')) {
+  if (/^(?:vua|hậu|xe|tượng|mã|tốt)\s+ở\s+.+\s+ghim\s+/iu.test(lower)) {
     return ['m_pin'];
   }
-  if (lower.includes('đòn xiên')) {
+  if (/^(?:vua|hậu|xe|tượng|mã|tốt)\s+ở\s+.+\s+tạo đòn xiên(?![\p{L}\p{N}])/iu.test(lower)) {
     return ['m_skewer'];
   }
-  if (lower.includes('mở đường cho')) {
+  if (/^khi rời ô\s+.+\s+mở đường cho(?![\p{L}\p{N}])/iu.test(lower)) {
     return ['m_discovered'];
   }
-  if (lower.includes('nước chiếu')) {
+  if (/^nước chiếu\s+.+\s+buộc vua đối phương phải đỡ/iu.test(lower)) {
     return ['op_check'];
   }
-  if (lower.includes('bước ngoặt') || lower.includes('độ chính xác')) {
-    return ['m_review_summary_1'];
-  }
-  if (lower.includes('định vị') || lower.includes('ước tính trình độ')) {
-    return ['m_elo_summary_1'];
-  }
-  if (lower.includes('gia tăng sức ép')) {
+  if (/^(?:vua|hậu|xe|tượng|mã|tốt)\s+tại\s+.+\s+gia tăng sức ép trực tiếp/iu.test(lower)) {
     const sq = mainSquares[0];
     return sq ? ['m_pressure', `pos_${sq}`] : ['m_pressure'];
   }
+  if (
+    /^nước\s+.+\s+rất chắc chắn,\s+giúp\s+.+\s+đặt\s+.+\s+ở vị trí đẹp/iu.test(lower) ||
+    /^(?:vua|hậu|xe|tượng|mã|tốt)\s+phát triển lên\s+.+\s+giúp củng cố cấu trúc quân/iu.test(lower)
+  ) {
+    const destSq = mainSquares[mainSquares.length - 1] || allSquares[0];
+    return destSq ? ['op_good_solid', `pos_${destSq}`] : ['op_good_solid'];
+  }
 
-  const destSq = mainSquares[mainSquares.length - 1] || allSquares[0];
-  return destSq ? ['op_good_solid', `pos_${destSq}`] : ['op_good_solid'];
+  // Unscripted sentence -> return empty so caller stays strictly silent!
+  return [];
 }
 
 export function concatMp3Buffers(arrays) {
@@ -479,10 +478,16 @@ export async function resolveMahiruPackAudioBytes(rawText, readPackAsset) {
   const cleanText = sanitizeMahiruServerText(rawText);
   if (!cleanText) return null;
 
-  const h20 = await exactHash20(cleanText);
-  const exactBytes = await readPackAsset(`audio/exact/${h20}.mp3`);
-  if (exactBytes && exactBytes.byteLength > 256) {
-    return exactBytes;
+  const exactCandidates = [cleanText];
+  const tightPunct = cleanText.replace(/\s+([,!.?])/g, '$1');
+  if (tightPunct !== cleanText) exactCandidates.push(tightPunct);
+
+  for (const cand of exactCandidates) {
+    const h20 = await exactHash20(cand);
+    const exactBytes = await readPackAsset(`audio/exact/${h20}.mp3`);
+    if (exactBytes && exactBytes.byteLength > 256) {
+      return exactBytes;
+    }
   }
 
   const lower = cleanText.toLowerCase();
@@ -503,10 +508,12 @@ export async function resolveMahiruPackAudioBytes(rawText, readPackAsset) {
   }
 
   const slugs = composeDynamicChessPhraseSlugs(cleanText);
+  if (slugs.length === 0) return null;
+
   const buffers = await Promise.all(
     slugs.map((slug) => readPackAsset(`audio/phrases/${slug}.mp3`)),
   );
-  const validBuffers = buffers.filter((b) => b && b.byteLength > 256);
-  if (validBuffers.length === 0) return null;
-  return concatMp3Buffers(validBuffers);
+  // Require EVERY requested phrase segment to exist so partial/broken sentences never play
+  if (buffers.some((b) => !b || b.byteLength <= 256)) return null;
+  return concatMp3Buffers(buffers);
 }

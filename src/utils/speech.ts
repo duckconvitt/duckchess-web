@@ -361,6 +361,10 @@ function buildTtsUrl(
   return prefetch ? `${base}&prefetch=1` : base;
 }
 
+function isCustomPackVoice(gender: VoiceGender): boolean {
+  return gender === 'mahiru' || gender === 'dopamine' || gender === 'aatrox';
+}
+
 function selectVietnameseBrowserVoice(gender: VoiceGender): SpeechSynthesisVoice | null {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
   const voices = window.speechSynthesis.getVoices();
@@ -761,6 +765,11 @@ export function speakVietnamese(
     fullAbortCleanup();
     if (requestId !== activeRequestId) return;
     setSpeaking(false);
+    // Custom pre-recorded voices MUST stay strictly silent when a phrase is not in the voice pack
+    if (isCustomPackVoice(gender)) {
+      flushQueuedSpeechIfAny();
+      return;
+    }
     fallbackBrowserSpeech(clean, { gender, rate, volume, muted }, requestId);
   };
 
@@ -818,7 +827,7 @@ export function speakVietnamese(
   activeCleanup = fullAbortCleanup;
 
   // Guard against hung network / silent autoplay stalls so isAudioLoading can never stick true
-  const watchdogMs = gender === 'mahiru' ? 14000 : 6500;
+  const watchdogMs = isCustomPackVoice(gender) ? 4500 : 6500;
   activeLoadWatchdog = setTimeout(() => {
     if (!settled && requestId === activeRequestId && isAudioLoading) {
       onError();
@@ -848,9 +857,11 @@ export function speakVietnamese(
             if (requestId !== activeRequestId || livePrefs.muted || livePrefs.volume <= 0.001) {
               return;
             }
+            // Rebuild URL with livePrefs.gender so an F5 autoplay resume always uses the user's unlocked voice!
+            const resumeUrl = buildTtsUrl(chunks[0], livePrefs.gender, false, opts.mood);
             applyAudioPlaybackSettings(
               audio,
-              firstUrl,
+              resumeUrl,
               livePrefs.rate,
               livePrefs.volume,
               livePrefs.muted,
@@ -861,7 +872,10 @@ export function speakVietnamese(
               retry.catch(() => {
                 if (!settled && requestId === activeRequestId) {
                   settled = true;
+                  isAudioLoading = false;
                   fullAbortCleanup();
+                  setSpeaking(false);
+                  flushQueuedSpeechIfAny();
                 }
               });
             }
@@ -881,7 +895,13 @@ export function speakVietnamese(
       }
 
       settled = true;
+      isAudioLoading = false;
       fullAbortCleanup();
+      setSpeaking(false);
+      if (isCustomPackVoice(gender)) {
+        flushQueuedSpeechIfAny();
+        return;
+      }
       fallbackBrowserSpeech(clean, { gender, rate, volume, muted }, requestId);
     });
   }

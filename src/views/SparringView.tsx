@@ -143,6 +143,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
     voiceRate,
     voiceVolume,
     voiceMuted,
+    isVoiceStatusPending,
   } = useApp();
 
   const [startFen, setStartFen] = useState<string>(STANDARD_START_FEN);
@@ -386,13 +387,17 @@ export const SparringView: React.FC<SparringViewProps> = ({
   };
 
   // Automatically read the initial Coach greeting when entering the "Đấu Bot" tab
+  // (waits until initial F5 /api/voice/status check settles so custom unlocked voices never speak in default voice!)
+  const hasSpokenInitialGreetingRef = useRef(false);
   useEffect(() => {
+    if (isVoiceStatusPending || hasSpokenInitialGreetingRef.current) return;
     const timer = window.setTimeout(() => {
+      hasSpokenInitialGreetingRef.current = true;
       speakCoach(coachMsg, false);
     }, 60);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isVoiceStatusPending]);
 
   // Pre-evaluate current position while it is the player's turn so mistake/blunder detection takes ~40ms!
   useEffect(() => {

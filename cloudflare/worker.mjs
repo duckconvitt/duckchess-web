@@ -803,7 +803,7 @@ export default {
 
     if (request.method === 'GET' && url.pathname.startsWith('/api/tts')) {
       try {
-        enforceMemoryRateLimit(`tts:${clientIp}`, 30, 60_000);
+        enforceMemoryRateLimit(`tts:${clientIp}`, 120, 60_000);
       } catch (err) {
         return jsonResponse(
           { ok: false, error: err.message },
@@ -841,6 +841,26 @@ export default {
             authCheck.setCookies,
           );
         }
+        // Unscripted phrase on an internal pre-recorded voice pack -> stay silent (NEVER fall back to Edge-TTS!)
+        return new Response(null, {
+          status: 204,
+          headers: buildResponseHeaders(
+            {
+              'Cache-Control': 'private, no-store',
+              'X-Voice-Pack-Miss': '1',
+            },
+            authCheck.setCookies,
+          ),
+        });
+      }
+      try {
+        enforceMemoryRateLimit(`tts_edge:${clientIp}`, 45, 60_000);
+      } catch (err) {
+        return jsonResponse(
+          { ok: false, error: err.message },
+          429,
+          err?.retryAfterSec ? { 'Retry-After': String(err.retryAfterSec) } : {},
+        );
       }
       return handleEdgeTtsRequest(request, ctx);
     }

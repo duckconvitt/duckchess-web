@@ -85,6 +85,19 @@ describe('Protected Mahiru Pack Security & Dynamic Phrase Composer', () => {
 
     const forkLine = 'Chính xác! Đòn chĩa đôi bằng Mã ở xê bảy tạo ưu thế lớn.';
     expect(composeDynamicChessPhraseSlugs(forkLine)).toEqual(['m_fork', 'pos_c7']);
+
+    // Unscripted UI, Practice Arena, and Tricky lines MUST return [] (strictly silent, zero random fallback!)
+    const unscriptedSamples = [
+      'Chọn Đua Tốc Độ 3 Phút, Sinh Tồn 3 Mạng hoặc Luyện Theo Chủ Đề để rèn nhãn quan chiến thuật sắc bén mỗi ngày!',
+      'Tìm đòn chiếu hết ở hàng ngang đáy trong 2 nước!',
+      'Khai cuộc Ý giúp kiểm soát trung tâm rất nhanh.',
+      'Sai mất rồi! Đáp án chuẩn là Xe ăn ép bảy.',
+      'Nước đi hiểm hóc! Bạn chơi hát năm gài bẫy chiến thuật lên hát năm.',
+      'Chào bạn! Gia sư chỉ lên tiếng khi bạn đi Nước Thiên Tài, Sai Lầm hoặc Sai Lầm Nghiêm Trọng để bạn tập trung thi đấu.',
+    ];
+    for (const line of unscriptedSamples) {
+      expect(composeDynamicChessPhraseSlugs(line), `Should be silent for: ${line}`).toEqual([]);
+    }
   });
 
   it('concatenates CBR MP3 byte buffers losslessly in order', () => {

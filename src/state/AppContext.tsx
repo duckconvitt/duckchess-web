@@ -61,6 +61,7 @@ interface AppContextValue {
   isMahiruUnlocked: boolean;
   isDopamineUnlocked: boolean;
   isAatroxUnlocked: boolean;
+  isVoiceStatusPending: boolean;
   setVoiceVolume: (volume: number) => void;
   toggleVoiceMute: () => void;
   setVoiceGender: (gender: VoiceGender) => void;
@@ -117,6 +118,39 @@ const AppContext = createContext<AppContextValue | null>(null);
 const DEFAULT_VOICE_RATE = 1.3;
 const RATE_MIGRATION_KEY = 'chesstutor_rate_migrated_v23';
 const DEVICE_HIDE_PREFIX = 'duckchess_voice_hidden_';
+const UNLOCKED_VOICES_HINT_PREFIX = 'duckchess_unlocked_voices_hint_';
+
+function readUnlockedVoicesHint(userId: string | null): {
+  mahiru: boolean;
+  dopamine: boolean;
+  aatrox: boolean;
+} {
+  if (!userId) return { mahiru: false, dopamine: false, aatrox: false };
+  try {
+    const raw = localStorage.getItem(`${UNLOCKED_VOICES_HINT_PREFIX}${userId}`);
+    if (!raw) return { mahiru: false, dopamine: false, aatrox: false };
+    const parsed = JSON.parse(raw) as Partial<Record<'mahiru' | 'dopamine' | 'aatrox', boolean>>;
+    return {
+      mahiru: Boolean(parsed.mahiru) && localStorage.getItem(`${DEVICE_HIDE_PREFIX}mahiru_${userId}`) !== '1',
+      dopamine: Boolean(parsed.dopamine) && localStorage.getItem(`${DEVICE_HIDE_PREFIX}dopamine_${userId}`) !== '1',
+      aatrox: Boolean(parsed.aatrox) && localStorage.getItem(`${DEVICE_HIDE_PREFIX}aatrox_${userId}`) !== '1',
+    };
+  } catch {
+    return { mahiru: false, dopamine: false, aatrox: false };
+  }
+}
+
+function writeUnlockedVoicesHint(
+  userId: string | null,
+  flags: { mahiru: boolean; dopamine: boolean; aatrox: boolean },
+): void {
+  if (!userId) return;
+  try {
+    localStorage.setItem(`${UNLOCKED_VOICES_HINT_PREFIX}${userId}`, JSON.stringify(flags));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function normalizeVoiceGender(v?: string): VoiceGender {
   if (v === 'mahiru' || v === 'dopamine' || v === 'aatrox' || v === 'male' || v === 'female') {
@@ -218,17 +252,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [authLoading, setAuthLoading] = useState<boolean>(false);
   const [matchHistoryVersion, setMatchHistoryVersion] = useState<number>(0);
 
-  // Unlocked internal voice flags live strictly in React memory (grants are stored in HttpOnly cookies)
-  const [unlockedVoices, setUnlockedVoices] = useState<{
-    mahiru: boolean;
-    dopamine: boolean;
-    aatrox: boolean;
-  }>({
-    mahiru: false,
-    dopamine: false,
-    aatrox: false,
-  });
-
   const [user, setUser] = useState<UserProfile | null>(() => {
     try {
       const currentId = localStorage.getItem(STORAGE_KEYS.CURRENT_USER_ID);
@@ -242,6 +265,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return null;
     }
   });
+
+  // Unlocked internal voice UI flags (actual audio & assets remain strictly gated by HttpOnly session + D1 on server)
+  const [unlockedVoices, setUnlockedVoices] = useState<{
+    mahiru: boolean;
+    dopamine: boolean;
+    aatrox: boolean;
+  }>(() => readUnlockedVoicesHint(user?.id ?? null));
+  const [voiceStatusResolvedUserId, setVoiceStatusResolvedUserId] = useState<string | null>(null);
 
   const isMahiruUnlocked = Boolean(user && unlockedVoices.mahiru);
   const isDopamineUnlocked = Boolean(user && unlockedVoices.dopamine);
@@ -302,18 +333,64 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const rawVoiceGender: VoiceGender = user
     ? normalizeVoiceGender(user.voiceGender)
     : anonVoice.gender;
+  const isCustomRawVoice =
+    rawVoiceGender === 'mahiru' ||
+    rawVoiceGender === 'dopamine' ||
+    rawVoiceGender === 'aatrox';
+  const hasCachedCustomUnlock =
+    (rawVoiceGender === 'mahiru' && isMahiruUnlocked) ||
+    (rawVoiceGender === 'dopamine' && isDopamineUnlocked) ||
+    (rawVoiceGender === 'aatrox' && isAatroxUnlocked);
+  // Only pending when a custom voice is selected without a warm cache hint yet while /api/voice/status is in flight
+  const isVoiceStatusPending = Boolean(
+    user && isCustomRawVoice && !hasCachedCustomUnlock && voiceStatusResolvedUserId !== user.id,
+  );
+  const isLocallyHiddenCustom = (() => {
+    if (!user) return false;
+    if (
+      rawVoiceGender !== 'mahiru' &&
+      rawVoiceGender !== 'dopamine' &&
+      rawVoiceGender !== 'aatrox'
+    ) {
+      return false;
+    }
+    try {
+      return localStorage.getItem(`${DEVICE_HIDE_PREFIX}${rawVoiceGender}_${user.id}`) === '1';
+    } catch {
+      return false;
+    }
+  })();
+  // Do NOT prematurely downgrade a saved custom voice to 'female' during the brief F5 /api/voice/status check;
+  // server /api/tts strictly enforces HttpOnly session + D1 ownership, and once status resolves, locked voices revert cleanly.
   const isSelectedCustomLocked =
-    (rawVoiceGender === 'mahiru' && !isMahiruUnlocked) ||
-    (rawVoiceGender === 'dopamine' && !isDopamineUnlocked) ||
-    (rawVoiceGender === 'aatrox' && !isAatroxUnlocked);
+    isLocallyHiddenCustom ||
+    (!isVoiceStatusPending &&
+      ((rawVoiceGender === 'mahiru' && !isMahiruUnlocked) ||
+        (rawVoiceGender === 'dopamine' && !isDopamineUnlocked) ||
+        (rawVoiceGender === 'aatrox' && !isAatroxUnlocked)));
   const voiceGender: VoiceGender = isSelectedCustomLocked ? 'female' : rawVoiceGender;
   const voiceRate = clampRate(
     user
       ? isSelectedCustomLocked
         ? DEFAULT_VOICE_RATE
-        : (user.voiceRate ?? DEFAULT_VOICE_RATE)
+        : (user.voiceRate ??
+          (rawVoiceGender === 'mahiru' ||
+          rawVoiceGender === 'dopamine' ||
+          rawVoiceGender === 'aatrox'
+            ? 1.0
+            : DEFAULT_VOICE_RATE))
       : anonVoice.rate,
   );
+
+  // Synchronously keep speech.ts livePrefs aligned BEFORE any child component's mount useEffect runs!
+  syncSpeechPreferences({
+    gender: voiceGender,
+    rate: voiceRate,
+    volume: voiceVolume,
+    muted: voiceMuted,
+    internalVoiceCode,
+    voiceGrants,
+  });
 
   const persistUserLocalOnly = useCallback((next: UserProfile | null) => {
     const normalized = next ? normalizeUserProfile(next) : null;
@@ -408,6 +485,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const activeUserId = curProfile?.id ?? null;
       if (!activeUserId) {
         setUnlockedVoices({ mahiru: false, dopamine: false, aatrox: false });
+        setVoiceStatusResolvedUserId(null);
         return { mahiruUnlocked: false, newlyGranted: false };
       }
 
@@ -429,6 +507,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           credentials: 'same-origin',
         });
         if (!res.ok) {
+          setVoiceStatusResolvedUserId(activeUserId);
           return {
             mahiruUnlocked: unlockedVoicesRef.current.mahiru,
             newlyGranted: false,
@@ -442,6 +521,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           grants?: Partial<Record<'mahiru' | 'dopamine' | 'aatrox', string>>;
         };
         if (!data.ok || data.userId !== activeUserId) {
+          setVoiceStatusResolvedUserId(activeUserId);
           return {
             mahiruUnlocked: unlockedVoicesRef.current.mahiru,
             newlyGranted: false,
@@ -475,11 +555,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const wasM = unlockedVoicesRef.current.mahiru;
         const newlyGranted = Boolean(data.newlyGrantedFromReview || (!wasM && hasM && options?.forceFormSync));
 
-        setUnlockedVoices({
+        const nextFlags = {
           mahiru: hasM,
           dopamine: hasD,
           aatrox: hasA,
-        });
+        };
+        setUnlockedVoices(nextFlags);
+        writeUnlockedVoicesHint(activeUserId, nextFlags);
+        setVoiceStatusResolvedUserId(activeUserId);
 
         if (newlyGranted && userRef.current?.id === activeUserId) {
           const latest = userRef.current;
@@ -520,6 +603,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         return { mahiruUnlocked: hasM, newlyGranted };
       } catch {
+        setVoiceStatusResolvedUserId(activeUserId);
         return {
           mahiruUnlocked: unlockedVoicesRef.current.mahiru,
           newlyGranted: false,
@@ -534,9 +618,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const activeUserId = user?.id ?? null;
     if (!activeUserId) {
       setUnlockedVoices({ mahiru: false, dopamine: false, aatrox: false });
+      setVoiceStatusResolvedUserId(null);
       return;
     }
 
+    setUnlockedVoices(readUnlockedVoicesHint(activeUserId));
     void refreshVoiceStatus();
 
     const handleTabReturn = () => {
@@ -684,7 +770,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         } catch {
           // ignore
         }
-        setUnlockedVoices((prev) => ({ ...prev, [unlockedVoiceId]: true }));
+        setUnlockedVoices((prev) => {
+          const next = { ...prev, [unlockedVoiceId]: true };
+          writeUnlockedVoicesHint(cur.id, next);
+          return next;
+        });
         syncSpeechPreferences({
           gender: unlockedVoiceId,
           rate: 1.0,
@@ -728,6 +818,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               // ignore
             }
           }
+        }
+        if (cur) {
+          writeUnlockedVoicesHint(cur.id, next);
         }
         return next;
       });
@@ -894,8 +987,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(() => {
+    const prevId = userRef.current?.id ?? null;
+    if (prevId) {
+      try {
+        localStorage.removeItem(`${UNLOCKED_VOICES_HINT_PREFIX}${prevId}`);
+      } catch {
+        // ignore
+      }
+    }
     clearAllClientSessionStorage();
     setUnlockedVoices({ mahiru: false, dopamine: false, aatrox: false });
+    setVoiceStatusResolvedUserId(null);
     syncSpeechPreferences({
       internalVoiceCode: null,
       voiceGrants: { mahiru: null, dopamine: null, aatrox: null },
@@ -1189,6 +1291,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isMahiruUnlocked,
       isDopamineUnlocked,
       isAatroxUnlocked,
+      isVoiceStatusPending,
       setVoiceVolume,
       toggleVoiceMute,
       setVoiceGender,
@@ -1235,6 +1338,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isMahiruUnlocked,
       isDopamineUnlocked,
       isAatroxUnlocked,
+      isVoiceStatusPending,
       setVoiceVolume,
       toggleVoiceMute,
       setVoiceGender,

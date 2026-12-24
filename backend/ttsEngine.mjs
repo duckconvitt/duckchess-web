@@ -1240,7 +1240,7 @@ export async function handleTtsHttpRequest(req, res, customDb) {
       req.socket?.remoteAddress || '127.0.0.1',
       { trustProxy: process.env.TRUST_PROXY === '1' },
     );
-    enforceMemoryRateLimit(`node_tts:${clientIp}`, 30, 60_000);
+    enforceMemoryRateLimit(`node_tts:${clientIp}`, 120, 60_000);
 
     const text = parsed.searchParams.get('text') || '';
     if (text.length > 520) {
@@ -1300,6 +1300,14 @@ export async function handleTtsHttpRequest(req, res, customDb) {
         sendAudioBufferWithRange(req, res, Buffer.from(packMp3));
         return;
       }
+      // Unscripted phrase on an internal pre-recorded voice pack -> stay silent (NEVER fall back to Edge-TTS!)
+      res.writeHead(204, {
+        'Cache-Control': 'private, no-store',
+        'X-Voice-Pack-Miss': '1',
+        ...SECURITY_HEADERS,
+      });
+      res.end();
+      return;
     }
 
     if (!text.trim()) {
@@ -1311,6 +1319,7 @@ export async function handleTtsHttpRequest(req, res, customDb) {
       return;
     }
 
+    enforceMemoryRateLimit(`node_tts_synth:${clientIp}`, 45, 60_000);
     const meta = buildCacheMeta({ text, gender, mood });
     const cached = getCachedBuffer(meta.hash, meta.ext, meta.cleanText, meta.normalizedGender);
     if (cached) {

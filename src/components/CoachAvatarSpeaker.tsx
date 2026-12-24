@@ -454,19 +454,19 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
         }`}
       >
         <div className="h-full w-full overflow-hidden rounded-[10px]">
-          {isAatroxUnlocked && voiceGender === 'aatrox' ? (
+          {voiceGender === 'aatrox' ? (
             <AatroxCoachPortrait
               mood={mood}
               isSpeaking={showSpeakingPulse}
               accessCode={voiceGrants.aatrox}
             />
-          ) : isDopamineUnlocked && voiceGender === 'dopamine' ? (
+          ) : voiceGender === 'dopamine' ? (
             <DopamineCoachPortrait
               mood={mood}
               isSpeaking={showSpeakingPulse}
               accessCode={voiceGrants.dopamine}
             />
-          ) : isMahiruUnlocked && voiceGender === 'mahiru' ? (
+          ) : voiceGender === 'mahiru' ? (
             <MahiruCoachPortrait
               mood={mood}
               isSpeaking={showSpeakingPulse}
@@ -501,11 +501,11 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
               effectivelyMuted
                 ? 'Đang tắt tiếng (bấm để bật, rê chuột để chỉnh âm lượng & giọng)'
                 : `Âm lượng ${effectivePct}% • Giọng ${
-                    isAatroxUnlocked && voiceGender === 'aatrox'
+                    voiceGender === 'aatrox'
                       ? 'Quỷ Kiếm Aatrox'
-                      : isDopamineUnlocked && voiceGender === 'dopamine'
+                      : voiceGender === 'dopamine'
                         ? 'Full Thanh Đôpamine'
-                        : isMahiruUnlocked && voiceGender === 'mahiru'
+                        : voiceGender === 'mahiru'
                           ? 'Mahiru AI'
                           : voiceGender === 'male'
                             ? 'Nam'
