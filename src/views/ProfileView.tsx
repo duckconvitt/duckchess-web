@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Check, CheckCircle2, Copy, Edit3, KeyRound, Loader2, LogOut, RefreshCw,
+  Check, Copy, Edit3, KeyRound, Loader2, LogOut, RefreshCw,
   Search, Send, UserCheck, UserMinus, UserPlus, Users, X,
 } from 'lucide-react';
 import { GameIcon, SideColorChip, VietnamFlagBadge } from '@/components/GameIcon';
@@ -92,32 +92,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) =>
   const draws = matches.filter((m) => m.outcome === 'draw').length;
   const losses = matches.filter((m) => m.outcome === 'loss').length;
   const winRate = matches.length > 0 ? Math.round((wins / matches.length) * 100) : 0;
-
-  const todayUtc = new Date().toISOString().slice(0, 10);
-  const dailyQ =
-    user.dailyQuestProgress?.dateUtc === todayUtc
-      ? user.dailyQuestProgress
-      : { dateUtc: todayUtc, puzzlesSolved: 0, gamesOrClinicsDone: 0, lessonsOrOpeningsDone: 0 };
-  const dailyQuestsList = [
-    {
-      id: 'puzzles',
-      labelVi: 'Giải 5 câu đố chiến thuật',
-      current: Math.min(5, dailyQ.puzzlesSolved),
-      target: 5,
-    },
-    {
-      id: 'games',
-      labelVi: 'Đấu 1 ván Bot hoặc Sửa sai ván đấu',
-      current: Math.min(1, dailyQ.gamesOrClinicsDone),
-      target: 1,
-    },
-    {
-      id: 'lessons',
-      labelVi: 'Học 1 bài Vượt Ải hoặc thuộc 1 Khai cuộc',
-      current: Math.min(1, dailyQ.lessonsOrOpeningsDone),
-      target: 1,
-    },
-  ];
 
   const handleCopyPublicCode = async () => {
     if (!user.publicCode) return;
@@ -546,68 +520,31 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) =>
               </div>
             </div>
 
-            {/* Practice Arena Records & Daily Quests */}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-[#3B3936] bg-[#262421] p-4 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#F5C563]">
-                    <GameIcon name="power-lightning" className="h-4 w-4 text-[#F5C563]" /> Kỷ Lục Phòng Tập
-                  </div>
-                  <span className="font-mono text-[11px] font-bold text-[#A7A6A2]">
-                    {(user.masteredOpeningIds ?? []).length}/8 Khai cuộc · {(user.completedEndgameIds ?? []).length}/6 Tàn cuộc
-                  </span>
+            {/* Practice Arena Records */}
+            <div className="rounded-xl border border-[#3B3936] bg-[#262421] p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#F5C563]">
+                  <GameIcon name="power-lightning" className="h-4 w-4 text-[#F5C563]" /> Kỷ Lục Phòng Tập
                 </div>
-                <div className="grid grid-cols-3 gap-2 pt-0.5 text-center">
-                  <div className="rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
-                    <p className="text-[10px] font-bold text-[#A7A6A2]">Blitz 3 Phút</p>
-                    <p className="mt-0.5 font-mono text-lg font-black text-white">{user.puzzleBestBlitz ?? 0}</p>
-                  </div>
-                  <div className="rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
-                    <p className="inline-flex items-center justify-center text-[10px] font-bold text-[#A7A6A2]">
-                      Sinh Tồn 3
-                      <GameIcon name="hearts" className="inline h-3 w-3 text-[#FA412D] ml-0.5" />
-                    </p>
-                    <p className="mt-0.5 font-mono text-lg font-black text-white">{user.puzzleBestSurvival ?? 0}</p>
-                  </div>
-                  <div className="rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
-                    <p className="text-[10px] font-bold text-[#A7A6A2]">Tọa Độ 60s</p>
-                    <p className="mt-0.5 font-mono text-lg font-black text-white">{user.coordBest60s ?? 0}</p>
-                  </div>
-                </div>
+                <span className="font-mono text-[11px] font-bold text-[#A7A6A2]">
+                  {(user.masteredOpeningIds ?? []).length}/8 Khai cuộc · {(user.completedEndgameIds ?? []).length}/6 Tàn cuộc
+                </span>
               </div>
-
-              <div className="rounded-xl border border-[#3B3936] bg-[#262421] p-4 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#9fd367]">
-                    <GameIcon name="bullseye" className="h-4 w-4 text-[#81B64C]" /> Nhiệm Vụ Hôm Nay
-                  </div>
-                  <span className="font-mono text-[11px] font-bold text-[#81B64C]">
-                    {dailyQuestsList.filter((q) => q.current >= q.target).length}/3 hoàn tất
-                  </span>
+              <div className="grid grid-cols-3 gap-2 pt-0.5 text-center">
+                <div className="rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
+                  <p className="text-[10px] font-bold text-[#A7A6A2]">Blitz 3 Phút</p>
+                  <p className="mt-0.5 font-mono text-lg font-black text-white">{user.puzzleBestBlitz ?? 0}</p>
                 </div>
-                <div className="space-y-2">
-                  {dailyQuestsList.map((q) => {
-                    const done = q.current >= q.target;
-                    return (
-                      <div key={q.id} className="space-y-1">
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className={`inline-flex items-center gap-1 font-semibold ${done ? 'text-[#B8E68B]' : 'text-[#D4D3CF]'}`}>
-                            {done && <CheckCircle2 className="h-3.5 w-3.5 text-[#81B64C]" />}
-                            {q.labelVi}
-                          </span>
-                          <span className="font-mono font-bold text-[#A7A6A2]">
-                            {q.current}/{q.target}
-                          </span>
-                        </div>
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#181715]">
-                          <div
-                            className={`h-full rounded-full transition-all duration-300 ${done ? 'bg-[#81B64C]' : 'bg-[#F5C563]'}`}
-                            style={{ width: `${Math.round((q.current / q.target) * 100)}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
+                <div className="rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
+                  <p className="inline-flex items-center justify-center text-[10px] font-bold text-[#A7A6A2]">
+                    Sinh Tồn 3
+                    <GameIcon name="hearts" className="inline h-3 w-3 text-[#FA412D] ml-0.5" />
+                  </p>
+                  <p className="mt-0.5 font-mono text-lg font-black text-white">{user.puzzleBestSurvival ?? 0}</p>
+                </div>
+                <div className="rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
+                  <p className="text-[10px] font-bold text-[#A7A6A2]">Tọa Độ 60s</p>
+                  <p className="mt-0.5 font-mono text-lg font-black text-white">{user.coordBest60s ?? 0}</p>
                 </div>
               </div>
             </div>

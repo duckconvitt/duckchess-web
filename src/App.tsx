@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
-  CheckCircle2,
   ChevronRight,
   ExternalLink,
   Loader2,
@@ -177,16 +176,6 @@ export function App() {
     },
   ];
 
-  const todayUtc = new Date().toISOString().slice(0, 10);
-  const dailyQ =
-    user.dailyQuestProgress?.dateUtc === todayUtc
-      ? user.dailyQuestProgress
-      : { dateUtc: todayUtc, puzzlesSolved: 0, gamesOrClinicsDone: 0, lessonsOrOpeningsDone: 0 };
-  const completedQuestsCount =
-    (dailyQ.puzzlesSolved >= 5 ? 1 : 0) +
-    (dailyQ.gamesOrClinicsDone >= 1 ? 1 : 0) +
-    (dailyQ.lessonsOrOpeningsDone >= 1 ? 1 : 0);
-
   const userInitial = (user.displayName?.trim().charAt(0) || 'K').toUpperCase();
   const isProfileActive = activeTab === 'profile';
   const isSettingsActive = activeTab === 'settings';
@@ -305,48 +294,6 @@ export function App() {
             </button>
           </nav>
 
-          {/* Compact Daily Quests Widget */}
-          <button
-            type="button"
-            onClick={() => switchTab(completedQuestsCount < 3 ? 'practice' : 'profile')}
-            className="w-full rounded-xl border border-[#2A2825] bg-[#1F1D1B] p-2.5 text-left transition hover:border-[#3E3B37]"
-          >
-            <div className="mb-1.5 flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider">
-              <span className="inline-flex items-center gap-1.5 text-[#9fd367]">
-                <GameIcon name="bullseye" className="h-3.5 w-3.5 text-[#81B64C]" />
-                Nhiệm Vụ Ngày
-              </span>
-              <span className="font-mono text-[#F5C563]">{completedQuestsCount}/3</span>
-            </div>
-            <div className="space-y-1 text-[10px] text-[#B8B6B1]">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1 truncate">
-                  {dailyQ.puzzlesSolved >= 5 && <CheckCircle2 className="h-2.5 w-2.5 text-[#81B64C]" />}
-                  Giải 5 đố chiến thuật
-                </span>
-                <span className="font-mono">{Math.min(5, dailyQ.puzzlesSolved)}/5</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1 truncate">
-                  {dailyQ.gamesOrClinicsDone >= 1 && (
-                    <CheckCircle2 className="h-2.5 w-2.5 text-[#81B64C]" />
-                  )}
-                  Đấu Bot / Sửa sai ván
-                </span>
-                <span className="font-mono">{Math.min(1, dailyQ.gamesOrClinicsDone)}/1</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1 truncate">
-                  {dailyQ.lessonsOrOpeningsDone >= 1 && (
-                    <CheckCircle2 className="h-2.5 w-2.5 text-[#81B64C]" />
-                  )}
-                  Bài học / Khai cuộc
-                </span>
-                <span className="font-mono">{Math.min(1, dailyQ.lessonsOrOpeningsDone)}/1</span>
-              </div>
-            </div>
-          </button>
-
           {/* Compact Board Theme & Board SFX Switcher */}
           <div className="rounded-xl border border-[#2A2825] bg-[#1F1D1B] p-2.5">
             <div className="mb-2 flex items-center justify-between">
@@ -398,30 +345,8 @@ export function App() {
           </div>
         </div>
 
-        {/* Bottom-Left Review Gift (Pen Icon) & Account Entry */}
+        {/* Bottom-Left Account Entry */}
         <div className="border-t border-[#24221F] bg-[#141311] p-3 space-y-2">
-          <a
-            href={feedbackFormUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="bottom-left-review-mahiru-link"
-            title="Mở Google Form viết đánh giá nhận tặng mã mở khóa Voice Mahiru"
-            className="group flex w-full items-center gap-2.5 rounded-xl border border-[#E5B869]/40 bg-gradient-to-r from-[#2A2318] via-[#221D16] to-[#1C1A16] px-2.5 py-2 text-left shadow-sm transition hover:border-[#E5B869]/85 hover:from-[#352C1D] hover:to-[#252019]"
-          >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#E5B869]/20 text-[#F5CE7E] ring-1 ring-[#E5B869]/35 transition group-hover:bg-[#E5B869]/30 group-hover:text-[#FFE3A8]">
-              <GameIcon name="quill-ink" className="h-4 w-4" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[11.5px] font-extrabold leading-tight text-[#F8E2AF] group-hover:text-white">
-                Viết đánh giá
-              </div>
-              <div className="truncate text-[10.5px] font-bold text-[#E5B869]">
-                {isMahiruUnlocked ? 'Đã nhận Mahiru' : 'Tặng Voice Mahiru'}
-              </div>
-            </div>
-            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#A89F8D] transition group-hover:translate-x-0.5 group-hover:text-[#F5CE7E]" />
-          </a>
-
           <button
             type="button"
             onClick={() => switchTab('profile')}
@@ -545,17 +470,6 @@ export function App() {
               );
             })}
 
-            <a
-              href={feedbackFormUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="mobile-review-mahiru-link"
-              title="Viết đánh giá tặng Voice Mahiru"
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#E5B869]/35 bg-[#2A2318] text-[#F5CE7E] transition hover:border-[#E5B869]/75 hover:text-white"
-            >
-              <GameIcon name="quill-ink" className="h-4 w-4" />
-            </a>
-
             <button
               type="button"
               data-testid="mobile-nav-tab-settings"
@@ -650,6 +564,52 @@ export function App() {
             {activeTab === 'settings' && <SettingsView />}
           </Suspense>
         </div>
+
+        {/* Bottom-Right Floating Review & Red Gift Box Button */}
+        <a
+          href={feedbackFormUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="bottom-right-review-mahiru-fab"
+          aria-label="Viết đánh giá nhận quà tặng Voice Mahiru"
+          title="Viết đánh giá DuckChess — Tặng miễn phí Voice Mahiru"
+          className="group fixed bottom-4 right-4 z-40 flex items-center gap-2.5 select-none"
+        >
+          {/* Hover slide-out reward detail callout */}
+          <div className="pointer-events-none hidden sm:flex flex-col items-end rounded-xl border border-[#3E3B37] bg-[#181715]/95 px-3 py-2 text-right opacity-0 translate-x-2 shadow-2xl backdrop-blur transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100">
+            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-white">
+              Viết đánh giá DuckChess
+              <ExternalLink className="h-3 w-3 text-[#9FD367]" />
+            </span>
+            <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-bold text-[#FF7A7A]">
+              <GameIcon name="present" className="h-3 w-3 text-[#EF4444]" />
+              {isMahiruUnlocked ? 'Đã nhận quà Voice Mahiru' : 'Tặng miễn phí Voice Mahiru'}
+            </span>
+          </div>
+
+          {/* Green Circular Icon + Top-Left Red Gift Box + Visible "Viết đánh giá" Caption */}
+          <div className="relative flex flex-col items-center">
+            <div className="relative flex h-14 w-14 items-center justify-center rounded-full border-2 border-[#B9EC87]/65 bg-gradient-to-br from-[#8CC652] via-[#78AE40] to-[#548526] text-white shadow-[0_8px_22px_rgba(0,0,0,0.6),0_0_18px_rgba(129,182,76,0.42)] transition-all duration-200 group-hover:scale-105 group-hover:border-[#D7F9B4] group-hover:shadow-[0_10px_28px_rgba(0,0,0,0.7),0_0_24px_rgba(140,198,82,0.65)]">
+              <GameIcon
+                name="pencil"
+                className="h-6 w-6 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.35)] transition-transform duration-200 group-hover:-rotate-6"
+              />
+
+              {/* Red Gift Box Badge on Top-Left Corner */}
+              <span className="absolute -left-1.5 -top-1.5 flex h-7 w-7 items-center justify-center rounded-lg border-2 border-[#181715] bg-gradient-to-br from-[#FF5252] to-[#D61F1F] text-white shadow-[0_4px_12px_rgba(239,68,68,0.65)] ring-1 ring-[#FCA5A5]/55 transition-transform duration-200 group-hover:-rotate-12 group-hover:scale-110">
+                <GameIcon
+                  name="present"
+                  className="h-4 w-4 text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.35)]"
+                />
+              </span>
+            </div>
+
+            {/* Always-visible "Viết đánh giá" description pill */}
+            <span className="-mt-2 relative z-10 whitespace-nowrap rounded-full border border-[#81B64C]/70 bg-[#161513]/95 px-2.5 py-0.5 text-[10.5px] font-extrabold tracking-tight text-[#F3F8EC] shadow-[0_4px_10px_rgba(0,0,0,0.65)] transition-colors duration-200 group-hover:border-[#B9EC87] group-hover:bg-[#1E2616] group-hover:text-white">
+              Viết đánh giá
+            </span>
+          </div>
+        </a>
       </main>
     </div>
   );
