@@ -565,51 +565,50 @@ export function App() {
           </Suspense>
         </div>
 
-        {/* Bottom-Right Floating Review & Red Gift Box Button */}
-        <a
-          href={feedbackFormUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          data-testid="bottom-right-review-mahiru-fab"
-          aria-label="Viết đánh giá nhận quà tặng Voice Mahiru"
-          title="Viết đánh giá DuckChess — Tặng miễn phí Voice Mahiru"
-          className="group fixed bottom-4 right-4 z-40 flex items-center gap-2.5 select-none"
-        >
-          {/* Hover slide-out reward detail callout */}
-          <div className="pointer-events-none hidden sm:flex flex-col items-end rounded-xl border border-[#3E3B37] bg-[#181715]/95 px-3 py-2 text-right opacity-0 translate-x-2 shadow-2xl backdrop-blur transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100">
-            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-white">
-              Viết đánh giá DuckChess
-              <ExternalLink className="h-3 w-3 text-[#9FD367]" />
-            </span>
-            <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-bold text-[#FF7A7A]">
-              <GameIcon name="present" className="h-3 w-3 text-[#EF4444]" />
-              {isMahiruUnlocked ? 'Đã nhận quà Voice Mahiru' : 'Tặng miễn phí Voice Mahiru'}
-            </span>
-          </div>
+        {/* Bottom-Right Floating Review & Red Gift Box Button (strictly confined hitbox) */}
+        <div className="pointer-events-none fixed bottom-3 right-3 z-40 select-none">
+          <a
+            href={feedbackFormUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="bottom-right-review-mahiru-fab"
+            aria-label="Viết đánh giá nhận quà tặng Voice Mahiru"
+            className="group pointer-events-auto relative inline-flex flex-col items-center"
+          >
+            {/* Hover callout positioned above button with zero layout/pointer footprint */}
+            <div className="pointer-events-none invisible absolute bottom-full right-0 mb-2.5 hidden w-max flex-col items-end rounded-xl border border-[#3E3B37] bg-[#181715]/95 px-3 py-2 text-right opacity-0 translate-y-1 shadow-2xl backdrop-blur transition-all duration-150 sm:flex group-hover:visible group-hover:translate-y-0 group-hover:opacity-100">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-white">
+                Viết đánh giá DuckChess
+                <ExternalLink className="h-3 w-3 text-[#9FD367]" />
+              </span>
+              <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-bold text-[#FF7A7A]">
+                <GameIcon name="present" className="h-3 w-3 text-[#EF4444]" />
+                {isMahiruUnlocked ? 'Đã nhận quà Voice Mahiru' : 'Tặng miễn phí Voice Mahiru'}
+              </span>
+            </div>
 
-          {/* Green Circular Icon + Top-Left Red Gift Box + Visible "Viết đánh giá" Caption */}
-          <div className="relative flex flex-col items-center">
-            <div className="relative flex h-14 w-14 items-center justify-center rounded-full border-2 border-[#B9EC87]/65 bg-gradient-to-br from-[#8CC652] via-[#78AE40] to-[#548526] text-white shadow-[0_8px_22px_rgba(0,0,0,0.6),0_0_18px_rgba(129,182,76,0.42)] transition-all duration-200 group-hover:scale-105 group-hover:border-[#D7F9B4] group-hover:shadow-[0_10px_28px_rgba(0,0,0,0.7),0_0_24px_rgba(140,198,82,0.65)]">
+            {/* Green Circular Icon + Top-Left Red Gift Box */}
+            <div className="relative flex h-13 w-13 items-center justify-center rounded-full border-2 border-[#B9EC87]/65 bg-gradient-to-br from-[#8CC652] via-[#78AE40] to-[#548526] text-white shadow-[0_8px_22px_rgba(0,0,0,0.6),0_0_18px_rgba(129,182,76,0.42)] transition-all duration-200 group-hover:scale-105 group-hover:border-[#D7F9B4] group-hover:shadow-[0_10px_28px_rgba(0,0,0,0.7),0_0_24px_rgba(140,198,82,0.65)]" style={{ width: '52px', height: '52px' }}>
               <GameIcon
                 name="pencil"
-                className="h-6 w-6 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.35)] transition-transform duration-200 group-hover:-rotate-6"
+                className="h-5 w-5 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.35)] transition-transform duration-200 group-hover:-rotate-6"
               />
 
               {/* Red Gift Box Badge on Top-Left Corner */}
-              <span className="absolute -left-1.5 -top-1.5 flex h-7 w-7 items-center justify-center rounded-lg border-2 border-[#181715] bg-gradient-to-br from-[#FF5252] to-[#D61F1F] text-white shadow-[0_4px_12px_rgba(239,68,68,0.65)] ring-1 ring-[#FCA5A5]/55 transition-transform duration-200 group-hover:-rotate-12 group-hover:scale-110">
+              <span className="absolute -left-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-lg border-2 border-[#181715] bg-gradient-to-br from-[#FF5252] to-[#D61F1F] text-white shadow-[0_4px_12px_rgba(239,68,68,0.65)] ring-1 ring-[#FCA5A5]/55 transition-transform duration-200 group-hover:-rotate-12 group-hover:scale-110">
                 <GameIcon
                   name="present"
-                  className="h-4 w-4 text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.35)]"
+                  className="h-3.5 w-3.5 text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.35)]"
                 />
               </span>
             </div>
 
             {/* Always-visible "Viết đánh giá" description pill */}
-            <span className="-mt-2 relative z-10 whitespace-nowrap rounded-full border border-[#81B64C]/70 bg-[#161513]/95 px-2.5 py-0.5 text-[10.5px] font-extrabold tracking-tight text-[#F3F8EC] shadow-[0_4px_10px_rgba(0,0,0,0.65)] transition-colors duration-200 group-hover:border-[#B9EC87] group-hover:bg-[#1E2616] group-hover:text-white">
+            <span className="-mt-1.5 relative z-10 whitespace-nowrap rounded-full border border-[#81B64C]/70 bg-[#161513]/95 px-2.5 py-0.5 text-[10px] font-extrabold tracking-tight text-[#F3F8EC] shadow-[0_4px_10px_rgba(0,0,0,0.65)] transition-colors duration-200 group-hover:border-[#B9EC87] group-hover:bg-[#1E2616] group-hover:text-white">
               Viết đánh giá
             </span>
-          </div>
-        </a>
+          </a>
+        </div>
       </main>
     </div>
   );
