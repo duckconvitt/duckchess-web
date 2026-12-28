@@ -968,9 +968,15 @@ export async function handleProtectedVoiceHttpRequest(req, res, customDb) {
   const parsed = new URL(fullUrlStr);
   const voiceSecrets = loadLocalVoiceSecretsMap();
   const db = customDb || getDefaultDatabase();
+  const clientIp = extractClientIp(
+    (h) => getNodeHeader(req, h),
+    req.socket?.remoteAddress || '127.0.0.1',
+    { trustProxy: process.env.TRUST_PROXY === '1' },
+  );
 
   if (req.method === 'GET' && parsed.pathname === '/api/voice/status') {
     try {
+      enforceMemoryRateLimit(`node_voice_status:${clientIp}`, 60, 60_000);
       const token = extractNodeSessionToken(req);
       if (!token) {
         res.writeHead(200, {
@@ -1053,7 +1059,17 @@ export async function handleProtectedVoiceHttpRequest(req, res, customDb) {
         }),
       );
       return;
-    } catch {
+    } catch (err) {
+      if (err?.statusCode === 429) {
+        res.writeHead(429, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          ...(err.retryAfterSec ? { 'Retry-After': String(err.retryAfterSec) } : {}),
+          ...SECURITY_HEADERS,
+        });
+        res.end(JSON.stringify({ ok: false, error: toSafePublicErrorMessage(err) }));
+        return;
+      }
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         ...SECURITY_HEADERS,
@@ -1180,6 +1196,18 @@ export async function handleProtectedVoiceHttpRequest(req, res, customDb) {
   }
 
   if (req.method === 'GET' && parsed.pathname.startsWith('/api/voice/asset/')) {
+    try {
+      enforceMemoryRateLimit(`node_voice_asset:${clientIp}`, 60, 60_000);
+    } catch (err) {
+      res.writeHead(429, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        ...(err?.retryAfterSec ? { 'Retry-After': String(err.retryAfterSec) } : {}),
+        ...SECURITY_HEADERS,
+      });
+      res.end(JSON.stringify({ ok: false, error: toSafePublicErrorMessage(err) }));
+      return;
+    }
     const fileName = parsed.pathname.slice('/api/voice/asset/'.length);
     const targetVoiceId = resolveVoiceIdForAssetFile(fileName);
     if (!targetVoiceId) {
@@ -1295,6 +1323,7 @@ export async function handleTtsHttpRequest(req, res, customDb) {
         if (prefetchOnly) {
           res.writeHead(200, {
             'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
             ...SECURITY_HEADERS,
           });
           res.end(JSON.stringify({ ok: true, cached: true }));
@@ -1341,6 +1370,7 @@ export async function handleTtsHttpRequest(req, res, customDb) {
       }
       res.writeHead(202, {
         'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
         ...SECURITY_HEADERS,
       });
       res.end(JSON.stringify({ queued: true }));

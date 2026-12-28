@@ -240,6 +240,11 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       err.statusCode = 403;
       throw err;
     }
+    if (row.provider === 'google' && !row.password_hash) {
+      const err = new Error('Tài khoản liên kết Google không hỗ trợ đặt mật khẩu riêng.');
+      err.statusCode = 403;
+      throw err;
+    }
     const newPassword = String(payload.newPassword ?? '');
     if (newPassword.length < 6 || newPassword.length > 128) {
       throw new Error('Mật khẩu mới phải từ 6 đến 128 ký tự.');

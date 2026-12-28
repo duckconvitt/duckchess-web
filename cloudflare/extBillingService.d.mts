@@ -1,9 +1,12 @@
 export const FREE_DAILY_GAME_LIMIT: number;
 export const CONSUME_MIN_PLY: number;
 export const MAX_DAILY_PREVIEW_HITS: number;
+export const GAME_HASH_IDLE_TTL_MS: number;
 export const GAME_HASH_TTL_MS: number;
+export const GAME_HASH_MAX_LIFETIME_MS: number;
 export const DEFAULT_VIP_PRICE_VND: number;
 export const VIP_DAYS_PER_MONTH: number;
+export const HANDOFF_INIT_COOKIE: string;
 export const HANDOFF_CHALLENGE_RE: RegExp;
 export const ALLOWED_HANDOFF_REFERER_ORIGINS: Set<string>;
 
@@ -55,9 +58,18 @@ export function consumeDailyGameForUser(
   consumedNow?: boolean;
   [key: string]: unknown;
 }>;
+export function storeAuthHandoff(
+  d1: unknown,
+  handoffChallenge: string,
+  sessionToken: string,
+  userId: string,
+  clientIp?: string,
+  nowMs?: number,
+): Promise<void>;
 export function consumeAuthHandoff(
   d1: unknown,
   pollVerifier: string,
+  clientIp?: string,
   nowMs?: number,
 ): Promise<{ token: string; userId: string } | null>;
 export function extractPublicCodeCandidateFromTransfer(

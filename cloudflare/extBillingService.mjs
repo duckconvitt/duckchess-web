@@ -3,9 +3,9 @@
  *
  * Features:
  * 1. Google OAuth 2.0 Sign-In (Authorization Code flow + GIS ID Token verification) + DuckChess Account Sync
- * 2. Cross-Browser / iOS Safari PKCE One-Time Auth Handoff Polling (`POST /api/ext/auth/poll`)
- * 3. Daily 5-Game Free Quota (`00:00 UTC+7` reset, idempotent per `(user_id, date_vn, game_hash)` with 45m TTL & monotonic ply, consumes at `ply >= 4`)
- * 4. Automatic `20.000đ / 30 ngày` VietQR Generator + Atomic Constant-Time SePay Webhook (`/api/ext/webhook/sepay`)
+ * 2. Cross-Browser / iOS Safari IP-Bound PKCE One-Time Auth Handoff Polling (`POST /api/ext/auth/poll`)
+ * 3. Daily 5-Game Free Quota (`00:00 UTC+7` reset, idempotent per `(user_id, date_vn, game_hash)` with 45m idle TTL, 3h cap & monotonic ply)
+ * 4. Automatic `20.000đ / 30 ngày` VietQR Generator + Fail-Closed Atomic Constant-Time SePay Webhook (`/api/ext/webhook/sepay`)
  */
 
 import { createCloudflareD1Service } from './d1Service.mjs';
@@ -29,13 +29,16 @@ import {
 export const FREE_DAILY_GAME_LIMIT = 5;
 export const CONSUME_MIN_PLY = 4;
 export const MAX_DAILY_PREVIEW_HITS = 18;
-export const GAME_HASH_TTL_MS = 45 * 60_000; // 45 minutes max session reuse per gameHash
+export const GAME_HASH_IDLE_TTL_MS = 45 * 60_000; // 45 minutes idle timeout since last activity
+export const GAME_HASH_TTL_MS = GAME_HASH_IDLE_TTL_MS;
+export const GAME_HASH_MAX_LIFETIME_MS = 3 * 3600_000; // 3 hours absolute ceiling per gameHash
 export const DEFAULT_VIP_PRICE_VND = 20_000;
 export const VIP_DAYS_PER_MONTH = 30;
 const VN_OFFSET_MS = 7 * 3600_000;
 const DAY_MS = 86_400_000;
 const HANDOFF_TTL_MS = 3 * 60_000; // 3 minutes
 const OAUTH_NONCE_COOKIE = 'dc_ext_oauth';
+export const HANDOFF_INIT_COOKIE = 'dc_ext_hinit';
 export const HANDOFF_CHALLENGE_RE = /^[0-9a-f]{64}$/i;
 const GAME_HASH_RE = /^[a-zA-Z0-9_:-]{8,80}$/;
 
@@ -214,6 +217,7 @@ export async function ensureExtensionTables(d1) {
          handoff_id TEXT PRIMARY KEY,
          session_token TEXT NOT NULL,
          user_id TEXT NOT NULL,
+         ip_hash TEXT NOT NULL DEFAULT '',
          expires_at_ms INTEGER NOT NULL,
          created_at_ms INTEGER NOT NULL,
          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -270,6 +274,9 @@ export async function ensureExtensionTables(d1) {
       `CREATE INDEX IF NOT EXISTS idx_ext_daily_games_user_date ON ext_daily_games(user_id, date_vn)`,
     ),
     d1.prepare(
+      `CREATE INDEX IF NOT EXISTS idx_ext_daily_games_created ON ext_daily_games(created_at_ms)`,
+    ),
+    d1.prepare(
       `CREATE INDEX IF NOT EXISTS idx_ext_daily_previews_updated ON ext_daily_previews(updated_at_ms)`,
     ),
     d1.prepare(
@@ -277,20 +284,38 @@ export async function ensureExtensionTables(d1) {
     ),
   ]);
 
-  // Backward-compatible schema upgrade if `ext_daily_games` was created by migration 0004
+  // Safe column inspection & upgrade if tables pre-existed from earlier migrations
   try {
-    await d1
-      .prepare('ALTER TABLE ext_daily_games ADD COLUMN last_ply INTEGER NOT NULL DEFAULT 4')
-      .run();
+    const gameInfo = await d1.prepare('PRAGMA table_info(ext_daily_games)').all();
+    const gameCols = new Set(
+      (gameInfo?.results || []).map((c) => String(c?.name || '').toLowerCase()),
+    );
+    if (!gameCols.has('last_ply')) {
+      await d1
+        .prepare('ALTER TABLE ext_daily_games ADD COLUMN last_ply INTEGER NOT NULL DEFAULT 4')
+        .run();
+    }
+    if (!gameCols.has('updated_at_ms')) {
+      await d1
+        .prepare('ALTER TABLE ext_daily_games ADD COLUMN updated_at_ms INTEGER NOT NULL DEFAULT 0')
+        .run();
+    }
   } catch {
-    // Column already exists
+    // Already up-to-date
   }
+
   try {
-    await d1
-      .prepare('ALTER TABLE ext_daily_games ADD COLUMN updated_at_ms INTEGER NOT NULL DEFAULT 0')
-      .run();
+    const handoffInfo = await d1.prepare('PRAGMA table_info(ext_auth_handoffs)').all();
+    const handoffCols = new Set(
+      (handoffInfo?.results || []).map((c) => String(c?.name || '').toLowerCase()),
+    );
+    if (!handoffCols.has('ip_hash')) {
+      await d1
+        .prepare("ALTER TABLE ext_auth_handoffs ADD COLUMN ip_hash TEXT NOT NULL DEFAULT ''")
+        .run();
+    }
   } catch {
-    // Column already exists
+    // Already up-to-date
   }
 
   extTablesBooted.add(d1);
@@ -341,6 +366,8 @@ function extHtmlResponse(html, status = 200, setCookies = []) {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
     headers.set(k, v);
   }
+  // Strict no-referrer on OAuth popup & callback HTML so `?handoff=` / `?code=&state=` never leak
+  headers.set('Referrer-Policy', 'no-referrer');
   // Allow window.opener.postMessage back to the opening Chess.com / Lichess tab
   headers.set('Cross-Origin-Opener-Policy', 'unsafe-none');
   headers.set(
@@ -520,15 +547,21 @@ export async function consumeDailyGameForUser(d1, user, payload, env, nowMs = Da
   const { dateVn } = preStatus;
   const existingGame = await d1
     .prepare(
-      'SELECT created_at_ms, last_ply FROM ext_daily_games WHERE user_id = ? AND date_vn = ? AND game_hash = ? LIMIT 1',
+      'SELECT created_at_ms, updated_at_ms, last_ply FROM ext_daily_games WHERE user_id = ? AND date_vn = ? AND game_hash = ? LIMIT 1',
     )
     .bind(user.id, dateVn, gameHash)
     .first();
 
   if (existingGame) {
     const createdAtMs = Number(existingGame.created_at_ms || 0);
+    const lastActiveMs = Math.max(createdAtMs, Number(existingGame.updated_at_ms || 0));
     const lastPly = Number(existingGame.last_ply || CONSUME_MIN_PLY);
-    if (nowMs - createdAtMs > GAME_HASH_TTL_MS || (lastPly >= 10 && ply < lastPly - 2)) {
+    if (
+      nowMs - lastActiveMs > GAME_HASH_IDLE_TTL_MS ||
+      nowMs - createdAtMs > GAME_HASH_MAX_LIFETIME_MS ||
+      ply < CONSUME_MIN_PLY ||
+      (lastPly >= CONSUME_MIN_PLY && ply < lastPly - 2)
+    ) {
       return {
         ok: false,
         httpStatus: 409,
@@ -648,36 +681,54 @@ export async function consumeDailyGameForUser(d1, user, payload, env, nowMs = Da
   };
 }
 
-async function storeAuthHandoff(d1, handoffChallenge, sessionToken, userId, nowMs = Date.now()) {
+export async function storeAuthHandoff(
+  d1,
+  handoffChallenge,
+  sessionToken,
+  userId,
+  clientIp = '0.0.0.0',
+  nowMs = Date.now(),
+) {
   const cleanChallenge = String(handoffChallenge || '').trim().toLowerCase();
   if (!HANDOFF_CHALLENGE_RE.test(cleanChallenge)) return;
+  const ipHash = await hashClientIdentifier(clientIp || '0.0.0.0');
   await ensureExtensionTables(d1);
   await d1.batch([
     d1.prepare('DELETE FROM ext_auth_handoffs WHERE expires_at_ms <= ?').bind(nowMs),
     d1
       .prepare(
-        `INSERT OR REPLACE INTO ext_auth_handoffs (handoff_id, session_token, user_id, expires_at_ms, created_at_ms)
-         VALUES (?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO ext_auth_handoffs (
+           handoff_id, session_token, user_id, ip_hash, expires_at_ms, created_at_ms
+         )
+         VALUES (?, ?, ?, ?, ?, ?)`,
       )
-      .bind(cleanChallenge, sessionToken, userId, nowMs + HANDOFF_TTL_MS, nowMs),
+      .bind(cleanChallenge, sessionToken, userId, ipHash, nowMs + HANDOFF_TTL_MS, nowMs),
   ]);
 }
 
 /**
- * PKCE Atomic One-Time Handoff Consumer:
- * Verifies `SHA256_hex(pollVerifier.toLowerCase()) === handoff_id` and atomically deletes + returns
- * the session in a SINGLE SQL statement (`DELETE ... RETURNING`) to eliminate TOCTOU races.
+ * PKCE + Client-IP Bound Atomic One-Time Handoff Consumer:
+ * Verifies `SHA256_hex(pollVerifier.toLowerCase()) === handoff_id` AND `ip_hash === hashClientIdentifier(clientIp)`,
+ * atomically deleting + returning the session in a SINGLE SQL statement (`DELETE ... RETURNING`).
  */
-export async function consumeAuthHandoff(d1, pollVerifier, nowMs = Date.now()) {
+export async function consumeAuthHandoff(
+  d1,
+  pollVerifier,
+  clientIp = '0.0.0.0',
+  nowMs = Date.now(),
+) {
   const cleanVerifier = String(pollVerifier || '').trim().toLowerCase();
   if (!HANDOFF_CHALLENGE_RE.test(cleanVerifier)) return null;
-  const challengeHex = await sha256Hex(cleanVerifier);
+  const [challengeHex, ipHash] = await Promise.all([
+    sha256Hex(cleanVerifier),
+    hashClientIdentifier(clientIp || '0.0.0.0'),
+  ]);
   await ensureExtensionTables(d1);
   const row = await d1
     .prepare(
-      'DELETE FROM ext_auth_handoffs WHERE handoff_id = ? AND expires_at_ms > ? RETURNING session_token, user_id',
+      'DELETE FROM ext_auth_handoffs WHERE handoff_id = ? AND expires_at_ms > ? AND ip_hash = ? RETURNING session_token, user_id',
     )
-    .bind(challengeHex, nowMs)
+    .bind(challengeHex, nowMs, ipHash)
     .first();
   if (!row || !row.session_token) return null;
   return { token: String(row.session_token), userId: String(row.user_id) };
@@ -715,6 +766,20 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
     );
   }
 
+  // Fail-closed 503 if beneficiary bank account VIETQR_ACCOUNT_NO is not configured (>= 6 alnum chars)
+  const expectedAccountRaw = String(env?.VIETQR_ACCOUNT_NO || '').trim();
+  const normExpected = normalizeBankAccountNumber(expectedAccountRaw);
+  if (!normExpected || normExpected.length < 6) {
+    return extJsonResponse(
+      request,
+      {
+        ok: false,
+        error: 'Beneficiary bank account VIETQR_ACCOUNT_NO is not configured on server.',
+      },
+      503,
+    );
+  }
+
   const authHdr = String(request.headers.get('authorization') || '').trim();
   const apiKeyHdr = String(request.headers.get('x-api-key') || '').trim();
   let submittedSecret = apiKeyHdr;
@@ -735,19 +800,14 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
     return extJsonResponse(request, { ok: true, ignored: true, reason: 'not_incoming_transfer' });
   }
 
-  // Enforce beneficiary bank account match when VIETQR_ACCOUNT_NO is configured
-  const expectedAccountRaw = String(env?.VIETQR_ACCOUNT_NO || '').trim();
-  const normExpected = normalizeBankAccountNumber(expectedAccountRaw);
-  if (normExpected) {
-    const normAcct = normalizeBankAccountNumber(body.accountNumber);
-    const normSubAcct = normalizeBankAccountNumber(body.subAccount);
-    if (normAcct !== normExpected && normSubAcct !== normExpected) {
-      return extJsonResponse(request, {
-        ok: true,
-        granted: false,
-        reason: 'account_mismatch',
-      });
-    }
+  const normAcct = normalizeBankAccountNumber(body.accountNumber);
+  const normSubAcct = normalizeBankAccountNumber(body.subAccount);
+  if (normAcct !== normExpected && normSubAcct !== normExpected) {
+    return extJsonResponse(request, {
+      ok: true,
+      granted: false,
+      reason: 'account_mismatch',
+    });
   }
 
   // Distinct namespaced transaction identifier (`id:...` vs `ref:<GATEWAY>:...`)
@@ -950,7 +1010,10 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
   if (request.method === 'OPTIONS') {
     return new Response(null, {
       status: 204,
-      headers: buildExtCorsHeaders(request),
+      headers: {
+        ...SECURITY_HEADERS,
+        ...buildExtCorsHeaders(request),
+      },
     });
   }
 
@@ -985,6 +1048,11 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       );
       const openerOrigin = sanitizeOpenerOrigin(url.searchParams.get('origin') || '');
       const { mode, clientId } = resolveGoogleAuthMode(env);
+      const setCookies = handoffId
+        ? [
+            `${HANDOFF_INIT_COOKIE}=${handoffId}; Path=/api/ext/auth; HttpOnly; SameSite=Lax; Max-Age=300${isSecure ? '; Secure' : ''}`,
+          ]
+        : [];
       return extHtmlResponse(
         renderExtAuthPopupHtml({
           handoffId,
@@ -992,6 +1060,8 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
           googleMode: mode,
           googleClientId: clientId,
         }),
+        200,
+        setCookies,
       );
     }
 
@@ -999,11 +1069,46 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
     if (method === 'GET' && pathname === '/api/ext/auth/google/start') {
       enforceMemoryRateLimit(`ext_gstart:${clientIp}`, 15, 60_000);
       const { mode, clientId } = resolveGoogleAuthMode(env);
-      const handoffId = sanitizeHandoffChallengeForRequest(
+      const candidateHandoff = sanitizeHandoffChallengeForRequest(
         url.searchParams.get('handoff') || '',
         request,
       );
       const openerOrigin = sanitizeOpenerOrigin(url.searchParams.get('origin') || '');
+
+      // Enforce ALL 3 anti-phishing checks before binding `handoffId` into Google OAuth `state.h`:
+      // (a) Sec-Fetch-Site === 'same-origin'
+      // (b) Referer origin === url.origin
+      // (c) HttpOnly cookie `dc_ext_hinit` constant-time matches `candidateHandoff`
+      let handoffId = '';
+      if (candidateHandoff) {
+        const secFetchSite = String(request.headers.get('sec-fetch-site') || '')
+          .trim()
+          .toLowerCase();
+        const refererHdr = String(request.headers.get('referer') || '').trim();
+        let refererSameOrigin = false;
+        if (refererHdr) {
+          try {
+            refererSameOrigin = new URL(refererHdr).origin === url.origin;
+          } catch {
+            refererSameOrigin = false;
+          }
+        }
+        const cookies = parseCookieHeader(request.headers.get('cookie') || '');
+        const cookieHinit = String(cookies[HANDOFF_INIT_COOKIE] || '')
+          .trim()
+          .toLowerCase();
+        const cookieMatched =
+          HANDOFF_CHALLENGE_RE.test(cookieHinit) &&
+          (await constantTimeSecretEquals(cookieHinit, candidateHandoff));
+
+        if (secFetchSite === 'same-origin' && refererSameOrigin && cookieMatched) {
+          handoffId = candidateHandoff;
+        }
+      }
+
+      const cookieAttr = isSecure ? '; Secure' : '';
+      const clearHinitCookie = `${HANDOFF_INIT_COOKIE}=; Path=/api/ext/auth; HttpOnly; SameSite=Lax; Max-Age=0${cookieAttr}`;
+
       if (mode !== 'oauth_code') {
         return extHtmlResponse(
           renderExtAuthPopupHtml({
@@ -1015,6 +1120,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
               'Máy chủ chưa gắn GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET. Vui lòng đăng nhập bằng tài khoản DuckChess bên dưới.',
           }),
           400,
+          [clearHinitCookie],
         );
       }
 
@@ -1039,17 +1145,20 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       googleUrl.searchParams.set('prompt', 'select_account');
       googleUrl.searchParams.set('state', signedState);
 
-      const cookieAttr = isSecure ? '; Secure' : '';
       const nonceCookie = `${OAUTH_NONCE_COOKIE}=${nonce}; Path=/api/ext/auth/google; HttpOnly; SameSite=Lax; Max-Age=600${cookieAttr}`;
+      const redirectHeaders = new Headers();
+      for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+        redirectHeaders.set(k, v);
+      }
+      redirectHeaders.set('Referrer-Policy', 'no-referrer');
+      redirectHeaders.set('Location', googleUrl.toString());
+      redirectHeaders.set('Cache-Control', 'no-store');
+      redirectHeaders.append('Set-Cookie', nonceCookie);
+      redirectHeaders.append('Set-Cookie', clearHinitCookie);
+
       return new Response(null, {
         status: 302,
-        headers: {
-          ...SECURITY_HEADERS,
-          'Referrer-Policy': 'no-referrer',
-          Location: googleUrl.toString(),
-          'Set-Cookie': nonceCookie,
-          'Cache-Control': 'no-store',
-        },
+        headers: redirectHeaders,
       });
     }
 
@@ -1057,7 +1166,10 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
     if (method === 'GET' && pathname === '/api/ext/auth/google/callback') {
       enforceMemoryRateLimit(`ext_gcb:${clientIp}`, 15, 60_000);
       const { mode, clientId, clientSecret } = resolveGoogleAuthMode(env);
-      const clearNonceCookie = `${OAUTH_NONCE_COOKIE}=; Path=/api/ext/auth/google; HttpOnly; SameSite=Lax; Max-Age=0${isSecure ? '; Secure' : ''}`;
+      const cookieAttr = isSecure ? '; Secure' : '';
+      const clearNonceCookie = `${OAUTH_NONCE_COOKIE}=; Path=/api/ext/auth/google; HttpOnly; SameSite=Lax; Max-Age=0${cookieAttr}`;
+      const clearHinitCookie = `${HANDOFF_INIT_COOKIE}=; Path=/api/ext/auth; HttpOnly; SameSite=Lax; Max-Age=0${cookieAttr}`;
+      const clearCookies = [clearNonceCookie, clearHinitCookie];
 
       const rawState = String(url.searchParams.get('state') || '');
       const code = String(url.searchParams.get('code') || '').trim();
@@ -1070,7 +1182,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
             errorText: 'Phiên đăng nhập Google đã bị hủy hoặc không hợp lệ.',
           }),
           400,
-          [clearNonceCookie],
+          clearCookies,
         );
       }
 
@@ -1083,7 +1195,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
             errorText: 'Chữ ký bảo mật OAuth State không khớp.',
           }),
           403,
-          [clearNonceCookie],
+          clearCookies,
         );
       }
 
@@ -1115,7 +1227,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
             errorText: 'Phiên xác thực Google đã hết hạn (quá 10 phút). Vui lòng bấm thử lại.',
           }),
           403,
-          [clearNonceCookie],
+          clearCookies,
         );
       }
 
@@ -1141,7 +1253,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
             errorText: 'Không thể đổi mã xác thực với Google. Vui lòng thử lại.',
           }),
           502,
-          [clearNonceCookie],
+          clearCookies,
         );
       }
       const tokenJson = await tokenRes.json();
@@ -1164,7 +1276,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       });
 
       if (stateHandoff) {
-        await storeAuthHandoff(d1, stateHandoff, token, user.id);
+        await storeAuthHandoff(d1, stateHandoff, token, user.id, clientIp);
       }
       const quota = await getQuotaStatusForUser(d1, user, env);
       return extHtmlResponse(
@@ -1175,7 +1287,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
           openerOrigin: sanitizeOpenerOrigin(parsedState.o || ''),
         }),
         200,
-        [clearNonceCookie],
+        clearCookies,
       );
     }
 
@@ -1220,7 +1332,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
         pictureUrl: claims.picture,
       });
       if (body.handoffId) {
-        await storeAuthHandoff(d1, body.handoffId, token, user.id);
+        await storeAuthHandoff(d1, body.handoffId, token, user.id, clientIp);
       }
       const quota = await getQuotaStatusForUser(d1, user, env);
       return extJsonResponse(request, { ok: true, token, user: quota.user, quota });
@@ -1235,6 +1347,8 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       const body = await readExtJson(request, 4096);
       const acctKey = String(body?.identifier || '')
         .trim()
+        .replace(/^[@#]+/, '')
+        .trim()
         .toLowerCase()
         .slice(0, 48);
       if (acctKey) {
@@ -1248,7 +1362,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       }
       const { token, user } = await db.loginAccount(body);
       if (body.handoffId) {
-        await storeAuthHandoff(d1, body.handoffId, token, user.id);
+        await storeAuthHandoff(d1, body.handoffId, token, user.id, clientIp);
       }
       const quota = await getQuotaStatusForUser(d1, user, env);
       return extJsonResponse(request, { ok: true, token, user: quota.user, quota });
@@ -1265,13 +1379,13 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       const body = await readExtJson(request, 8192);
       const { token, user } = await db.registerAccount(body);
       if (body.handoffId) {
-        await storeAuthHandoff(d1, body.handoffId, token, user.id);
+        await storeAuthHandoff(d1, body.handoffId, token, user.id, clientIp);
       }
       const quota = await getQuotaStatusForUser(d1, user, env);
       return extJsonResponse(request, { ok: true, token, user: quota.user, quota });
     }
 
-    // 8. Cross-Browser / iOS Safari PKCE One-Time Auth Handoff Poll (`POST /api/ext/auth/poll`)
+    // 8. Cross-Browser / iOS Safari IP-Bound PKCE One-Time Auth Handoff Poll (`POST /api/ext/auth/poll`)
     if (pathname === '/api/ext/auth/poll') {
       if (method !== 'POST') {
         return extJsonResponse(
@@ -1287,7 +1401,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       if (!HANDOFF_CHALLENGE_RE.test(pollVerifier)) {
         return extJsonResponse(request, { ok: false, error: 'Invalid pollVerifier.' }, 400);
       }
-      const claimed = await consumeAuthHandoff(d1, pollVerifier);
+      const claimed = await consumeAuthHandoff(d1, pollVerifier, clientIp);
       if (!claimed) {
         return extJsonResponse(request, { ok: true, ready: false });
       }
@@ -1307,6 +1421,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
 
     // 9. Logout Extension Session (`POST /api/ext/auth/logout`)
     if (method === 'POST' && pathname === '/api/ext/auth/logout') {
+      enforceMemoryRateLimit(`ext_logout:${clientIp}`, 30, 60_000);
       const extracted = extractSessionTokenFromHeaders((h) =>
         h.toLowerCase() === 'cookie' ? null : request.headers.get(h),
       );

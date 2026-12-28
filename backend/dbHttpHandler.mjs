@@ -134,7 +134,12 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
     if (method === 'POST' && pathname === '/api/db/auth/login') {
       enforceMemoryRateLimit(`node_auth_login:${clientIp}`, 10, 60_000);
       const body = await readJsonBody(req, 4096);
-      const acctKey = String(body?.identifier || '').trim().toLowerCase().slice(0, 48);
+      const acctKey = String(body?.identifier || '')
+        .trim()
+        .replace(/^[@#]+/, '')
+        .trim()
+        .toLowerCase()
+        .slice(0, 48);
       if (acctKey) {
         enforceMemoryRateLimit(`node_auth_login_acct:${acctKey}`, 6, 60_000);
       }

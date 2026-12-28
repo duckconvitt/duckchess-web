@@ -50,6 +50,8 @@ const POPUP_CSS = `
   .google-btn[aria-disabled="true"]{opacity:0.6;cursor:not-allowed}
   .gsi-wrap{display:flex;justify-content:center;margin-bottom:4px}
   .note-box{margin-top:8px;padding:8px 10px;border-radius:9px;background:rgba(245,158,11,0.13);border:1px solid rgba(251,191,36,0.4);color:#fde68a;font-size:11.5px;line-height:1.4}
+  .handoff-warn-box{display:flex;align-items:flex-start;gap:8px;margin-bottom:12px;padding:9px 11px;border-radius:10px;background:rgba(245,158,11,0.16);border:1px solid rgba(251,191,36,0.6);color:#fef3c7;font-size:11.5px;line-height:1.42;cursor:pointer}
+  .handoff-warn-box input{margin-top:2px;accent-color:#f59e0b;flex-shrink:0}
   .err-box{margin-bottom:12px;padding:9px 11px;border-radius:9px;background:rgba(239,68,68,0.15);border:1px solid rgba(248,113,113,0.5);color:#fecaca;font-size:12px;line-height:1.4}
   .ok-box{margin-bottom:12px;padding:12px;border-radius:11px;background:rgba(34,197,94,0.15);border:1px solid rgba(74,222,128,0.55);color:#bbf7d0;font-size:13px;line-height:1.45}
   .divider{display:flex;align-items:center;gap:10px;margin:16px 0 12px;color:#7f9375;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px}
@@ -88,7 +90,7 @@ export function renderExtAuthPopupHtml({
   let googleBlockHtml = '';
   if (googleMode === 'oauth_code') {
     googleBlockHtml = `
-      <a class="google-btn" href="${escapeHtmlAttr(googleStartHref)}">
+      <a class="google-btn" id="dc-google-oauth-link" referrerpolicy="same-origin" href="${escapeHtmlAttr(googleStartHref)}">
         <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
         <span>Tiếp tục bằng Google</span>
       </a>`;
@@ -134,6 +136,11 @@ export function renderExtAuthPopupHtml({
 
     <div id="dc-error" class="err-box ${errorText ? '' : 'hidden'}">${escapeHtmlAttr(errorText)}</div>
     <div id="dc-success" class="ok-box hidden"></div>
+
+    <label id="dc-handoff-warn" class="handoff-warn-box hidden">
+      <input id="inp-handoff-confirm" type="checkbox" />
+      <span>⚠ Trang này không mở trực tiếp từ cửa sổ bàn cờ. Chỉ tích xác nhận nếu chính bạn vừa bấm Đăng nhập từ tiện ích DuckChess trên thiết bị này.</span>
+    </label>
 
     <div id="dc-forms-wrap">
       ${googleBlockHtml}
@@ -234,7 +241,9 @@ export const EXT_AUTH_POPUP_JS = `(function () {
     var successBox = document.getElementById("dc-success");
     var formsWrap = document.getElementById("dc-forms-wrap");
     var errBox = document.getElementById("dc-error");
+    var warnBox = document.getElementById("dc-handoff-warn");
     if (errBox) errBox.classList.add("hidden");
+    if (warnBox) warnBox.classList.add("hidden");
     if (formsWrap) formsWrap.classList.add("hidden");
     if (successBox) {
       successBox.classList.remove("hidden");
@@ -261,6 +270,11 @@ export const EXT_AUTH_POPUP_JS = `(function () {
 
   var completeRoot = document.getElementById("dc-auth-complete");
   if (completeRoot) {
+    try {
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, "", "/ext-auth");
+      }
+    } catch (_) {}
     var origin = completeRoot.getAttribute("data-origin") || "";
     var rawPayload = completeRoot.getAttribute("data-payload") || "";
     var rawToken = completeRoot.getAttribute("data-token") || "";
@@ -290,10 +304,46 @@ export const EXT_AUTH_POPUP_JS = `(function () {
   if (!root) return;
 
   var rawHandoffAttr = (root.getAttribute("data-handoff") || "").trim().toLowerCase();
-  var handoffId = /^[0-9a-f]{64}$/.test(rawHandoffAttr) ? rawHandoffAttr : "";
+  var rawHandoffId = /^[0-9a-f]{64}$/.test(rawHandoffAttr) ? rawHandoffAttr : "";
   var openerOrigin = root.getAttribute("data-origin") || "";
   var googleMode = root.getAttribute("data-google-mode") || "none";
   var googleClientId = root.getAttribute("data-google-client-id") || "";
+
+  var hasOpener = Boolean(window.opener);
+  try {
+    if (hasOpener && window.opener.closed) hasOpener = false;
+  } catch (_) {}
+
+  var handoffId = hasOpener ? rawHandoffId : "";
+  var googleLink = document.getElementById("dc-google-oauth-link") || document.querySelector(".google-btn[href]");
+  var handoffWarnBox = document.getElementById("dc-handoff-warn");
+  var handoffConfirmChk = document.getElementById("inp-handoff-confirm");
+
+  function syncGoogleLinkHref() {
+    if (!googleLink) return;
+    var q = [];
+    if (handoffId) q.push("handoff=" + encodeURIComponent(handoffId));
+    if (openerOrigin) q.push("origin=" + encodeURIComponent(openerOrigin));
+    googleLink.setAttribute(
+      "href",
+      "/api/ext/auth/google/start" + (q.length > 0 ? "?" + q.join("&") : "")
+    );
+  }
+
+  if (rawHandoffId && !hasOpener) {
+    handoffId = "";
+    syncGoogleLinkHref();
+    if (handoffWarnBox && handoffConfirmChk) {
+      handoffConfirmChk.checked = false;
+      handoffWarnBox.classList.remove("hidden");
+      handoffConfirmChk.addEventListener("change", function () {
+        handoffId = handoffConfirmChk.checked ? rawHandoffId : "";
+        syncGoogleLinkHref();
+      });
+    }
+  } else if (handoffWarnBox) {
+    handoffWarnBox.classList.add("hidden");
+  }
 
   var tabLogin = document.getElementById("tab-login");
   var tabRegister = document.getElementById("tab-register");

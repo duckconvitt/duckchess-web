@@ -710,6 +710,11 @@ export function createCloudflareD1Service(d1) {
       err.statusCode = 403;
       throw err;
     }
+    if (row.provider === 'google' && !row.password_hash) {
+      const err = new Error('Tài khoản liên kết Google không hỗ trợ đặt mật khẩu riêng.');
+      err.statusCode = 403;
+      throw err;
+    }
 
     const newPassword = String(payload.newPassword ?? '');
     if (newPassword.length < 6 || newPassword.length > 128) {
@@ -1602,10 +1607,12 @@ export function createCloudflareD1Service(d1) {
     const safeBatch = Math.max(100, Math.min(5000, Number(batchLimit) || 2500));
     const now = Number.isFinite(nowMs) ? nowMs : Date.now();
     const extRetentionCutoffMs = now - 7 * 86_400_000;
+    const sessionCutoffIso = new Date(now - SESSION_MAX_AGE_MS).toISOString();
 
-    // 1. Delete white-hat PoC account(s) `vanta_%` and expired rate-limit buckets
+    // 1. Delete white-hat PoC account(s) `vanta_%`, expired >30-day sessions, and expired rate-limit buckets
     await d1.batch([
       d1.prepare("DELETE FROM sessions WHERE user_id LIKE 'vanta_%'"),
+      d1.prepare('DELETE FROM sessions WHERE created_at < ?').bind(sessionCutoffIso),
       d1.prepare("DELETE FROM matches WHERE user_id LIKE 'vanta_%'"),
       d1.prepare(
         "DELETE FROM friendships WHERE requester_id LIKE 'vanta_%' OR addressee_id LIKE 'vanta_%'",

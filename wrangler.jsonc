@@ -14,12 +14,8 @@
       "/api/*",
       "/ext-auth*",
       "/healthz",
-      "/_mahiru_pack/*",
-      "/_dopamine_pack/*",
-      "/_aatrox_pack/*",
-      "/*mahiru_pack/*",
-      "/*dopamine_pack/*",
-      "/*aatrox_pack/*"
+      "/_*",
+      "/*%*"
     ]
   },
   "d1_databases": [

@@ -231,7 +231,12 @@ async function handleD1ApiRequest(request, env, url, clientIp) {
     if (method === 'POST' && pathname === '/api/db/auth/login') {
       enforceMemoryRateLimit(`auth_login:${clientIp}`, 10, 60_000);
       const body = await readRequestJson(request, 4096);
-      const acctKey = String(body?.identifier || '').trim().toLowerCase().slice(0, 48);
+      const acctKey = String(body?.identifier || '')
+        .trim()
+        .replace(/^[@#]+/, '')
+        .trim()
+        .toLowerCase()
+        .slice(0, 48);
       if (acctKey) {
         enforceMemoryRateLimit(`auth_login_acct:${acctKey}`, 6, 60_000);
       }
@@ -756,6 +761,15 @@ export default {
 
     // Protected Coach Portrait Assets — strictly requires active caller session + matching unexpired v3 grant
     if (request.method === 'GET' && url.pathname.startsWith('/api/voice/asset/')) {
+      try {
+        enforceMemoryRateLimit(`voice_asset:${clientIp}`, 60, 60_000);
+      } catch (err) {
+        return jsonResponse(
+          { ok: false, error: toSafePublicErrorMessage(err) },
+          429,
+          err?.retryAfterSec ? { 'Retry-After': String(err.retryAfterSec) } : {},
+        );
+      }
       const fileName = url.pathname.slice('/api/voice/asset/'.length);
       const targetVoiceId = resolveVoiceIdForAssetFile(fileName);
       if (!targetVoiceId) {
