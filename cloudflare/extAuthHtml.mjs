@@ -77,10 +77,13 @@ export function renderExtAuthPopupHtml({
   googleClientId = '',
   errorText = '',
 } = {}) {
-  const safeHandoff = escapeHtmlAttr(handoffId);
+  const cleanChallenge = /^[0-9a-f]{64}$/i.test(String(handoffId || '').trim())
+    ? String(handoffId).trim().toLowerCase()
+    : '';
+  const safeHandoff = escapeHtmlAttr(cleanChallenge);
   const safeOrigin = escapeHtmlAttr(openerOrigin);
   const safeClientId = escapeHtmlAttr(googleClientId);
-  const googleStartHref = `/api/ext/auth/google/start?handoff=${encodeURIComponent(handoffId)}&origin=${encodeURIComponent(openerOrigin)}`;
+  const googleStartHref = `/api/ext/auth/google/start?handoff=${encodeURIComponent(cleanChallenge)}&origin=${encodeURIComponent(openerOrigin)}`;
 
   let googleBlockHtml = '';
   if (googleMode === 'oauth_code') {
@@ -286,7 +289,8 @@ export const EXT_AUTH_POPUP_JS = `(function () {
   var root = document.getElementById("dc-auth-root");
   if (!root) return;
 
-  var handoffId = root.getAttribute("data-handoff") || "";
+  var rawHandoffAttr = (root.getAttribute("data-handoff") || "").trim().toLowerCase();
+  var handoffId = /^[0-9a-f]{64}$/.test(rawHandoffAttr) ? rawHandoffAttr : "";
   var openerOrigin = root.getAttribute("data-origin") || "";
   var googleMode = root.getAttribute("data-google-mode") || "none";
   var googleClientId = root.getAttribute("data-google-client-id") || "";

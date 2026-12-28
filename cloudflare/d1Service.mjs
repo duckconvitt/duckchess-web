@@ -1597,12 +1597,13 @@ export function createCloudflareD1Service(d1) {
    * Deletes `vanta_%` immediately and purges `qburn_%` in bounded batches (~15% of daily D1 free-tier write budget)
    * so active players always retain 85%+ of daily write capacity.
    */
-  async function purgeTestAndSpamAccountsBatch(batchLimit = 2500) {
+  async function purgeTestAndSpamAccountsBatch(batchLimit = 2500, nowMs = Date.now()) {
     await ensureReady();
     const safeBatch = Math.max(100, Math.min(5000, Number(batchLimit) || 2500));
-    const now = Date.now();
+    const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+    const extRetentionCutoffMs = now - 7 * 86_400_000;
 
-    // 1. Delete white-hat PoC account(s) `vanta_%`
+    // 1. Delete white-hat PoC account(s) `vanta_%` and expired rate-limit buckets
     await d1.batch([
       d1.prepare("DELETE FROM sessions WHERE user_id LIKE 'vanta_%'"),
       d1.prepare("DELETE FROM matches WHERE user_id LIKE 'vanta_%'"),
@@ -1612,6 +1613,19 @@ export function createCloudflareD1Service(d1) {
       d1.prepare("DELETE FROM users WHERE id LIKE 'vanta_%' OR username LIKE 'vanta%'"),
       d1.prepare('DELETE FROM rate_limit_buckets WHERE reset_at < ?').bind(now),
     ]);
+
+    // 1b. Purge expired Extension daily quota logs (> 7 days), preview counters (> 7 days), and expired auth handoffs
+    for (const [sql, cutoff] of [
+      ['DELETE FROM ext_daily_games WHERE created_at_ms < ?', extRetentionCutoffMs],
+      ['DELETE FROM ext_daily_previews WHERE updated_at_ms < ?', extRetentionCutoffMs],
+      ['DELETE FROM ext_auth_handoffs WHERE expires_at_ms < ?', now],
+    ]) {
+      try {
+        await d1.prepare(sql).bind(cutoff).run();
+      } catch {
+        // Safe no-op if extension tables have not been initialized yet
+      }
+    }
 
     // 2. Check if any `qburn_%` quota-burn rows remain before issuing bounded batch deletes
     const hasQburn = await d1

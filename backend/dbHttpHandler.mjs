@@ -177,6 +177,7 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
 
     // 4. POST /api/db/auth/logout
     if (method === 'POST' && pathname === '/api/db/auth/logout') {
+      enforceMemoryRateLimit(`node_auth_logout:${clientIp}`, 20, 60_000);
       const token = extractSessionToken(req);
       db.logoutSession(token);
       sendJson(res, 200, { ok: true }, {}, [
@@ -238,6 +239,7 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
 
     // 5. GET /api/db/me
     if (method === 'GET' && pathname === '/api/db/me') {
+      enforceMemoryRateLimit(`node_db_read:${clientIp}`, 90, 60_000);
       const { user } = requireAuthenticatedUser(req, db);
       sendJson(res, 200, { ok: true, user });
       return;
@@ -245,6 +247,7 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
 
     // 6. PUT /api/db/profile
     if (method === 'PUT' && pathname === '/api/db/profile') {
+      enforceMemoryRateLimit(`node_profile_ip:${clientIp}`, 30, 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
       enforceMemoryRateLimit(`node_profile:${authUser.id}`, 25, 60_000);
       const body = await readJsonBody(req, 24_576);
@@ -257,6 +260,7 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
 
     // 6b. POST /api/db/progress
     if (method === 'POST' && pathname === '/api/db/progress') {
+      enforceMemoryRateLimit(`node_progress_ip:${clientIp}`, 40, 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
       enforceMemoryRateLimit(`node_progress:${authUser.id}`, 30, 60_000);
       const body = await readJsonBody(req, 8192);
@@ -267,6 +271,7 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
 
     // 7. GET /api/db/matches (STRICT SELF-ONLY)
     if (method === 'GET' && pathname === '/api/db/matches') {
+      enforceMemoryRateLimit(`node_db_read:${clientIp}`, 90, 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
       const queryUserId = parsedUrl.searchParams.get('userId')?.trim() || '';
       if (queryUserId && queryUserId !== authUser.id) {
@@ -297,6 +302,7 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
 
     // 9. GET /api/db/friends
     if (method === 'GET' && pathname === '/api/db/friends') {
+      enforceMemoryRateLimit(`node_db_read:${clientIp}`, 60, 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
       const overview = db.getFriendshipOverview(authUser.id);
       sendJson(res, 200, { ok: true, overview });
@@ -305,6 +311,7 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
 
     // 10. GET /api/db/friends/search
     if (method === 'GET' && pathname === '/api/db/friends/search') {
+      enforceMemoryRateLimit(`node_fsearch_ip:${clientIp}`, 20, 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
       enforceMemoryRateLimit(`node_fsearch:${authUser.id}`, 20, 60_000);
       const q = parsedUrl.searchParams.get('q') ?? '';
@@ -315,6 +322,7 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
 
     // 11. POST /api/db/friends/request
     if (method === 'POST' && pathname === '/api/db/friends/request') {
+      enforceMemoryRateLimit(`node_fwrite_ip:${clientIp}`, 15, 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
       enforceMemoryRateLimit(`node_fwrite:${authUser.id}`, 15, 60_000);
       const body = await readJsonBody(req, 4096);
@@ -325,7 +333,9 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
 
     // 12. POST /api/db/friends/respond
     if (method === 'POST' && pathname === '/api/db/friends/respond') {
+      enforceMemoryRateLimit(`node_fwrite_ip:${clientIp}`, 20, 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
+      enforceMemoryRateLimit(`node_fwrite:${authUser.id}`, 20, 60_000);
       const body = await readJsonBody(req, 4096);
       const result = db.respondFriendRequest(
         authUser.id,

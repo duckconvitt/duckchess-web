@@ -3,9 +3,9 @@
  *
  * Features:
  * 1. Google OAuth 2.0 Sign-In (Authorization Code flow + GIS ID Token verification) + DuckChess Account Sync
- * 2. Cross-Browser / iOS Safari One-Time Auth Handoff Polling (`/api/ext/auth/poll`)
- * 3. Daily 5-Game Free Quota (`00:00 UTC+7` reset, idempotent per `(user_id, date_vn, game_hash)`, consumes at `ply >= 4`)
- * 4. Automatic `20.000đ / 30 ngày` VietQR Generator + Constant-Time SePay Webhook (`/api/ext/webhook/sepay`)
+ * 2. Cross-Browser / iOS Safari PKCE One-Time Auth Handoff Polling (`POST /api/ext/auth/poll`)
+ * 3. Daily 5-Game Free Quota (`00:00 UTC+7` reset, idempotent per `(user_id, date_vn, game_hash)` with 45m TTL & monotonic ply, consumes at `ply >= 4`)
+ * 4. Automatic `20.000đ / 30 ngày` VietQR Generator + Atomic Constant-Time SePay Webhook (`/api/ext/webhook/sepay`)
  */
 
 import { createCloudflareD1Service } from './d1Service.mjs';
@@ -28,14 +28,24 @@ import {
 
 export const FREE_DAILY_GAME_LIMIT = 5;
 export const CONSUME_MIN_PLY = 4;
+export const MAX_DAILY_PREVIEW_HITS = 18;
+export const GAME_HASH_TTL_MS = 45 * 60_000; // 45 minutes max session reuse per gameHash
 export const DEFAULT_VIP_PRICE_VND = 20_000;
 export const VIP_DAYS_PER_MONTH = 30;
 const VN_OFFSET_MS = 7 * 3600_000;
 const DAY_MS = 86_400_000;
 const HANDOFF_TTL_MS = 3 * 60_000; // 3 minutes
 const OAUTH_NONCE_COOKIE = 'dc_ext_oauth';
-const HANDOFF_ID_RE = /^[0-9a-f]{24,64}$/i;
+export const HANDOFF_CHALLENGE_RE = /^[0-9a-f]{64}$/i;
 const GAME_HASH_RE = /^[a-zA-Z0-9_:-]{8,80}$/;
+
+export const ALLOWED_HANDOFF_REFERER_ORIGINS = new Set([
+  'https://www.chess.com',
+  'https://chess.com',
+  'https://lichess.org',
+  'https://duckchess.chesstutor.workers.dev',
+  'https://accounts.google.com',
+]);
 
 const extTablesBooted = new WeakSet();
 
@@ -51,6 +61,14 @@ function randomHex(byteLen = 16) {
   const buf = new Uint8Array(byteLen);
   crypto.getRandomValues(buf);
   return bytesToHex(buf);
+}
+
+export async function sha256Hex(input) {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(String(input ?? '')),
+  );
+  return bytesToHex(new Uint8Array(digest));
 }
 
 function base64UrlEncode(str) {
@@ -92,17 +110,82 @@ async function constantTimeSecretEquals(a, b) {
   return diff === 0;
 }
 
-async function signHmacHex(message, secret) {
+/**
+ * Derives a dedicated HMAC-SHA256 CryptoKey for OAuth state signing.
+ * Prefers `env.OAUTH_STATE_HMAC_SECRET` (>= 16 chars), or derives a domain-separated key via
+ * HKDF-SHA256 (`salt: 'duckchess-oauth-v1'`, `info: 'ext-google-oauth-state'`) from
+ * `env.VOICE_GRANT_HMAC_SECRET` / `env.GOOGLE_CLIENT_SECRET` (>= 16 chars).
+ * Fails closed with HTTP 503 if no sufficient secret is configured (zero hardcoded fallback).
+ */
+export async function deriveOAuthStateHmacKey(env) {
   const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    'raw',
-    enc.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
+  const dedicated = String(env?.OAUTH_STATE_HMAC_SECRET || '').trim();
+  if (dedicated.length >= 16) {
+    return crypto.subtle.importKey(
+      'raw',
+      enc.encode(dedicated),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+  }
+
+  const baseSecret =
+    [env?.VOICE_GRANT_HMAC_SECRET, env?.GOOGLE_CLIENT_SECRET]
+      .map((v) => String(v || '').trim())
+      .find((s) => s.length >= 16) || '';
+
+  if (!baseSecret) {
+    const err = new Error('Máy chủ chưa cấu hình khóa ký bảo mật OAuth State.');
+    err.statusCode = 503;
+    throw err;
+  }
+
+  const ikm = await crypto.subtle.importKey('raw', enc.encode(baseSecret), 'HKDF', false, [
+    'deriveKey',
+  ]);
+  return crypto.subtle.deriveKey(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: enc.encode('duckchess-oauth-v1'),
+      info: enc.encode('ext-google-oauth-state'),
+    },
+    ikm,
+    { name: 'HMAC', hash: 'SHA-256', length: 256 },
     false,
     ['sign'],
   );
-  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(message));
+}
+
+async function signOAuthStateHex(message, env) {
+  const hmacKey = await deriveOAuthStateHmacKey(env);
+  const sig = await crypto.subtle.sign('HMAC', hmacKey, new TextEncoder().encode(message));
   return bytesToHex(new Uint8Array(sig));
+}
+
+/**
+ * Mitigates Link-Click Handoff Fixation:
+ * Strips `?handoff=<challenge>` to `''` if `Referer` is present and its origin is not an allowed
+ * chess/DuckChess/Google OAuth origin (or localhost during local testing).
+ */
+export function sanitizeHandoffChallengeForRequest(rawHandoff, request) {
+  const clean = String(rawHandoff || '').trim().toLowerCase();
+  if (!HANDOFF_CHALLENGE_RE.test(clean)) return '';
+  const referer = String(request?.headers?.get?.('referer') || '').trim();
+  if (referer) {
+    let refOrigin = '';
+    try {
+      refOrigin = new URL(referer).origin;
+    } catch {
+      return '';
+    }
+    const isLocalhost = /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(refOrigin);
+    if (!ALLOWED_HANDOFF_REFERER_ORIGINS.has(refOrigin) && !isLocalhost) {
+      return '';
+    }
+  }
+  return clean;
 }
 
 export function getVietnamDayWindow(nowMs = Date.now()) {
@@ -153,8 +236,20 @@ export async function ensureExtensionTables(d1) {
          game_hash TEXT NOT NULL,
          site TEXT NOT NULL,
          ply_at_consume INTEGER NOT NULL DEFAULT 4,
+         last_ply INTEGER NOT NULL DEFAULT 4,
          created_at_ms INTEGER NOT NULL,
+         updated_at_ms INTEGER NOT NULL DEFAULT 0,
          PRIMARY KEY (user_id, date_vn, game_hash),
+         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+       )`,
+    ),
+    d1.prepare(
+      `CREATE TABLE IF NOT EXISTS ext_daily_previews (
+         user_id TEXT NOT NULL,
+         date_vn TEXT NOT NULL,
+         preview_hits INTEGER NOT NULL DEFAULT 0,
+         updated_at_ms INTEGER NOT NULL,
+         PRIMARY KEY (user_id, date_vn),
          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
        )`,
     ),
@@ -175,9 +270,29 @@ export async function ensureExtensionTables(d1) {
       `CREATE INDEX IF NOT EXISTS idx_ext_daily_games_user_date ON ext_daily_games(user_id, date_vn)`,
     ),
     d1.prepare(
+      `CREATE INDEX IF NOT EXISTS idx_ext_daily_previews_updated ON ext_daily_previews(updated_at_ms)`,
+    ),
+    d1.prepare(
       `CREATE INDEX IF NOT EXISTS idx_ext_auth_handoffs_exp ON ext_auth_handoffs(expires_at_ms)`,
     ),
   ]);
+
+  // Backward-compatible schema upgrade if `ext_daily_games` was created by migration 0004
+  try {
+    await d1
+      .prepare('ALTER TABLE ext_daily_games ADD COLUMN last_ply INTEGER NOT NULL DEFAULT 4')
+      .run();
+  } catch {
+    // Column already exists
+  }
+  try {
+    await d1
+      .prepare('ALTER TABLE ext_daily_games ADD COLUMN updated_at_ms INTEGER NOT NULL DEFAULT 0')
+      .run();
+  } catch {
+    // Column already exists
+  }
+
   extTablesBooted.add(d1);
 }
 
@@ -261,8 +376,19 @@ async function readExtJson(request, maxBytes = 16_384) {
   }
 }
 
+export function assertVerifiedExtensionUser(user) {
+  if (!user || (user.provider !== 'google' && user.provider !== 'password')) {
+    const err = new Error(
+      'Tài khoản khách không áp dụng trên Extension. Vui lòng đăng nhập Google hoặc tài khoản DuckChess có mật khẩu.',
+    );
+    err.statusCode = 403;
+    throw err;
+  }
+}
+
 /**
- * Extracts Bearer token ONLY (ignores cookies on cross-origin `/api/ext/*` mutations to prevent CSRF).
+ * Extracts Bearer token ONLY (ignores cookies on cross-origin `/api/ext/*` mutations to prevent CSRF)
+ * and enforces verified (`google` | `password`) account provider.
  */
 async function requireBearerExtUser(request, db) {
   const extracted = extractSessionTokenFromHeaders((h) =>
@@ -274,6 +400,7 @@ async function requireBearerExtUser(request, db) {
     err.statusCode = 401;
     throw err;
   }
+  assertVerifiedExtensionUser(user);
   return { token: extracted.token, user };
 }
 
@@ -317,6 +444,7 @@ export function buildVietQrInfo(user, env) {
 }
 
 export async function getQuotaStatusForUser(d1, user, env, nowMs = Date.now()) {
+  assertVerifiedExtensionUser(user);
   await ensureExtensionTables(d1);
   const { dateVn, nextResetAtMs } = getVietnamDayWindow(nowMs);
 
@@ -367,6 +495,7 @@ export async function getQuotaStatusForUser(d1, user, env, nowMs = Date.now()) {
 }
 
 export async function consumeDailyGameForUser(d1, user, payload, env, nowMs = Date.now()) {
+  assertVerifiedExtensionUser(user);
   await ensureExtensionTables(d1);
   const gameHash = String(payload?.gameHash || '').trim();
   if (!GAME_HASH_RE.test(gameHash)) {
@@ -391,12 +520,33 @@ export async function consumeDailyGameForUser(d1, user, payload, env, nowMs = Da
   const { dateVn } = preStatus;
   const existingGame = await d1
     .prepare(
-      'SELECT 1 AS ok FROM ext_daily_games WHERE user_id = ? AND date_vn = ? AND game_hash = ? LIMIT 1',
+      'SELECT created_at_ms, last_ply FROM ext_daily_games WHERE user_id = ? AND date_vn = ? AND game_hash = ? LIMIT 1',
     )
     .bind(user.id, dateVn, gameHash)
     .first();
 
   if (existingGame) {
+    const createdAtMs = Number(existingGame.created_at_ms || 0);
+    const lastPly = Number(existingGame.last_ply || CONSUME_MIN_PLY);
+    if (nowMs - createdAtMs > GAME_HASH_TTL_MS || (lastPly >= 10 && ply < lastPly - 2)) {
+      return {
+        ok: false,
+        httpStatus: 409,
+        code: 'STALE_GAME_HASH',
+        error: 'Phiên ván cờ cũ đã kết thúc, cần tạo mã ván mới.',
+      };
+    }
+
+    await d1
+      .prepare(
+        `UPDATE ext_daily_games
+         SET last_ply = CASE WHEN ? > last_ply THEN ? ELSE last_ply END,
+             updated_at_ms = ?
+         WHERE user_id = ? AND date_vn = ? AND game_hash = ?`,
+      )
+      .bind(ply, ply, nowMs, user.id, dateVn, gameHash)
+      .run();
+
     return {
       ok: true,
       allowed: true,
@@ -415,6 +565,30 @@ export async function consumeDailyGameForUser(d1, user, payload, env, nowMs = Da
         ...preStatus,
       };
     }
+
+    const previewRow = await d1
+      .prepare(
+        `INSERT INTO ext_daily_previews (user_id, date_vn, preview_hits, updated_at_ms)
+         VALUES (?, ?, 1, ?)
+         ON CONFLICT(user_id, date_vn) DO UPDATE SET
+           preview_hits = ext_daily_previews.preview_hits + 1,
+           updated_at_ms = excluded.updated_at_ms
+         RETURNING preview_hits`,
+      )
+      .bind(user.id, dateVn, nowMs)
+      .first();
+
+    const previewHits = Number(previewRow?.preview_hits || 1);
+    if (previewHits > MAX_DAILY_PREVIEW_HITS) {
+      return {
+        ok: true,
+        allowed: false,
+        code: 'PREVIEW_LIMIT_REACHED',
+        error: 'Đã vượt giới hạn xem trước khai cuộc trong ngày.',
+        ...preStatus,
+      };
+    }
+
     return {
       ok: true,
       allowed: true,
@@ -427,8 +601,10 @@ export async function consumeDailyGameForUser(d1, user, payload, env, nowMs = Da
   // Atomic conditional insert: never exceeds FREE_DAILY_GAME_LIMIT even under concurrent requests
   await d1
     .prepare(
-      `INSERT OR IGNORE INTO ext_daily_games (user_id, date_vn, game_hash, site, ply_at_consume, created_at_ms)
-       SELECT ?, ?, ?, ?, ?, ?
+      `INSERT OR IGNORE INTO ext_daily_games (
+         user_id, date_vn, game_hash, site, ply_at_consume, last_ply, created_at_ms, updated_at_ms
+       )
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?
        WHERE (SELECT COUNT(*) FROM ext_daily_games WHERE user_id = ? AND date_vn = ?) < ?`,
     )
     .bind(
@@ -437,6 +613,8 @@ export async function consumeDailyGameForUser(d1, user, payload, env, nowMs = Da
       gameHash,
       site,
       ply,
+      ply,
+      nowMs,
       nowMs,
       user.id,
       dateVn,
@@ -470,9 +648,9 @@ export async function consumeDailyGameForUser(d1, user, payload, env, nowMs = Da
   };
 }
 
-async function storeAuthHandoff(d1, handoffId, sessionToken, userId, nowMs = Date.now()) {
-  const cleanId = String(handoffId || '').trim().toLowerCase();
-  if (!HANDOFF_ID_RE.test(cleanId)) return;
+async function storeAuthHandoff(d1, handoffChallenge, sessionToken, userId, nowMs = Date.now()) {
+  const cleanChallenge = String(handoffChallenge || '').trim().toLowerCase();
+  if (!HANDOFF_CHALLENGE_RE.test(cleanChallenge)) return;
   await ensureExtensionTables(d1);
   await d1.batch([
     d1.prepare('DELETE FROM ext_auth_handoffs WHERE expires_at_ms <= ?').bind(nowMs),
@@ -481,30 +659,34 @@ async function storeAuthHandoff(d1, handoffId, sessionToken, userId, nowMs = Dat
         `INSERT OR REPLACE INTO ext_auth_handoffs (handoff_id, session_token, user_id, expires_at_ms, created_at_ms)
          VALUES (?, ?, ?, ?, ?)`,
       )
-      .bind(cleanId, sessionToken, userId, nowMs + HANDOFF_TTL_MS, nowMs),
+      .bind(cleanChallenge, sessionToken, userId, nowMs + HANDOFF_TTL_MS, nowMs),
   ]);
 }
 
-async function consumeAuthHandoff(d1, handoffId, nowMs = Date.now()) {
-  const cleanId = String(handoffId || '').trim().toLowerCase();
-  if (!HANDOFF_ID_RE.test(cleanId)) return null;
+/**
+ * PKCE Atomic One-Time Handoff Consumer:
+ * Verifies `SHA256_hex(pollVerifier.toLowerCase()) === handoff_id` and atomically deletes + returns
+ * the session in a SINGLE SQL statement (`DELETE ... RETURNING`) to eliminate TOCTOU races.
+ */
+export async function consumeAuthHandoff(d1, pollVerifier, nowMs = Date.now()) {
+  const cleanVerifier = String(pollVerifier || '').trim().toLowerCase();
+  if (!HANDOFF_CHALLENGE_RE.test(cleanVerifier)) return null;
+  const challengeHex = await sha256Hex(cleanVerifier);
   await ensureExtensionTables(d1);
   const row = await d1
     .prepare(
-      'SELECT session_token, user_id, expires_at_ms FROM ext_auth_handoffs WHERE handoff_id = ? LIMIT 1',
+      'DELETE FROM ext_auth_handoffs WHERE handoff_id = ? AND expires_at_ms > ? RETURNING session_token, user_id',
     )
-    .bind(cleanId)
+    .bind(challengeHex, nowMs)
     .first();
-  if (!row) return null;
-  await d1.prepare('DELETE FROM ext_auth_handoffs WHERE handoff_id = ?').bind(cleanId).run();
-  if (Number(row.expires_at_ms || 0) <= nowMs) return null;
-  return { token: row.session_token, userId: row.user_id };
+  if (!row || !row.session_token) return null;
+  return { token: String(row.session_token), userId: String(row.user_id) };
 }
 
 export function extractPublicCodeCandidateFromTransfer(rawContent) {
   const normalized = String(rawContent || '').toUpperCase();
-  // Match DUCK123456, DUCK 123456, DUCK-123456, DC-123456, DC123456
-  const digitMatch = /(?:DUCK|DC)[\s._-]*(\d{5,8})\b/.exec(normalized);
+  // Match standalone DUCK123456, DUCK 123456, DUCK-123456, DC-123456, DC123456 (strict leading \b)
+  const digitMatch = /\b(?:DUCK|DC)[\s._-]*(\d{5,8})\b/.exec(normalized);
   if (digitMatch) {
     return { digits: digitMatch[1], dashedCode: `DC-${digitMatch[1]}` };
   }
@@ -513,6 +695,12 @@ export function extractPublicCodeCandidateFromTransfer(rawContent) {
     return { digits: null, rawToken: alnumMatch[1] };
   }
   return null;
+}
+
+function normalizeBankAccountNumber(raw) {
+  return String(raw ?? '')
+    .replace(/[^A-Z0-9]/gi, '')
+    .toUpperCase();
 }
 
 export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.now()) {
@@ -547,7 +735,35 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
     return extJsonResponse(request, { ok: true, ignored: true, reason: 'not_incoming_transfer' });
   }
 
-  const sepayId = String(body.id ?? body.referenceCode ?? '').trim().slice(0, 80);
+  // Enforce beneficiary bank account match when VIETQR_ACCOUNT_NO is configured
+  const expectedAccountRaw = String(env?.VIETQR_ACCOUNT_NO || '').trim();
+  const normExpected = normalizeBankAccountNumber(expectedAccountRaw);
+  if (normExpected) {
+    const normAcct = normalizeBankAccountNumber(body.accountNumber);
+    const normSubAcct = normalizeBankAccountNumber(body.subAccount);
+    if (normAcct !== normExpected && normSubAcct !== normExpected) {
+      return extJsonResponse(request, {
+        ok: true,
+        granted: false,
+        reason: 'account_mismatch',
+      });
+    }
+  }
+
+  // Distinct namespaced transaction identifier (`id:...` vs `ref:<GATEWAY>:...`)
+  const rawBodyId =
+    body.id !== undefined && body.id !== null ? String(body.id).trim() : '';
+  const rawRefCode =
+    body.referenceCode !== undefined && body.referenceCode !== null
+      ? String(body.referenceCode).trim()
+      : '';
+  let sepayId = '';
+  if (rawBodyId) {
+    sepayId = `id:${rawBodyId.slice(0, 64)}`;
+  } else if (rawRefCode) {
+    const gwNorm = String(body.gateway || 'unk').trim().toUpperCase().slice(0, 24) || 'UNK';
+    sepayId = `ref:${gwNorm}:${rawRefCode.slice(0, 64)}`;
+  }
   if (!sepayId) {
     return extJsonResponse(request, { ok: false, error: 'Missing transaction id.' }, 400);
   }
@@ -558,14 +774,14 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
     .join(' ')
     .trim()
     .slice(0, 320);
-  const referenceCode = body.referenceCode ? String(body.referenceCode).slice(0, 80) : null;
-  const gateway = body.gateway ? String(body.gateway).slice(0, 48) : null;
+  const referenceCode = rawRefCode ? rawRefCode.slice(0, 80) : null;
+  const gateway = body.gateway ? String(body.gateway).trim().slice(0, 48) : null;
 
   const existingTx = await d1
     .prepare('SELECT status, user_id, days_granted FROM sepay_transactions WHERE sepay_id = ? LIMIT 1')
     .bind(sepayId)
     .first();
-  if (existingTx) {
+  if (existingTx && existingTx.status !== 'unmatched_user') {
     return extJsonResponse(request, {
       ok: true,
       duplicate: true,
@@ -596,8 +812,17 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
   if (!targetUser) {
     await d1
       .prepare(
-        `INSERT OR IGNORE INTO sepay_transactions (sepay_id, user_id, amount_vnd, days_granted, transfer_content, reference_code, gateway, status, created_at_ms)
-         VALUES (?, NULL, ?, 0, ?, ?, ?, 'unmatched_user', ?)`,
+        `INSERT INTO sepay_transactions (
+           sepay_id, user_id, amount_vnd, days_granted, transfer_content, reference_code, gateway, status, created_at_ms
+         )
+         VALUES (?, NULL, ?, 0, ?, ?, ?, 'unmatched_user', ?)
+         ON CONFLICT(sepay_id) DO UPDATE SET
+           amount_vnd = excluded.amount_vnd,
+           transfer_content = excluded.transfer_content,
+           reference_code = excluded.reference_code,
+           gateway = excluded.gateway,
+           created_at_ms = excluded.created_at_ms
+         WHERE sepay_transactions.status = 'unmatched_user'`,
       )
       .bind(sepayId, amountVnd, combinedContent, referenceCode, gateway, nowMs)
       .run();
@@ -607,8 +832,20 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
   if (amountVnd < priceVnd) {
     await d1
       .prepare(
-        `INSERT OR IGNORE INTO sepay_transactions (sepay_id, user_id, amount_vnd, days_granted, transfer_content, reference_code, gateway, status, created_at_ms)
-         VALUES (?, ?, ?, 0, ?, ?, ?, 'underpaid', ?)`,
+        `INSERT INTO sepay_transactions (
+           sepay_id, user_id, amount_vnd, days_granted, transfer_content, reference_code, gateway, status, created_at_ms
+         )
+         VALUES (?, ?, ?, 0, ?, ?, ?, 'underpaid', ?)
+         ON CONFLICT(sepay_id) DO UPDATE SET
+           user_id = excluded.user_id,
+           amount_vnd = excluded.amount_vnd,
+           days_granted = 0,
+           transfer_content = excluded.transfer_content,
+           reference_code = excluded.reference_code,
+           gateway = excluded.gateway,
+           status = 'underpaid',
+           created_at_ms = excluded.created_at_ms
+         WHERE sepay_transactions.status = 'unmatched_user'`,
       )
       .bind(sepayId, targetUser.id, amountVnd, combinedContent, referenceCode, gateway, nowMs)
       .run();
@@ -620,22 +857,40 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
   const addedMs = daysGranted * DAY_MS;
   const nowIso = new Date(nowMs).toISOString();
 
-  const txInsert = await d1
+  // Atomic d1.batch: credits VIP subscription ONLY IF `sepay_transactions` inserted or transitioned from `unmatched_user`
+  const txStmt = d1
     .prepare(
-      `INSERT OR IGNORE INTO sepay_transactions (sepay_id, user_id, amount_vnd, days_granted, transfer_content, reference_code, gateway, status, created_at_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'credited', ?)`,
+      `INSERT INTO sepay_transactions (
+         sepay_id, user_id, amount_vnd, days_granted, transfer_content, reference_code, gateway, status, created_at_ms
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'credited', ?)
+       ON CONFLICT(sepay_id) DO UPDATE SET
+         user_id = excluded.user_id,
+         amount_vnd = excluded.amount_vnd,
+         days_granted = excluded.days_granted,
+         transfer_content = excluded.transfer_content,
+         reference_code = excluded.reference_code,
+         gateway = excluded.gateway,
+         status = 'credited',
+         created_at_ms = excluded.created_at_ms
+       WHERE sepay_transactions.status = 'unmatched_user'`,
     )
-    .bind(sepayId, targetUser.id, amountVnd, daysGranted, combinedContent, referenceCode, gateway, nowMs)
-    .run();
+    .bind(
+      sepayId,
+      targetUser.id,
+      amountVnd,
+      daysGranted,
+      combinedContent,
+      referenceCode,
+      gateway,
+      nowMs,
+    );
 
-  if (Number(txInsert?.meta?.changes ?? 1) === 0) {
-    return extJsonResponse(request, { ok: true, duplicate: true });
-  }
-
-  await d1
+  const vipStmt = d1
     .prepare(
       `INSERT INTO vip_subscriptions (user_id, vip_until_ms, plan_code, total_paid_vnd, updated_at)
-       VALUES (?, ?, 'monthly_20k', ?, ?)
+       SELECT ?, ?, 'monthly_20k', ?, ?
+       WHERE changes() > 0
        ON CONFLICT(user_id) DO UPDATE SET
          vip_until_ms = MAX(vip_subscriptions.vip_until_ms, ?) + ?,
          total_paid_vnd = vip_subscriptions.total_paid_vnd + ?,
@@ -650,8 +905,23 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
       addedMs,
       amountVnd,
       nowIso,
-    )
-    .run();
+    );
+
+  const batchRes = await d1.batch([txStmt, vipStmt]);
+  const txChanges = Number(batchRes?.[0]?.meta?.changes ?? 0);
+  if (txChanges === 0) {
+    const latestTx = await d1
+      .prepare('SELECT status, user_id, days_granted FROM sepay_transactions WHERE sepay_id = ? LIMIT 1')
+      .bind(sepayId)
+      .first();
+    return extJsonResponse(request, {
+      ok: true,
+      duplicate: true,
+      status: latestTx?.status || 'credited',
+      userId: latestTx?.user_id || targetUser.id,
+      daysGranted: Number(latestTx?.days_granted || 0),
+    });
+  }
 
   const updatedVip = await d1
     .prepare('SELECT vip_until_ms FROM vip_subscriptions WHERE user_id = ? LIMIT 1')
@@ -666,17 +936,6 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
     daysGranted,
     vipUntilMs: Number(updatedVip?.vip_until_ms || nowMs + addedMs),
   });
-}
-
-function resolveOAuthStateSecret(env) {
-  return (
-    String(
-      env?.GOOGLE_CLIENT_SECRET ||
-        env?.VOICE_GRANT_HMAC_SECRET ||
-        env?.SEPAY_WEBHOOK_SECRET ||
-        'duckchess-ext-oauth-state-fallback',
-    ).trim()
-  );
 }
 
 function resolveGoogleAuthMode(env) {
@@ -720,12 +979,15 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
 
     // 2. Auth Popup HTML (`/api/ext/auth/popup` or `/ext-auth`)
     if (method === 'GET' && (pathname === '/api/ext/auth/popup' || pathname === '/ext-auth')) {
-      const handoffId = String(url.searchParams.get('handoff') || '').trim();
+      const handoffId = sanitizeHandoffChallengeForRequest(
+        url.searchParams.get('handoff') || '',
+        request,
+      );
       const openerOrigin = sanitizeOpenerOrigin(url.searchParams.get('origin') || '');
       const { mode, clientId } = resolveGoogleAuthMode(env);
       return extHtmlResponse(
         renderExtAuthPopupHtml({
-          handoffId: HANDOFF_ID_RE.test(handoffId) ? handoffId : '',
+          handoffId,
           openerOrigin,
           googleMode: mode,
           googleClientId: clientId,
@@ -737,16 +999,20 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
     if (method === 'GET' && pathname === '/api/ext/auth/google/start') {
       enforceMemoryRateLimit(`ext_gstart:${clientIp}`, 15, 60_000);
       const { mode, clientId } = resolveGoogleAuthMode(env);
-      const handoffId = String(url.searchParams.get('handoff') || '').trim();
+      const handoffId = sanitizeHandoffChallengeForRequest(
+        url.searchParams.get('handoff') || '',
+        request,
+      );
       const openerOrigin = sanitizeOpenerOrigin(url.searchParams.get('origin') || '');
       if (mode !== 'oauth_code') {
         return extHtmlResponse(
           renderExtAuthPopupHtml({
-            handoffId: HANDOFF_ID_RE.test(handoffId) ? handoffId : '',
+            handoffId,
             openerOrigin,
             googleMode: mode,
             googleClientId: clientId,
-            errorText: 'Máy chủ chưa gắn GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET. Vui lòng đăng nhập bằng tài khoản DuckChess bên dưới.',
+            errorText:
+              'Máy chủ chưa gắn GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET. Vui lòng đăng nhập bằng tài khoản DuckChess bên dưới.',
           }),
           400,
         );
@@ -756,12 +1022,12 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       const stateBody = base64UrlEncode(
         JSON.stringify({
           n: nonce,
-          h: HANDOFF_ID_RE.test(handoffId) ? handoffId : '',
+          h: handoffId,
           o: openerOrigin,
           t: Date.now(),
         }),
       );
-      const sig = await signHmacHex(stateBody, resolveOAuthStateSecret(env));
+      const sig = await signOAuthStateHex(stateBody, env);
       const signedState = `${stateBody}.${sig}`;
 
       const redirectUri = `${url.origin}/api/ext/auth/google/callback`;
@@ -778,6 +1044,8 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       return new Response(null, {
         status: 302,
         headers: {
+          ...SECURITY_HEADERS,
+          'Referrer-Policy': 'no-referrer',
           Location: googleUrl.toString(),
           'Set-Cookie': nonceCookie,
           'Cache-Control': 'no-store',
@@ -806,7 +1074,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
         );
       }
 
-      const expectedSig = await signHmacHex(stateBody, resolveOAuthStateSecret(env));
+      const expectedSig = await signOAuthStateHex(stateBody, env);
       if (!(await constantTimeSecretEquals(stateSig, expectedSig))) {
         return extHtmlResponse(
           renderExtAuthPopupHtml({
@@ -826,6 +1094,10 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
         parsedState = null;
       }
 
+      const stateHandoff = HANDOFF_CHALLENGE_RE.test(String(parsedState?.h || ''))
+        ? String(parsedState.h).toLowerCase()
+        : '';
+
       const cookies = parseCookieHeader(request.headers.get('cookie') || '');
       const cookieNonce = String(cookies[OAUTH_NONCE_COOKIE] || '');
       if (
@@ -836,7 +1108,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       ) {
         return extHtmlResponse(
           renderExtAuthPopupHtml({
-            handoffId: parsedState?.h || '',
+            handoffId: stateHandoff,
             openerOrigin: sanitizeOpenerOrigin(parsedState?.o || ''),
             googleMode: mode,
             googleClientId: clientId,
@@ -862,7 +1134,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       if (!tokenRes.ok) {
         return extHtmlResponse(
           renderExtAuthPopupHtml({
-            handoffId: parsedState.h || '',
+            handoffId: stateHandoff,
             openerOrigin: sanitizeOpenerOrigin(parsedState.o || ''),
             googleMode: mode,
             googleClientId: clientId,
@@ -891,8 +1163,8 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
         pictureUrl: profile.picture,
       });
 
-      if (parsedState.h) {
-        await storeAuthHandoff(d1, parsedState.h, token, user.id);
+      if (stateHandoff) {
+        await storeAuthHandoff(d1, stateHandoff, token, user.id);
       }
       const quota = await getQuotaStatusForUser(d1, user, env);
       return extHtmlResponse(
@@ -960,9 +1232,20 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       if (!request.headers.get('x-duckchess-client')) {
         return extJsonResponse(request, { ok: false, error: 'Missing client header.' }, 403);
       }
+      const body = await readExtJson(request, 4096);
+      const acctKey = String(body?.identifier || '')
+        .trim()
+        .toLowerCase()
+        .slice(0, 48);
+      if (acctKey) {
+        enforceMemoryRateLimit(`auth_login_acct:${acctKey}`, 6, 60_000);
+      }
       const ipHash = await hashClientIdentifier(clientIp);
       await db.checkDistributedRateLimit(`auth_login_ip:${ipHash}`, 15, 15 * 60_000);
-      const body = await readExtJson(request, 4096);
+      if (acctKey) {
+        const acctHash = await hashClientIdentifier(acctKey);
+        await db.checkDistributedRateLimit(`auth_login_acct:${acctHash}`, 10, 15 * 60_000);
+      }
       const { token, user } = await db.loginAccount(body);
       if (body.handoffId) {
         await storeAuthHandoff(d1, body.handoffId, token, user.id);
@@ -988,19 +1271,28 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       return extJsonResponse(request, { ok: true, token, user: quota.user, quota });
     }
 
-    // 8. Cross-Browser / iOS Safari One-Time Auth Handoff Poll (`GET /api/ext/auth/poll?handoff=...`)
-    if (method === 'GET' && pathname === '/api/ext/auth/poll') {
-      enforceMemoryRateLimit(`ext_poll:${clientIp}`, 60, 60_000);
-      const handoffId = String(url.searchParams.get('handoff') || '').trim();
-      if (!HANDOFF_ID_RE.test(handoffId)) {
-        return extJsonResponse(request, { ok: false, error: 'Invalid handoff id.' }, 400);
+    // 8. Cross-Browser / iOS Safari PKCE One-Time Auth Handoff Poll (`POST /api/ext/auth/poll`)
+    if (pathname === '/api/ext/auth/poll') {
+      if (method !== 'POST') {
+        return extJsonResponse(
+          request,
+          { ok: false, error: 'Method Not Allowed. Use POST /api/ext/auth/poll.' },
+          405,
+          { Allow: 'POST, OPTIONS' },
+        );
       }
-      const claimed = await consumeAuthHandoff(d1, handoffId);
+      enforceMemoryRateLimit(`ext_poll:${clientIp}`, 60, 60_000);
+      const body = await readExtJson(request, 2048);
+      const pollVerifier = String(body?.pollVerifier || '').trim().toLowerCase();
+      if (!HANDOFF_CHALLENGE_RE.test(pollVerifier)) {
+        return extJsonResponse(request, { ok: false, error: 'Invalid pollVerifier.' }, 400);
+      }
+      const claimed = await consumeAuthHandoff(d1, pollVerifier);
       if (!claimed) {
         return extJsonResponse(request, { ok: true, ready: false });
       }
       const user = await db.getUserBySessionToken(claimed.token);
-      if (!user) {
+      if (!user || (user.provider !== 'google' && user.provider !== 'password')) {
         return extJsonResponse(request, { ok: true, ready: false });
       }
       const quota = await getQuotaStatusForUser(d1, user, env);
@@ -1038,6 +1330,10 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       const { user } = await requireBearerExtUser(request, db);
       const body = await readExtJson(request, 4096);
       const result = await consumeDailyGameForUser(d1, user, body, env);
+      if (result && typeof result.httpStatus === 'number') {
+        const { httpStatus, ...payload } = result;
+        return extJsonResponse(request, payload, httpStatus);
+      }
       return extJsonResponse(request, result);
     }
 
@@ -1058,19 +1354,28 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
     // 13. SePay Automatic Bank Transfer Webhook (`POST /api/ext/webhook/sepay`)
     if (method === 'POST' && pathname === '/api/ext/webhook/sepay') {
       enforceMemoryRateLimit(`ext_sepay:${clientIp}`, 60, 60_000);
-      return handleSepayWebhookRequest(request, d1, env);
+      return await handleSepayWebhookRequest(request, d1, env);
     }
 
     return extJsonResponse(request, { ok: false, error: 'Endpoint không tồn tại.' }, 404);
   } catch (err) {
+    const isInternalDbErr = /\b(?:D1_ERROR|D1_EXEC_ERROR|SQLITE_[A-Z_]+)\b/i.test(
+      String(err?.message || ''),
+    );
     const status =
       Number.isInteger(err?.statusCode) && err.statusCode >= 400 && err.statusCode < 600
         ? err.statusCode
-        : 400;
+        : isInternalDbErr
+          ? 500
+          : 400;
     const extraHeaders = err?.retryAfterSec ? { 'Retry-After': String(err.retryAfterSec) } : {};
     return extJsonResponse(
       request,
-      { ok: false, error: toSafePublicErrorMessage(err, 'Yêu cầu không hợp lệ.') },
+      {
+        ok: false,
+        ...(err?.code ? { code: String(err.code) } : {}),
+        error: toSafePublicErrorMessage(err, 'Yêu cầu không hợp lệ.'),
+      },
       status,
       extraHeaders,
     );

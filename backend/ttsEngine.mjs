@@ -832,15 +832,18 @@ export async function synthesizeVietnameseTts({ text, gender = 'female', mood = 
   }
 }
 
-function sendAudioBufferWithRange(req, res, audioBuffer) {
+function sendAudioBufferWithRange(req, res, audioBuffer, options = {}) {
   const total = audioBuffer.length;
   const rangeHeader = req.headers?.range;
   const contentType = detectAudioContentType(audioBuffer);
+  const isPrivate = Boolean(options?.isPrivate);
+  const cacheControl = options?.cacheControl || 'private, no-store';
   const baseHeaders = {
+    ...(isPrivate ? SECURITY_HEADERS : {}),
     'Content-Type': contentType,
     'Accept-Ranges': 'bytes',
-    'Cache-Control': 'public, max-age=86400',
-    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': cacheControl,
+    ...(isPrivate ? {} : { 'Access-Control-Allow-Origin': '*' }),
   };
 
   if (typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
@@ -988,16 +991,16 @@ export async function handleProtectedVoiceHttpRequest(req, res, customDb) {
       }
       let unlocks = db.getVoiceUnlocksForUser(authUser.id);
       let newlyGrantedFromReview = false;
-      const forceFormSync = parsed.searchParams.get('syncForm') === '1';
+      const requestedFormSync = parsed.searchParams.get('syncForm') === '1';
       if (
         voiceSecrets.googleFormCsvUrl &&
-        (forceFormSync || !unlocks.some((u) => u.voiceId === 'mahiru'))
+        (requestedFormSync || !unlocks.some((u) => u.voiceId === 'mahiru'))
       ) {
         const hadMahiruBefore = unlocks.some((u) => u.voiceId === 'mahiru');
+        // Never allow client query `?syncForm=1` to bypass the 60s server-side cooldown
         const syncOutcome = await syncGoogleFormVoiceRewards({
           db,
           csvUrl: voiceSecrets.googleFormCsvUrl,
-          force: forceFormSync,
         });
         if (syncOutcome.grantedUserIds.length > 0) {
           unlocks = db.getVoiceUnlocksForUser(authUser.id);
@@ -1297,7 +1300,10 @@ export async function handleTtsHttpRequest(req, res, customDb) {
           res.end(JSON.stringify({ ok: true, cached: true }));
           return;
         }
-        sendAudioBufferWithRange(req, res, Buffer.from(packMp3));
+        sendAudioBufferWithRange(req, res, Buffer.from(packMp3), {
+          cacheControl: 'private, no-store',
+          isPrivate: true,
+        });
         return;
       }
       // Unscripted phrase on an internal pre-recorded voice pack -> stay silent (NEVER fall back to Edge-TTS!)

@@ -607,16 +607,16 @@ export default {
         let unlocks = await db.getVoiceUnlocksForUser(authUser.id);
         let newlyGrantedFromReview = false;
         const googleFormCsvUrl = String(env?.GOOGLE_FORM_CSV_URL || '').trim();
-        const forceFormSync = url.searchParams.get('syncForm') === '1';
+        const requestedFormSync = url.searchParams.get('syncForm') === '1';
         if (
           googleFormCsvUrl &&
-          (forceFormSync || !unlocks.some((u) => u.voiceId === 'mahiru'))
+          (requestedFormSync || !unlocks.some((u) => u.voiceId === 'mahiru'))
         ) {
           const hadMahiruBefore = unlocks.some((u) => u.voiceId === 'mahiru');
+          // Never allow client query `?syncForm=1` to bypass the 60s server-side cooldown
           const syncOutcome = await syncGoogleFormVoiceRewards({
             db,
             csvUrl: googleFormCsvUrl,
-            force: forceFormSync,
           });
           if (syncOutcome.grantedUserIds.length > 0) {
             unlocks = await db.getVoiceUnlocksForUser(authUser.id);
