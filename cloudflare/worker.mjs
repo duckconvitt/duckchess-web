@@ -10,6 +10,7 @@
 import { resolveChessImportQuery } from '../backend/chessImport.mjs';
 import { createCloudflareD1Service } from './d1Service.mjs';
 import { handleEdgeTtsRequest } from './edgeTts.mjs';
+import { handleExtensionApiRequest } from './extBillingService.mjs';
 import { syncGoogleFormVoiceRewards } from './googleFormRewardSync.mjs';
 import {
   extractSubmittedVoiceKey,
@@ -784,6 +785,10 @@ export default {
           authCheck.setCookies,
         ),
       });
+    }
+
+    if (url.pathname.startsWith('/api/ext/') || url.pathname === '/ext-auth') {
+      return handleExtensionApiRequest(request, env, url, clientIp);
     }
 
     if (url.pathname.startsWith('/api/db/')) {

@@ -357,6 +357,9 @@ export function createCloudflareD1Service(d1) {
       d1.prepare(
         `CREATE TABLE IF NOT EXISTS rate_limit_buckets (bucket_key TEXT PRIMARY KEY, hits INTEGER NOT NULL, reset_at INTEGER NOT NULL)`,
       ),
+      d1.prepare(
+        `CREATE TABLE IF NOT EXISTS google_identities (google_sub TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE, email TEXT NOT NULL COLLATE NOCASE, picture_url TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE)`,
+      ),
       d1.prepare(`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`),
       d1.prepare(
         `CREATE INDEX IF NOT EXISTS idx_matches_user_played ON matches(user_id, played_at DESC)`,
@@ -1639,10 +1642,107 @@ export function createCloudflareD1Service(d1) {
     return { cleaned: true, qburnRemaining: true };
   }
 
+  async function loginOrCreateVerifiedGoogleUser({
+    sub,
+    email,
+    displayName,
+    pictureUrl,
+  } = {}) {
+    await ensureReady();
+    const googleSub = String(sub || '').trim();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!googleSub || googleSub.length > 128 || !cleanEmail || !cleanEmail.includes('@')) {
+      const err = new Error('Thông tin xác thực Google không hợp lệ.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    await d1
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS google_identities (
+           google_sub TEXT PRIMARY KEY,
+           user_id TEXT NOT NULL UNIQUE,
+           email TEXT NOT NULL COLLATE NOCASE,
+           picture_url TEXT,
+           created_at TEXT NOT NULL,
+           updated_at TEXT NOT NULL,
+           FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+         )`,
+      )
+      .run();
+
+    const safePicture = pictureUrl ? String(pictureUrl).trim().slice(0, 512) : null;
+    const nowIso = new Date().toISOString();
+
+    const existingIdentity = await d1
+      .prepare('SELECT user_id FROM google_identities WHERE google_sub = ? LIMIT 1')
+      .bind(googleSub)
+      .first();
+
+    if (existingIdentity?.user_id) {
+      const existingUserRow = await d1
+        .prepare('SELECT * FROM users WHERE id = ? LIMIT 1')
+        .bind(existingIdentity.user_id)
+        .first();
+      if (existingUserRow && !isRevokedTestAccountId(existingUserRow.id)) {
+        await d1
+          .prepare(
+            'UPDATE google_identities SET email = ?, picture_url = ?, updated_at = ? WHERE google_sub = ?',
+          )
+          .bind(cleanEmail, safePicture, nowIso, googleSub)
+          .run();
+        const token = await createSession(existingUserRow.id);
+        return {
+          token,
+          user: {
+            ...rowToUserProfile(existingUserRow),
+            email: cleanEmail,
+            pictureUrl: safePicture,
+          },
+          isNew: false,
+        };
+      }
+      await d1.prepare('DELETE FROM google_identities WHERE google_sub = ?').bind(googleSub).run();
+    }
+
+    const emailLocal = cleanEmail.split('@')[0] || 'kythu';
+    const safeName = sanitizePlainText(displayName || emailLocal, 32) || 'Kỳ Thủ Google';
+    const username = await generateUniqueUsername(safeName);
+    const id = `google_${Date.now()}_${randomHex(8)}`;
+    const user = await insertNewUser({
+      id,
+      username,
+      passwordHash: null,
+      displayName: safeName,
+      provider: 'google',
+      consentVersion: CONSENT_VERSION_VN,
+    });
+
+    await d1
+      .prepare(
+        `INSERT INTO google_identities (google_sub, user_id, email, picture_url, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(googleSub, user.id, cleanEmail, safePicture, nowIso, nowIso)
+      .run();
+
+    const token = await createSession(user.id);
+    return {
+      token,
+      user: {
+        ...user,
+        email: cleanEmail,
+        pictureUrl: safePicture,
+      },
+      isNew: true,
+    };
+  }
+
   return {
     ensureReady,
     registerAccount,
     loginAccount,
+    loginOrCreateVerifiedGoogleUser,
     oauthOrQuickLogin,
     changePassword,
     revokeAllSessions,
