@@ -10,7 +10,10 @@ import React, {
 import {
   apiApplyServerProgress,
   apiChangePassword,
+  apiClaimDailyGemCheckin,
+  apiClaimGemMilestone,
   apiFetchCurrentUser,
+  apiFetchGemWalletStatus,
   apiLoginAccount,
   apiLoginOAuthOrQuick,
   apiLogoutSession,
@@ -20,6 +23,7 @@ import {
   apiSyncLocalAccountSession,
   apiSyncUserProfile,
   apiUpdateAccountMeta,
+  apiUpgradeGuestAccount,
   clearAllClientSessionStorage,
   hasActiveSessionAuth,
   type CreateMatchPayload,
@@ -37,6 +41,7 @@ import { speakVietnamese, syncSpeechPreferences } from '@/utils/speech';
 import type {
   BoardThemeId,
   EloPlacementResult,
+  GemWalletStatus,
   UserProfile,
   VoiceGender,
 } from '@/shared/types';
@@ -125,6 +130,23 @@ interface AppContextValue {
   completeMistakeClinic: (mistakesFixed: number) => void;
   activateProKey: (rawKey: string) => { ok: boolean; messageVi: string };
   toggleVoice: () => void;
+  gemWalletStatus: GemWalletStatus | null;
+  refreshGemWalletStatus: () => Promise<GemWalletStatus | null>;
+  claimDailyGemCheckin: () => Promise<{
+    newlyClaimed: boolean;
+    addedGems: number;
+    messageVi: string;
+  }>;
+  claimGemMilestone: (milestone: 'campaign_full' | 'luffy_win') => Promise<{
+    newlyClaimed: boolean;
+    addedGems: number;
+    messageVi: string;
+  }>;
+  upgradeGuestAccount: (params: {
+    username: string;
+    newPassword: string;
+    displayName?: string;
+  }) => Promise<string>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -308,6 +330,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [authLoading, setAuthLoading] = useState<boolean>(false);
   const [matchHistoryVersion, setMatchHistoryVersion] = useState<number>(0);
+  const [gemWalletStatus, setGemWalletStatus] = useState<GemWalletStatus | null>(null);
 
   const [user, setUser] = useState<UserProfile | null>(() => {
     try {
@@ -549,6 +572,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           luffy: false,
         });
         setVoiceStatusResolvedUserId(null);
+    setGemWalletStatus(null);
         return { mahiruUnlocked: false, newlyGranted: false };
       }
 
@@ -678,6 +702,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         luffy: false,
       });
       setVoiceStatusResolvedUserId(null);
+    setGemWalletStatus(null);
       return;
     }
 
@@ -1045,9 +1070,77 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (params: { currentPassword?: string; newPassword: string }): Promise<string> => {
       const { user: updated, messageVi } = await apiChangePassword(params);
       persistUserLocalOnly(updated);
+      const st = await apiFetchGemWalletStatus();
+      if (st) setGemWalletStatus(st);
       return messageVi;
     },
     [persistUserLocalOnly],
+  );
+
+  const upgradeGuestAccount = useCallback(
+    async (params: {
+      username: string;
+      newPassword: string;
+      displayName?: string;
+    }): Promise<string> => {
+      const { user: updated, messageVi } = await apiUpgradeGuestAccount(params);
+      persistUserLocalOnly(updated);
+      const st = await apiFetchGemWalletStatus();
+      if (st) setGemWalletStatus(st);
+      return messageVi;
+    },
+    [persistUserLocalOnly],
+  );
+
+  const refreshGemWalletStatus = useCallback(async (): Promise<GemWalletStatus | null> => {
+    if (!userRef.current) {
+      setGemWalletStatus(null);
+      return null;
+    }
+    const st = await apiFetchGemWalletStatus();
+    if (st) {
+      setGemWalletStatus(st);
+    }
+    return st;
+  }, []);
+
+  useEffect(() => {
+    if (!user?.id) {
+      setGemWalletStatus(null);
+      return;
+    }
+    let cancelled = false;
+    void apiFetchGemWalletStatus().then((st) => {
+      if (!cancelled && st) {
+        setGemWalletStatus(st);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  const claimDailyGemCheckin = useCallback(async () => {
+    const out = await apiClaimDailyGemCheckin();
+    setGemWalletStatus(out.status);
+    return {
+      newlyClaimed: out.newlyClaimed,
+      addedGems: out.addedGems,
+      messageVi: out.messageVi,
+    };
+  }, []);
+
+  const claimGemMilestone = useCallback(
+    async (milestone: 'campaign_full' | 'luffy_win') => {
+      const out = await apiClaimGemMilestone(milestone);
+      setGemWalletStatus(out.status);
+      return {
+        newlyClaimed: out.newlyClaimed,
+        addedGems: out.addedGems,
+        messageVi: out.messageVi,
+      };
+    },
+    [],
   );
 
   const revokeOtherSessions = useCallback(
@@ -1104,6 +1197,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       luffy: false,
     });
     setVoiceStatusResolvedUserId(null);
+    setGemWalletStatus(null);
     syncSpeechPreferences({
       internalVoiceCode: null,
       voiceGrants: { mahiru: null, dopamine: null, aatrox: null, rem: null, luffy: null },
@@ -1211,9 +1305,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         stageId,
       }).then((srv) => {
         if (srv) persistUserLocalOnly(srv);
+        if (nextCompleted.length >= 56) {
+          void refreshGemWalletStatus();
+        }
       });
     },
-    [persistUserLocalOnly, user],
+    [persistUserLocalOnly, refreshGemWalletStatus, user],
   );
 
   const completeStageBoss = useCallback(
@@ -1242,9 +1339,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         stageId,
       }).then((srv) => {
         if (srv) persistUserLocalOnly(srv);
+        void refreshGemWalletStatus();
       });
     },
-    [persistUserLocalOnly, user],
+    [persistUserLocalOnly, refreshGemWalletStatus, user],
   );
 
   const recordPracticeSession = useCallback(
@@ -1430,6 +1528,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       completeMistakeClinic,
       activateProKey,
       toggleVoice,
+      gemWalletStatus,
+      refreshGemWalletStatus,
+      claimDailyGemCheckin,
+      claimGemMilestone,
+      upgradeGuestAccount,
     }),
     [
       user,
@@ -1480,6 +1583,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       completeMistakeClinic,
       activateProKey,
       toggleVoice,
+      gemWalletStatus,
+      refreshGemWalletStatus,
+      claimDailyGemCheckin,
+      claimGemMilestone,
+      upgradeGuestAccount,
     ],
   );
 

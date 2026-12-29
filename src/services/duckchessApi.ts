@@ -4,6 +4,7 @@ import type {
   EloSkillScores,
   FriendshipOverview,
   FriendUserSummary,
+  GemWalletStatus,
   LuffyBossRaidStatus,
   MatchGameMode,
   MatchHistoryRecord,
@@ -716,6 +717,8 @@ export async function apiCompleteLuffyBossChallenge(params: {
   earnedFullPowerBadge: boolean;
   verifiedPlies: number;
   pityIncremented: boolean;
+  gemsAwarded?: number;
+  gemBalance?: number;
   status: LuffyBossRaidStatus;
   messageVi: string;
 }> {
@@ -727,6 +730,8 @@ export async function apiCompleteLuffyBossChallenge(params: {
     earnedFullPowerBadge: boolean;
     verifiedPlies: number;
     pityIncremented: boolean;
+    gemsAwarded?: number;
+    gemBalance?: number;
     status: LuffyBossRaidStatus;
     messageVi: string;
   }>('/api/db/boss/luffy/complete', {
@@ -734,4 +739,102 @@ export async function apiCompleteLuffyBossChallenge(params: {
     body: JSON.stringify(params),
   });
   return data;
+}
+
+export async function apiUpgradeGuestAccount(params: {
+  username: string;
+  newPassword: string;
+  displayName?: string;
+}): Promise<{ user: UserProfile; messageVi: string }> {
+  const activeProfile = readCurrentLocalUserProfile();
+  if (!hasActiveSessionAuth() && activeProfile && activeProfile.provider !== 'password') {
+    await apiSyncLocalAccountSession(activeProfile);
+  }
+  const data = await apiFetch<{
+    ok: true;
+    token: string;
+    user: UserProfile;
+    messageVi: string;
+  }>('/api/db/auth/upgrade-guest', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+  setStoredSessionToken(data.token);
+  hasCookieAuthenticatedSession = true;
+  if (activeProfile && data.user) {
+    adoptServerAssignedProfile(activeProfile.id, data.user);
+  }
+  return { user: data.user, messageVi: data.messageVi };
+}
+
+export async function apiFetchGemWalletStatus(): Promise<GemWalletStatus | null> {
+  const activeProfile = readCurrentLocalUserProfile();
+  if (!hasActiveSessionAuth() && activeProfile && activeProfile.provider !== 'password') {
+    await apiSyncLocalAccountSession(activeProfile);
+  }
+  try {
+    const data = await apiFetch<{ ok: true; status: GemWalletStatus }>('/api/db/gems/status');
+    hasCookieAuthenticatedSession = true;
+    return data.status;
+  } catch {
+    return null;
+  }
+}
+
+export async function apiClaimDailyGemCheckin(): Promise<{
+  newlyClaimed: boolean;
+  addedGems: number;
+  messageVi: string;
+  status: GemWalletStatus;
+}> {
+  const activeProfile = readCurrentLocalUserProfile();
+  if (!hasActiveSessionAuth() && activeProfile && activeProfile.provider !== 'password') {
+    await apiSyncLocalAccountSession(activeProfile);
+  }
+  const data = await apiFetch<{
+    ok: true;
+    newlyClaimed: boolean;
+    addedGems: number;
+    messageVi: string;
+    status: GemWalletStatus;
+  }>('/api/db/gems/checkin', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  return {
+    newlyClaimed: data.newlyClaimed,
+    addedGems: data.addedGems,
+    messageVi: data.messageVi,
+    status: data.status,
+  };
+}
+
+export async function apiClaimGemMilestone(
+  milestone: 'campaign_full' | 'luffy_win',
+): Promise<{
+  newlyClaimed: boolean;
+  addedGems: number;
+  messageVi: string;
+  status: GemWalletStatus;
+}> {
+  const activeProfile = readCurrentLocalUserProfile();
+  if (!hasActiveSessionAuth() && activeProfile && activeProfile.provider !== 'password') {
+    await apiSyncLocalAccountSession(activeProfile);
+  }
+  const data = await apiFetch<{
+    ok: true;
+    newlyClaimed: boolean;
+    addedGems: number;
+    messageVi: string;
+    status: GemWalletStatus;
+  }>('/api/db/gems/claim-milestone', {
+    method: 'POST',
+    body: JSON.stringify({ milestone }),
+  });
+  return {
+    newlyClaimed: data.newlyClaimed,
+    addedGems: data.addedGems,
+    messageVi: data.messageVi,
+    status: data.status,
+  };
 }

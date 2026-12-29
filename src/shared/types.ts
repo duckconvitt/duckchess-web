@@ -442,6 +442,7 @@ export interface UserProfile {
   bio?: string;
   displayName: string;
   provider: AuthProviderType;
+  hasPassword?: boolean;
   avatarColor: string;
   onboardingCompleted: boolean;
   learnerTrack: 'zero' | 'tested' | null;
@@ -534,4 +535,58 @@ export interface FriendshipOverview {
   friends: FriendUserSummary[];
   incoming: FriendUserSummary[];
   outgoing: FriendUserSummary[];
+}
+
+export type GemTransactionKind =
+  | 'daily_checkin'
+  | 'campaign_full'
+  | 'luffy_win'
+  | 'sepay_donate';
+
+export interface GemTransactionItem {
+  id: number;
+  kind: GemTransactionKind;
+  deltaGems: number;
+  balanceAfter: number;
+  noteVi: string;
+  createdAt: string;
+}
+
+export interface SepayDonateClientConfig {
+  configured: boolean;
+  bankCode: string;
+  accountNumber: string;
+  accountHolder: string;
+  transferMemo: string;
+  minAmountVnd: number;
+  vndPerGem: number;
+  presetAmountsVnd: number[];
+}
+
+export interface GemWalletStatus {
+  balance: number;
+  totalEarned: number;
+  totalDonatedVnd: number;
+  checkedInToday: boolean;
+  todayDateVn: string;
+  checkinStreak: number;
+  totalCheckins: number;
+  accountSecured: boolean;
+  publicCode: string;
+  milestones: {
+    campaignFull: {
+      completedTiles: number;
+      totalTiles: number;
+      eligible: boolean;
+      claimed: boolean;
+      rewardGems: number;
+    };
+    luffyWin: {
+      eligible: boolean;
+      claimed: boolean;
+      rewardGems: number;
+    };
+  };
+  recentTransactions: GemTransactionItem[];
+  donate: SepayDonateClientConfig;
 }

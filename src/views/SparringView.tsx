@@ -203,6 +203,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
     isLuffyUnlocked,
     markLuffyVoiceUnlockedFromBoss,
     refreshVoiceStatus,
+    refreshGemWalletStatus,
     isVoiceStatusPending,
   } = useApp();
 
@@ -299,6 +300,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
   const prevBotCapturedValRef = useRef<number>(0);
   const [luffyVictoryModal, setLuffyVictoryModal] = useState<{
     earnedFullPowerBadge: boolean;
+    gemsAwarded: number;
     messageVi: string;
   } | null>(null);
 
@@ -569,9 +571,11 @@ export const SparringView: React.FC<SparringViewProps> = ({
           if (res.voiceUnlocked) {
             markLuffyVoiceUnlockedFromBoss(false);
             void refreshVoiceStatus();
+            void refreshGemWalletStatus();
             if (finalKind === 'win') {
               setLuffyVictoryModal({
                 earnedFullPowerBadge: res.earnedFullPowerBadge,
+                gemsAwarded: res.gemsAwarded ?? 0,
                 messageVi: res.messageVi,
               });
             }
@@ -2212,6 +2216,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
       {luffyVictoryModal && (
         <LuffyVictoryRewardModal
           earnedFullPowerBadge={luffyVictoryModal.earnedFullPowerBadge}
+          gemsAwarded={luffyVictoryModal.gemsAwarded}
           messageVi={luffyVictoryModal.messageVi}
           onEquipLuffyVoiceNow={() => {
             markLuffyVoiceUnlockedFromBoss(true);

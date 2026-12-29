@@ -432,6 +432,53 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
       return;
     }
 
+    // 14. POST /api/db/auth/upgrade-guest
+    if (method === 'POST' && pathname === '/api/db/auth/upgrade-guest') {
+      enforceMemoryRateLimit(`node_auth_upgrade:${clientIp}`, 6, 15 * 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      const body = await readJsonBody(req, 4096);
+      const result = db.upgradeGuestToPasswordAccount(authUser.id, body || {});
+      sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          token: result.token,
+          user: result.user,
+          messageVi: 'Đã lưu tài khoản & mật khẩu bảo vệ ví Gem thành công!',
+        },
+        {},
+        [buildSessionSetCookieHeader(result.token, isSecure)],
+      );
+      return;
+    }
+
+    // 15. Gem Wallet, Daily Check-in, Milestones
+    if (method === 'GET' && pathname === '/api/db/gems/status') {
+      enforceMemoryRateLimit(`node_gem_read:${clientIp}`, 60, 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      const status = db.getGemWalletStatus(authUser.id, process.env);
+      sendJson(res, 200, { ok: true, status });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/db/gems/checkin') {
+      enforceMemoryRateLimit(`node_gem_checkin:${clientIp}`, 12, 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      const out = db.claimDailyGemCheckin(authUser.id, process.env);
+      sendJson(res, 200, { ok: true, ...out });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/db/gems/claim-milestone') {
+      enforceMemoryRateLimit(`node_gem_mile:${clientIp}`, 12, 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      const body = await readJsonBody(req, 2048);
+      const out = db.claimGemMilestone(authUser.id, body?.milestone || '', process.env);
+      sendJson(res, 200, { ok: true, ...out });
+      return;
+    }
+
     sendJson(res, 404, { ok: false, error: `Không tìm thấy API endpoint: ${method} ${pathname}` });
   } catch (err) {
     const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 400;

@@ -22,6 +22,17 @@ import {
   LUFFY_TIER_ELOS,
   verifyLuffyBossMatchPgn,
 } from '../cloudflare/luffyBossValidator.mjs';
+import {
+  buildSepayDonateClientConfig,
+  CAMPAIGN_FULL_REWARD_GEMS,
+  computeDonateGemsFromVnd,
+  DAILY_CHECKIN_REWARD_GEMS,
+  diffYmdDays,
+  evaluateCurriculumCompletion,
+  extractPublicCodeFromSepayPayload,
+  getVietnamDateYmd,
+  LUFFY_WIN_REWARD_GEMS,
+} from '../cloudflare/sepayHelper.mjs';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
 
@@ -96,7 +107,7 @@ function rowToUserProfile(row) {
   try { parsed = row.profile_json ? JSON.parse(row.profile_json) : {}; } catch { parsed = {}; }
   return {
     ...parsed, id: row.id, username: row.username, publicCode: row.public_code, bio: row.bio ?? '',
-    displayName: row.display_name, provider: row.provider, avatarColor: row.avatar_color,
+    displayName: row.display_name, provider: row.provider, hasPassword: Boolean(row.password_hash), avatarColor: row.avatar_color,
     onboardingCompleted: Boolean(row.onboarding_completed), learnerTrack: row.learner_track ?? null,
     eloRating: Number(row.elo_rating), tier: row.tier, xp: Number(row.xp), streak: Number(row.streak),
     isPro: Boolean(row.is_pro), licenseKey: row.license_key ?? null, termsAcceptedAt: row.terms_accepted_at ?? null,
@@ -132,6 +143,9 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     CREATE TABLE IF NOT EXISTS voice_code_redemptions (code_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE, redeemed_at TEXT NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS voice_pack_redemptions (code_hash TEXT PRIMARY KEY, voice_id TEXT NOT NULL, user_id TEXT NOT NULL, redeemed_at TEXT NOT NULL, UNIQUE(user_id, voice_id), FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS boss_raid_progress (user_id TEXT NOT NULL, boss_id TEXT NOT NULL DEFAULT 'luffy', valid_fail_count INTEGER NOT NULL DEFAULT 0, total_attempts INTEGER NOT NULL DEFAULT 0, wins_count INTEGER NOT NULL DEFAULT 0, full_power_win INTEGER NOT NULL DEFAULT 0, best_win_ply INTEGER, active_attempt_id TEXT, active_tier INTEGER NOT NULL DEFAULT 1, active_started_at TEXT, cooldown_until TEXT, first_won_at TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, boss_id));
+    CREATE TABLE IF NOT EXISTS gem_wallets (user_id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0), total_earned INTEGER NOT NULL DEFAULT 0, total_donated_vnd INTEGER NOT NULL DEFAULT 0, last_checkin_date_vn TEXT, checkin_streak INTEGER NOT NULL DEFAULT 0, total_checkins INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS gem_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, delta_gems INTEGER NOT NULL, balance_after INTEGER NOT NULL, note_vi TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS sepay_webhook_logs (sepay_tx_id TEXT PRIMARY KEY, gateway TEXT, transaction_date TEXT, account_number TEXT, transfer_type TEXT NOT NULL, transfer_amount INTEGER NOT NULL, reference_code TEXT, content TEXT, matched_user_id TEXT, matched_public_code TEXT, gems_awarded INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_matches_user_played ON matches(user_id, played_at DESC);
     CREATE INDEX IF NOT EXISTS idx_friendships_req ON friendships(requester_id);
     CREATE INDEX IF NOT EXISTS idx_friendships_addr ON friendships(addressee_id);
@@ -283,6 +297,55 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       token: freshToken,
       user: rowToUserProfile(db.prepare('SELECT * FROM users WHERE id = ?').get(row.id)),
       revokedAllOldSessions: true,
+    };
+  }
+
+  function upgradeGuestToPasswordAccount(userId, payload = {}) {
+    const row = db.prepare('SELECT * FROM users WHERE id = ?').get(String(userId || ''));
+    if (!row) {
+      const err = new Error('Không tìm thấy tài khoản người dùng.');
+      err.statusCode = 404;
+      throw err;
+    }
+    if (SEEDED_USER_IDS.has(row.id)) {
+      const err = new Error('Không thể nâng cấp tài khoản mẫu hệ thống.');
+      err.statusCode = 403;
+      throw err;
+    }
+    if (row.password_hash) {
+      const err = new Error('Tài khoản này đã được bảo vệ bằng mật khẩu từ trước.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const nextUsername = normalizeAndValidateUsername(payload.username);
+    const newPassword = String(payload.newPassword ?? '');
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      throw new Error('Mật khẩu phải từ 6 đến 128 ký tự.');
+    }
+    if (db.prepare('SELECT 1 FROM users WHERE username = ? AND id != ?').get(nextUsername, row.id)) {
+      throw new Error('Tên đăng nhập này đã có người sử dụng. Vui lòng chọn tên khác.');
+    }
+    const cleanDisplayName =
+      payload.displayName !== undefined && String(payload.displayName).trim()
+        ? sanitizePlainText(payload.displayName, 32) || row.display_name
+        : row.display_name;
+    const nextHash = hashPassword(newPassword);
+    const nowIso = new Date().toISOString();
+    const upgradedProfile = {
+      ...rowToUserProfile(row),
+      username: nextUsername,
+      displayName: cleanDisplayName,
+      provider: 'password',
+      hasPassword: true,
+    };
+    db.prepare(
+      "UPDATE users SET username = ?, display_name = ?, password_hash = ?, provider = 'password', profile_json = ?, updated_at = ? WHERE id = ?",
+    ).run(nextUsername, cleanDisplayName, nextHash, JSON.stringify(upgradedProfile), nowIso, row.id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.id);
+    const freshToken = createSession(row.id);
+    return {
+      token: freshToken,
+      user: rowToUserProfile(db.prepare('SELECT * FROM users WHERE id = ?').get(row.id)),
     };
   }
 
@@ -548,7 +611,17 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       new Date().toISOString(),
       row.id,
     );
-    return rowToUserProfile(db.prepare('SELECT * FROM users WHERE id = ?').get(row.id));
+    const nextProfile = rowToUserProfile(db.prepare('SELECT * FROM users WHERE id = ?').get(row.id));
+    if (evaluateCurriculumCompletion(nextProfile).isFullCompleted) {
+      awardGemsIdempotent({
+        userId: row.id,
+        idempotencyKey: `milestone:campaign_full:${row.id}`,
+        kind: 'campaign_full',
+        deltaGems: CAMPAIGN_FULL_REWARD_GEMS,
+        noteVi: 'Hoàn tất trọn bộ 64 ải Học Vượt Ải (+5 Gems)',
+      });
+    }
+    return nextProfile;
   }
 
   function getRelation(currentUserId, otherUserId) {
@@ -983,6 +1056,14 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
          WHERE user_id = ? AND boss_id = 'luffy'`,
       ).run(nextFullPower, nextBestPly, nowIso, nowIso, uid);
       const status = getLuffyBossStatus(uid, nowMs);
+      const luffyGemAward = awardGemsIdempotent({
+        userId: uid,
+        idempotencyKey: `milestone:luffy_win:${uid}`,
+        kind: 'luffy_win',
+        deltaGems: LUFFY_WIN_REWARD_GEMS,
+        noteVi: 'Chiến thắng Boss Tiến Hóa Luffy (+5 Gems)',
+        nowMs,
+      });
       return {
         outcome: 'win',
         voiceUnlocked: true,
@@ -990,11 +1071,15 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
         earnedFullPowerBadge: activeTier === 1 && !row.full_power_win,
         verifiedPlies: pgnCheck.pliesCount,
         pityIncremented: false,
+        gemsAwarded: luffyGemAward.addedGems,
+        gemBalance: luffyGemAward.balance,
         status,
         messageVi:
-          activeTier === 1
-            ? 'Chiến tích Tứ Hoàng! Bạn đã đánh gục Boss Luffy 100% Sức Mạnh và thu phục vĩnh viễn Giọng Gia Sư Luffy!'
-            : 'Chúc mừng chiến thắng! Bạn đã đánh bại Boss Luffy và mở khóa vĩnh viễn Giọng Gia Sư Luffy!',
+          luffyGemAward.addedGems > 0
+            ? `Chúc mừng chiến thắng! Bạn nhận được +${luffyGemAward.addedGems} Gems và mở khóa vĩnh viễn Giọng Gia Sư Luffy!`
+            : activeTier === 1
+              ? 'Chiến tích Tứ Hoàng! Bạn đã đánh gục Boss Luffy 100% Sức Mạnh và thu phục vĩnh viễn Giọng Gia Sư Luffy!'
+              : 'Chúc mừng chiến thắng! Bạn đã đánh bại Boss Luffy và mở khóa vĩnh viễn Giọng Gia Sư Luffy!',
       };
     }
 
@@ -1021,12 +1106,377 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     };
   }
 
+  function ensureUserGemWalletRow(uid, nowIso) {
+    db.prepare(
+      'INSERT OR IGNORE INTO gem_wallets (user_id, balance, total_earned, total_donated_vnd, checkin_streak, total_checkins, updated_at) VALUES (?, 0, 0, 0, 0, 0, ?)',
+    ).run(uid, nowIso);
+  }
+
+  function awardGemsIdempotent({
+    userId,
+    idempotencyKey,
+    kind,
+    deltaGems,
+    donatedVnd = 0,
+    noteVi,
+    checkinUpdate = null,
+    nowMs = Date.now(),
+  }) {
+    const uid = String(userId || '').trim();
+    const idem = String(idempotencyKey || '').trim();
+    const delta = Math.max(0, Math.floor(Number(deltaGems) || 0));
+    const vnd = Math.max(0, Math.floor(Number(donatedVnd) || 0));
+    const nowIso = new Date(nowMs).toISOString();
+
+    ensureUserGemWalletRow(uid, nowIso);
+    if (!uid || !idem || delta <= 0) {
+      const w = db.prepare('SELECT balance FROM gem_wallets WHERE user_id = ?').get(uid);
+      return { newlyCredited: false, addedGems: 0, balance: Number(w?.balance || 0) };
+    }
+
+    const ins = db
+      .prepare(
+        'INSERT OR IGNORE INTO gem_transactions (user_id, idempotency_key, kind, delta_gems, balance_after, note_vi, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)',
+      )
+      .run(uid, idem, kind, delta, String(noteVi || ''), nowIso);
+
+    if (Number(ins?.changes ?? 0) !== 1) {
+      const w = db.prepare('SELECT balance FROM gem_wallets WHERE user_id = ?').get(uid);
+      return { newlyCredited: false, addedGems: 0, balance: Number(w?.balance || 0) };
+    }
+
+    if (checkinUpdate) {
+      db.prepare(
+        `UPDATE gem_wallets
+         SET balance = balance + ?,
+             total_earned = total_earned + ?,
+             last_checkin_date_vn = ?,
+             checkin_streak = ?,
+             total_checkins = total_checkins + 1,
+             updated_at = ?
+         WHERE user_id = ?`,
+      ).run(delta, delta, checkinUpdate.todayVn, checkinUpdate.nextStreak, nowIso, uid);
+    } else {
+      db.prepare(
+        `UPDATE gem_wallets
+         SET balance = balance + ?,
+             total_earned = total_earned + ?,
+             total_donated_vnd = total_donated_vnd + ?,
+             updated_at = ?
+         WHERE user_id = ?`,
+      ).run(delta, delta, vnd, nowIso, uid);
+    }
+
+    const newBalance = Number(
+      db.prepare('SELECT balance FROM gem_wallets WHERE user_id = ?').get(uid)?.balance || 0,
+    );
+    db.prepare('UPDATE gem_transactions SET balance_after = ? WHERE idempotency_key = ?').run(
+      newBalance,
+      idem,
+    );
+    return { newlyCredited: true, addedGems: delta, balance: newBalance };
+  }
+
+  function hasLuffyBossVictoryInDb(uid) {
+    const raidRow = db
+      .prepare("SELECT wins_count FROM boss_raid_progress WHERE user_id = ? AND boss_id = 'luffy' LIMIT 1")
+      .get(uid);
+    if (Number(raidRow?.wins_count || 0) >= 1) return true;
+    const redRow = db
+      .prepare("SELECT code_hash FROM voice_pack_redemptions WHERE user_id = ? AND voice_id = 'luffy' LIMIT 1")
+      .get(uid);
+    return String(redRow?.code_hash || '').startsWith('boss_luffy_win_');
+  }
+
+  function getGemWalletStatus(userId, envLike = process.env, nowMs = Date.now()) {
+    const uid = String(userId || '').trim();
+    const userRow = db.prepare('SELECT * FROM users WHERE id = ? LIMIT 1').get(uid);
+    if (!userRow) {
+      const err = new Error('Không tìm thấy tài khoản người dùng.');
+      err.statusCode = 404;
+      throw err;
+    }
+    ensureUserGemWalletRow(uid, new Date(nowMs).toISOString());
+    const profile = rowToUserProfile(userRow);
+    const curriculumInfo = evaluateCurriculumCompletion(profile);
+    const luffyWon = hasLuffyBossVictoryInDb(uid);
+
+    if (curriculumInfo.isFullCompleted) {
+      awardGemsIdempotent({
+        userId: uid,
+        idempotencyKey: `milestone:campaign_full:${uid}`,
+        kind: 'campaign_full',
+        deltaGems: CAMPAIGN_FULL_REWARD_GEMS,
+        noteVi: 'Hoàn tất trọn bộ 64 ải Học Vượt Ải (+5 Gems)',
+        nowMs,
+      });
+    }
+    if (luffyWon) {
+      awardGemsIdempotent({
+        userId: uid,
+        idempotencyKey: `milestone:luffy_win:${uid}`,
+        kind: 'luffy_win',
+        deltaGems: LUFFY_WIN_REWARD_GEMS,
+        noteVi: 'Chiến thắng Boss Tiến Hóa Luffy (+5 Gems)',
+        nowMs,
+      });
+    }
+
+    const walletRow = db.prepare('SELECT * FROM gem_wallets WHERE user_id = ? LIMIT 1').get(uid);
+    const txRows = db
+      .prepare(
+        'SELECT id, kind, delta_gems, balance_after, note_vi, created_at FROM gem_transactions WHERE user_id = ? ORDER BY id DESC LIMIT 12',
+      )
+      .all(uid);
+    const claimedRows = db
+      .prepare(
+        'SELECT idempotency_key FROM gem_transactions WHERE user_id = ? AND idempotency_key IN (?, ?)',
+      )
+      .all(uid, `milestone:campaign_full:${uid}`, `milestone:luffy_win:${uid}`);
+    const claimedKeys = new Set(claimedRows.map((r) => String(r.idempotency_key)));
+
+    const todayVn = getVietnamDateYmd(nowMs);
+    const lastCheckin = walletRow?.last_checkin_date_vn ? String(walletRow.last_checkin_date_vn) : null;
+    const checkedInToday = lastCheckin === todayVn;
+    const dayDiff = lastCheckin ? diffYmdDays(lastCheckin, todayVn) : 999;
+    const effectiveStreak =
+      checkedInToday || dayDiff === 1 ? Number(walletRow?.checkin_streak || 0) : 0;
+
+    return {
+      balance: Number(walletRow?.balance || 0),
+      totalEarned: Number(walletRow?.total_earned || 0),
+      totalDonatedVnd: Number(walletRow?.total_donated_vnd || 0),
+      checkedInToday,
+      todayDateVn: todayVn,
+      checkinStreak: effectiveStreak,
+      totalCheckins: Number(walletRow?.total_checkins || 0),
+      accountSecured: Boolean(userRow.password_hash || userRow.provider === 'google'),
+      publicCode: String(userRow.public_code || ''),
+      milestones: {
+        campaignFull: {
+          completedTiles: curriculumInfo.completedTiles,
+          totalTiles: curriculumInfo.totalTiles,
+          eligible: curriculumInfo.isFullCompleted,
+          claimed: claimedKeys.has(`milestone:campaign_full:${uid}`),
+          rewardGems: CAMPAIGN_FULL_REWARD_GEMS,
+        },
+        luffyWin: {
+          eligible: luffyWon,
+          claimed: claimedKeys.has(`milestone:luffy_win:${uid}`),
+          rewardGems: LUFFY_WIN_REWARD_GEMS,
+        },
+      },
+      recentTransactions: txRows.map((t) => ({
+        id: Number(t.id),
+        kind: String(t.kind),
+        deltaGems: Number(t.delta_gems),
+        balanceAfter: Number(t.balance_after),
+        noteVi: String(t.note_vi || ''),
+        createdAt: String(t.created_at),
+      })),
+      donate: buildSepayDonateClientConfig(envLike, userRow.public_code),
+    };
+  }
+
+  function claimDailyGemCheckin(userId, envLike = process.env, nowMs = Date.now()) {
+    const uid = String(userId || '').trim();
+    const userRow = db.prepare('SELECT id FROM users WHERE id = ? LIMIT 1').get(uid);
+    if (!userRow) {
+      const err = new Error('Không tìm thấy tài khoản người dùng.');
+      err.statusCode = 404;
+      throw err;
+    }
+    const todayVn = getVietnamDateYmd(nowMs);
+    ensureUserGemWalletRow(uid, new Date(nowMs).toISOString());
+    const walletRow = db
+      .prepare('SELECT last_checkin_date_vn, checkin_streak FROM gem_wallets WHERE user_id = ? LIMIT 1')
+      .get(uid);
+    const prevDate = walletRow?.last_checkin_date_vn ? String(walletRow.last_checkin_date_vn) : null;
+    if (prevDate === todayVn) {
+      return {
+        newlyClaimed: false,
+        addedGems: 0,
+        messageVi: 'Hôm nay bạn đã điểm danh nhận Gem rồi! Hẹn gặp lại vào ngày mai nhé.',
+        status: getGemWalletStatus(uid, envLike, nowMs),
+      };
+    }
+    const diff = prevDate ? diffYmdDays(prevDate, todayVn) : 999;
+    const nextStreak = diff === 1 ? Math.max(1, Number(walletRow?.checkin_streak || 0) + 1) : 1;
+    const awarded = awardGemsIdempotent({
+      userId: uid,
+      idempotencyKey: `checkin:${uid}:${todayVn}`,
+      kind: 'daily_checkin',
+      deltaGems: DAILY_CHECKIN_REWARD_GEMS,
+      noteVi: `Điểm danh ngày ${todayVn} · Chuỗi ${nextStreak} ngày (+1 Gem)`,
+      checkinUpdate: { todayVn, nextStreak },
+      nowMs,
+    });
+    return {
+      newlyClaimed: awarded.newlyCredited,
+      addedGems: awarded.addedGems,
+      messageVi: awarded.newlyCredited
+        ? `Điểm danh thành công! Bạn nhận được +${DAILY_CHECKIN_REWARD_GEMS} Gem (Chuỗi ${nextStreak} ngày).`
+        : 'Hôm nay bạn đã điểm danh nhận Gem rồi!',
+      status: getGemWalletStatus(uid, envLike, nowMs),
+    };
+  }
+
+  function claimGemMilestone(userId, milestoneKey, envLike = process.env, nowMs = Date.now()) {
+    const uid = String(userId || '').trim();
+    const userRow = db.prepare('SELECT * FROM users WHERE id = ? LIMIT 1').get(uid);
+    if (!userRow) {
+      const err = new Error('Không tìm thấy tài khoản người dùng.');
+      err.statusCode = 404;
+      throw err;
+    }
+    const key = String(milestoneKey || '').trim();
+    if (key === 'campaign_full') {
+      const curInfo = evaluateCurriculumCompletion(rowToUserProfile(userRow));
+      if (!curInfo.isFullCompleted) {
+        const err = new Error(
+          `Bạn cần hoàn thành đủ ${curInfo.totalTiles} ải Học Vượt Ải (hiện đạt ${curInfo.completedTiles}/${curInfo.totalTiles}) để nhận +5 Gems.`,
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+      const out = awardGemsIdempotent({
+        userId: uid,
+        idempotencyKey: `milestone:campaign_full:${uid}`,
+        kind: 'campaign_full',
+        deltaGems: CAMPAIGN_FULL_REWARD_GEMS,
+        noteVi: 'Hoàn tất trọn bộ 64 ải Học Vượt Ải (+5 Gems)',
+        nowMs,
+      });
+      return {
+        newlyClaimed: out.newlyCredited,
+        addedGems: out.addedGems,
+        messageVi: out.newlyCredited
+          ? 'Chúc mừng hoàn tất toàn bộ Học Vượt Ải! Bạn nhận được +5 Gems!'
+          : 'Phần thưởng hoàn tất Học Vượt Ải đã được cộng vào ví Gem của bạn trước đó.',
+        status: getGemWalletStatus(uid, envLike, nowMs),
+      };
+    }
+    if (key === 'luffy_win') {
+      if (!hasLuffyBossVictoryInDb(uid)) {
+        const err = new Error('Bạn cần đánh thắng Boss Tiến Hóa Luffy để nhận +5 Gems.');
+        err.statusCode = 400;
+        throw err;
+      }
+      const out = awardGemsIdempotent({
+        userId: uid,
+        idempotencyKey: `milestone:luffy_win:${uid}`,
+        kind: 'luffy_win',
+        deltaGems: LUFFY_WIN_REWARD_GEMS,
+        noteVi: 'Chiến thắng Boss Tiến Hóa Luffy (+5 Gems)',
+        nowMs,
+      });
+      return {
+        newlyClaimed: out.newlyCredited,
+        addedGems: out.addedGems,
+        messageVi: out.newlyCredited
+          ? 'Tuyệt đỉnh! Bạn nhận được +5 Gems chiến thắng Boss Luffy!'
+          : 'Phần thưởng hạ Boss Luffy đã được cộng vào ví Gem của bạn trước đó.',
+        status: getGemWalletStatus(uid, envLike, nowMs),
+      };
+    }
+    const err = new Error('Mốc phần thưởng không hợp lệ.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  function processSepayWebhook(payload = {}, nowMs = Date.now()) {
+    const rawTxId = payload?.id !== undefined && payload?.id !== null ? String(payload.id).trim() : '';
+    if (!rawTxId || rawTxId.length > 64) {
+      const err = new Error('Missing or invalid SePay transaction id.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const existingLog = db
+      .prepare('SELECT status, gems_awarded, matched_user_id FROM sepay_webhook_logs WHERE sepay_tx_id = ? LIMIT 1')
+      .get(rawTxId);
+    if (existingLog) {
+      return {
+        success: true,
+        duplicate: true,
+        status: existingLog.status,
+        gemsAwarded: Number(existingLog.gems_awarded || 0),
+        userId: existingLog.matched_user_id || null,
+      };
+    }
+    const transferType = String(payload?.transferType || '').trim().toLowerCase();
+    const transferAmount = Math.max(0, Math.floor(Number(payload?.transferAmount) || 0));
+    const gateway = sanitizePlainText(payload?.gateway, 48);
+    const transactionDate = sanitizePlainText(payload?.transactionDate, 48);
+    const accountNumber = sanitizePlainText(payload?.accountNumber, 48);
+    const referenceCode = sanitizePlainText(payload?.referenceCode, 64);
+    const content = sanitizePlainText(payload?.content, 240);
+    const nowIso = new Date(nowMs).toISOString();
+
+    if (transferType !== 'in') {
+      db.prepare(
+        "INSERT OR IGNORE INTO sepay_webhook_logs (sepay_tx_id, gateway, transaction_date, account_number, transfer_type, transfer_amount, reference_code, content, matched_user_id, matched_public_code, gems_awarded, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, 'ignored_out', ?)",
+      ).run(rawTxId, gateway, transactionDate, accountNumber, transferType || 'out', transferAmount, referenceCode, content, nowIso);
+      return { success: true, duplicate: false, status: 'ignored_out', gemsAwarded: 0 };
+    }
+
+    const extractedPublicCode = extractPublicCodeFromSepayPayload(payload);
+    const targetUser = extractedPublicCode
+      ? db.prepare('SELECT id, public_code FROM users WHERE public_code = ? COLLATE NOCASE LIMIT 1').get(extractedPublicCode)
+      : null;
+
+    if (!targetUser) {
+      db.prepare(
+        "INSERT OR IGNORE INTO sepay_webhook_logs (sepay_tx_id, gateway, transaction_date, account_number, transfer_type, transfer_amount, reference_code, content, matched_user_id, matched_public_code, gems_awarded, status, created_at) VALUES (?, ?, ?, ?, 'in', ?, ?, ?, NULL, ?, 0, 'unmatched_user', ?)",
+      ).run(rawTxId, gateway, transactionDate, accountNumber, transferAmount, referenceCode, content, extractedPublicCode, nowIso);
+      return { success: true, duplicate: false, status: 'unmatched_user', gemsAwarded: 0 };
+    }
+
+    const gemsToAward = computeDonateGemsFromVnd(transferAmount);
+    if (gemsToAward <= 0) {
+      db.prepare(
+        "INSERT OR IGNORE INTO sepay_webhook_logs (sepay_tx_id, gateway, transaction_date, account_number, transfer_type, transfer_amount, reference_code, content, matched_user_id, matched_public_code, gems_awarded, status, created_at) VALUES (?, ?, ?, ?, 'in', ?, ?, ?, ?, ?, 0, 'below_minimum', ?)",
+      ).run(rawTxId, gateway, transactionDate, accountNumber, transferAmount, referenceCode, content, targetUser.id, targetUser.public_code, nowIso);
+      return { success: true, duplicate: false, status: 'below_minimum', gemsAwarded: 0, userId: targetUser.id };
+    }
+
+    const logIns = db
+      .prepare(
+        "INSERT OR IGNORE INTO sepay_webhook_logs (sepay_tx_id, gateway, transaction_date, account_number, transfer_type, transfer_amount, reference_code, content, matched_user_id, matched_public_code, gems_awarded, status, created_at) VALUES (?, ?, ?, ?, 'in', ?, ?, ?, ?, ?, ?, 'credited', ?)",
+      )
+      .run(rawTxId, gateway, transactionDate, accountNumber, transferAmount, referenceCode, content, targetUser.id, targetUser.public_code, gemsToAward, nowIso);
+
+    if (Number(logIns?.changes ?? 0) !== 1) {
+      return { success: true, duplicate: true, status: 'credited', gemsAwarded: 0, userId: targetUser.id };
+    }
+
+    const vndFormatted = transferAmount.toLocaleString('vi-VN');
+    const awarded = awardGemsIdempotent({
+      userId: targetUser.id,
+      idempotencyKey: `sepay:tx:${rawTxId}`,
+      kind: 'sepay_donate',
+      deltaGems: gemsToAward,
+      donatedVnd: transferAmount,
+      noteVi: `Tri ân ủng hộ ${vndFormatted}đ qua SePay (+${gemsToAward} Gems)`,
+      nowMs,
+    });
+    return {
+      success: true,
+      duplicate: !awarded.newlyCredited,
+      status: 'credited',
+      gemsAwarded: awarded.addedGems,
+      balance: awarded.balance,
+      userId: targetUser.id,
+      publicCode: targetUser.public_code,
+    };
+  }
+
   return {
-    db, close: () => db.close(), registerAccount, loginAccount, oauthOrQuickLogin, changePassword, revokeAllSessions, logoutSession,
+    db, close: () => db.close(), registerAccount, loginAccount, oauthOrQuickLogin, changePassword, upgradeGuestToPasswordAccount, revokeAllSessions, logoutSession,
     getUserBySessionToken, getUserById, syncLocalUser, updateUserProfile, applyProgressAction, searchUsers, sendFriendRequest,
     respondFriendRequest, getFriendshipOverview, recordMatch, listMatches,
     getVoiceUnlocksForUser, getVoiceUnlockForUser, redeemVoiceInviteCode, grantVoiceFromFormSubmission,
     getLuffyBossStatus, startLuffyBossChallenge, completeLuffyBossChallenge,
+    getGemWalletStatus, claimDailyGemCheckin, claimGemMilestone, processSepayWebhook,
   };
 }
 

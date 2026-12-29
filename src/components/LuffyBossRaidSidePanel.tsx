@@ -474,12 +474,21 @@ export const LuffyBossRaidSidePanel: React.FC<LuffyBossRaidSidePanelProps> = ({
           <div className="flex items-center justify-between gap-2 rounded-xl border border-[#F59E0B]/30 bg-gradient-to-r from-[#2A1F13] via-[#221B14] to-[#1A1613] px-3 py-1.5 text-[10.5px]">
             <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-bold text-[#FDE68A]">
               <Trophy className="h-3.5 w-3.5 shrink-0 text-[#F59E0B]" />
-              <span className="truncate">
-                {hasFullPowerBadge
-                  ? 'Danh hiệu Tứ Hoàng • Voice Luffy'
-                  : isLuffyVoiceUnlocked
-                    ? 'Đã nhận: Voice Luffy'
-                    : 'Phần thưởng: Voice Luffy'}
+              <span className="inline-flex items-center gap-1 truncate">
+                {hasFullPowerBadge ? (
+                  <span>Danh hiệu Tứ Hoàng • Voice Luffy</span>
+                ) : isLuffyVoiceUnlocked ? (
+                  <span>Đã nhận: Voice Luffy + 5 Gems</span>
+                ) : (
+                  <>
+                    <span>Phần thưởng: Voice Luffy + 5</span>
+                    <img
+                      src="/assets/icons/gem.png"
+                      alt="Gem"
+                      className="h-3.5 w-3.5 shrink-0 object-contain"
+                    />
+                  </>
+                )}
               </span>
             </span>
             <span className="shrink-0 font-mono text-[9.5px] font-bold text-[#B8AEA0]">

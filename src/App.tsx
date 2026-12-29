@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { GameIcon, type GameIconName } from './components/GameIcon';
+import { GemBalancePill, GemHubModal, type GemHubTabId } from './components/GemHubModal';
 import { BOARD_THEMES, buildMahiruFeedbackFormUrl } from './shared/constants';
 import type {
   AppTab,
@@ -74,10 +75,17 @@ export function App() {
     reviewRewardToast,
     dismissReviewRewardToast,
     logout,
+    gemWalletStatus,
+    refreshGemWalletStatus,
+    claimDailyGemCheckin,
+    claimGemMilestone,
+    upgradeGuestAccount,
   } = useApp();
 
   // Always open on "Đấu Bot" ('sparring') on initial visit, reload, and fresh login
   const [activeTab, setActiveTab] = useState<AppTab>('sparring');
+  const [gemModalOpen, setGemModalOpen] = useState<boolean>(false);
+  const [gemModalTab, setGemModalTab] = useState<GemHubTabId>('rewards');
   const [previousNonLearnTab, setPreviousNonLearnTab] =
     useState<Exclude<AppTab, 'learn'>>('sparring');
   const [hasOpenedLearn, setHasOpenedLearn] = useState<boolean>(false);
@@ -209,6 +217,20 @@ export function App() {
               <div className="text-[11px] font-medium text-[#8E8C88]">Học Viện Cờ Vua</div>
             </div>
           </button>
+
+          {/* Gem Currency Pill: [Gem Icon] [Count] [+] */}
+          <GemBalancePill
+            balance={gemWalletStatus?.balance ?? 0}
+            canCheckInToday={Boolean(gemWalletStatus && !gemWalletStatus.checkedInToday)}
+            onOpenRewards={() => {
+              setGemModalTab('rewards');
+              setGemModalOpen(true);
+            }}
+            onOpenDonate={() => {
+              setGemModalTab('donate');
+              setGemModalOpen(true);
+            }}
+          />
 
           {/* 4 Main Nav Items with Cohesive Game-Icons.net Vector Badges */}
           <nav className="space-y-1">
@@ -464,6 +486,20 @@ export function App() {
           </button>
 
           <div className="flex items-center gap-1">
+            <GemBalancePill
+              compact
+              balance={gemWalletStatus?.balance ?? 0}
+              canCheckInToday={Boolean(gemWalletStatus && !gemWalletStatus.checkedInToday)}
+              onOpenRewards={() => {
+                setGemModalTab('rewards');
+                setGemModalOpen(true);
+              }}
+              onOpenDonate={() => {
+                setGemModalTab('donate');
+                setGemModalOpen(true);
+              }}
+            />
+
             {navItems.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
@@ -646,6 +682,20 @@ export function App() {
           </div>
         )}
       </main>
+
+      <GemHubModal
+        open={gemModalOpen}
+        initialTab={gemModalTab}
+        user={user}
+        status={gemWalletStatus}
+        onClose={() => setGemModalOpen(false)}
+        onRefreshStatus={refreshGemWalletStatus}
+        onClaimDailyCheckin={claimDailyGemCheckin}
+        onClaimMilestone={claimGemMilestone}
+        onUpgradeGuestAccount={upgradeGuestAccount}
+        onNavigateToLearn={() => switchTab('learn')}
+        onNavigateToBossLuffy={() => switchTab('sparring')}
+      />
     </div>
   );
 }

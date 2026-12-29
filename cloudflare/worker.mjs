@@ -37,6 +37,7 @@ import {
   SECURITY_HEADERS,
   toSafePublicErrorMessage,
 } from './securityGuard.mjs';
+import { verifySepayWebhookAuthHeader } from './sepayHelper.mjs';
 
 const DEFAULT_MAX_BODY_BYTES = 49_152; // 48 KB strict JSON cap
 
@@ -509,6 +510,52 @@ async function handleD1ApiRequest(request, env, url, clientIp) {
       return jsonResponse({ ok: true, ...outcome, ...(grant ? { grant } : {}) }, 200, {}, setCookies);
     }
 
+    // 14. POST /api/db/auth/upgrade-guest (Quick inline @username + password protection before SePay Donate)
+    if (method === 'POST' && pathname === '/api/db/auth/upgrade-guest') {
+      enforceMemoryRateLimit(`auth_upgrade:${clientIp}`, 6, 15 * 60_000);
+      const { user: authUser } = await requireAuthenticatedUser(request, db);
+      enforceMemoryRateLimit(`auth_upgrade_u:${authUser.id}`, 6, 15 * 60_000);
+      const body = await readRequestJson(request, 4096);
+      const result = await db.upgradeGuestToPasswordAccount(authUser.id, body || {});
+      return jsonResponse(
+        {
+          ok: true,
+          token: result.token,
+          user: result.user,
+          messageVi: 'Đã lưu tài khoản & mật khẩu bảo vệ ví Gem thành công!',
+        },
+        200,
+        {},
+        [buildSessionSetCookieHeader(result.token, isSecure)],
+      );
+    }
+
+    // 15. Gem Wallet, Daily Check-in (+1 Gem), Milestones (+5 Gems Campaign / +5 Gems Luffy)
+    if (method === 'GET' && pathname === '/api/db/gems/status') {
+      enforceMemoryRateLimit(`gem_read_ip:${clientIp}`, 60, 60_000);
+      const { user: authUser } = await requireAuthenticatedUser(request, db);
+      enforceMemoryRateLimit(`gem_read_u:${authUser.id}`, 45, 60_000);
+      const status = await db.getGemWalletStatus(authUser.id, env);
+      return jsonResponse({ ok: true, status });
+    }
+
+    if (method === 'POST' && pathname === '/api/db/gems/checkin') {
+      enforceMemoryRateLimit(`gem_checkin_ip:${clientIp}`, 12, 60_000);
+      const { user: authUser } = await requireAuthenticatedUser(request, db);
+      enforceMemoryRateLimit(`gem_checkin_u:${authUser.id}`, 8, 60_000);
+      const out = await db.claimDailyGemCheckin(authUser.id, env);
+      return jsonResponse({ ok: true, ...out });
+    }
+
+    if (method === 'POST' && pathname === '/api/db/gems/claim-milestone') {
+      enforceMemoryRateLimit(`gem_mile_ip:${clientIp}`, 12, 60_000);
+      const { user: authUser } = await requireAuthenticatedUser(request, db);
+      enforceMemoryRateLimit(`gem_mile_u:${authUser.id}`, 8, 60_000);
+      const body = await readRequestJson(request, 2048);
+      const out = await db.claimGemMilestone(authUser.id, body?.milestone || '', env);
+      return jsonResponse({ ok: true, ...out });
+    }
+
     return jsonResponse(
       { ok: false, error: `Không tìm thấy API endpoint: ${method} ${pathname}` },
       404,
@@ -634,6 +681,31 @@ export default {
         runtime: 'cloudflare-workers',
         d1Bound: Boolean(resolveD1Binding(env)),
       });
+    }
+
+    // Real-time Server-to-Server SePay Webhook (`POST /api/sepay/webhook`)
+    // Authenticated strictly via `Authorization: Apikey <SEPAY_WEBHOOK_API_KEY>` (constant-time, fail-closed)
+    if (request.method === 'POST' && url.pathname.replace(/\/+$/, '') === '/api/sepay/webhook') {
+      try {
+        enforceMemoryRateLimit(`sepay_wh:${clientIp}`, 40, 60_000);
+        const authCheck = verifySepayWebhookAuthHeader(
+          request.headers.get('authorization'),
+          env?.SEPAY_WEBHOOK_API_KEY,
+        );
+        if (!authCheck.ok) {
+          return jsonResponse({ success: false, error: authCheck.error }, authCheck.statusCode);
+        }
+        const payload = await readRequestJson(request, 32_768);
+        const db = createCloudflareD1Service(resolveD1Binding(env));
+        const out = await db.processSepayWebhook(payload);
+        return jsonResponse(out, 200);
+      } catch (err) {
+        const status = typeof err?.statusCode === 'number' ? err.statusCode : 400;
+        return jsonResponse(
+          { success: false, error: toSafePublicErrorMessage(err, 'Invalid webhook payload') },
+          status,
+        );
+      }
     }
 
     const voiceSecrets = buildVoiceSecretsMap(env);

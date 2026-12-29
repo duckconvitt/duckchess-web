@@ -77,7 +77,12 @@ export const LuffyBossChallengeCard: React.FC<{
               ) : (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#F59E0B]/15 px-2 py-0.5 text-[10px] font-extrabold text-[#FCD34D] ring-1 ring-[#F59E0B]/40">
                   <Volume2 className="h-2.5 w-2.5 text-[#F59E0B]" />
-                  Phần thưởng: Voice Luffy
+                  <span>Phần thưởng: Voice Luffy + 5</span>
+                  <img
+                    src="/assets/icons/gem.png"
+                    alt="Gem"
+                    className="h-3 w-3 object-contain select-none"
+                  />
                 </span>
               )}
             </div>
@@ -317,10 +322,11 @@ export const LuffyGearTransformOverlay: React.FC<{
 
 export const LuffyVictoryRewardModal: React.FC<{
   earnedFullPowerBadge: boolean;
+  gemsAwarded?: number;
   messageVi: string;
   onEquipLuffyVoiceNow: () => void;
   onClose: () => void;
-}> = ({ earnedFullPowerBadge, messageVi, onEquipLuffyVoiceNow, onClose }) => {
+}> = ({ earnedFullPowerBadge, gemsAwarded = 0, messageVi, onEquipLuffyVoiceNow, onClose }) => {
   return (
     <div
       data-testid="luffy-victory-reward-modal"
@@ -335,9 +341,17 @@ export const LuffyVictoryRewardModal: React.FC<{
           />
         </div>
 
-        <div className="inline-flex items-center gap-1.5 rounded-full bg-[#F59E0B]/20 px-3 py-1 text-xs font-black text-[#FDE68A] ring-1 ring-[#F59E0B]/50">
-          <GameIcon name="trophy-cup" className="h-3.5 w-3.5 text-[#FCD34D]" />
-          {earnedFullPowerBadge ? 'CHIẾN TÍCH TỨ HOÀNG • 100% SỨC MẠNH' : 'ĐÃ THU PHỤC BOSS LUFFY'}
+        <div className="flex flex-wrap items-center justify-center gap-1.5">
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-[#F59E0B]/20 px-3 py-1 text-xs font-black text-[#FDE68A] ring-1 ring-[#F59E0B]/50">
+            <GameIcon name="trophy-cup" className="h-3.5 w-3.5 text-[#FCD34D]" />
+            {earnedFullPowerBadge ? 'CHIẾN TÍCH TỨ HOÀNG • 100% SỨC MẠNH' : 'ĐÃ THU PHỤC BOSS LUFFY'}
+          </div>
+          {gemsAwarded > 0 && (
+            <div className="inline-flex items-center gap-1 rounded-full bg-[#A855F7]/25 px-2.5 py-1 text-xs font-black text-[#E9D5FF] ring-1 ring-[#A855F7]/50">
+              <img src="/assets/icons/gem.png" alt="Gem" className="h-3.5 w-3.5 object-contain" />
+              <span>+{gemsAwarded} Gems</span>
+            </div>
+          )}
         </div>
 
         <h2 className="mt-2.5 text-xl font-black text-white">

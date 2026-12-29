@@ -1,0 +1,172 @@
+/**
+ * Shared Gem Economy & SePay VietQR / Webhook Verification Helpers
+ * Used identically across Cloudflare Workers (`d1Service.mjs` / `worker.mjs`)
+ * and Node.js SQLite (`duckchessDb.mjs` / `dbHttpHandler.mjs`).
+ */
+
+export const SEPAY_MIN_DONATE_VND = 10_000;
+export const SEPAY_VND_PER_GEM = 1_000;
+export const DAILY_CHECKIN_REWARD_GEMS = 1;
+export const CAMPAIGN_FULL_REWARD_GEMS = 5;
+export const LUFFY_WIN_REWARD_GEMS = 5;
+export const TOTAL_CURRICULUM_TILES = 64; // 8 stages × (7 lessons + 1 boss)
+
+const OFFICIAL_LESSON_RE = /^s([0-7])-l([1-7])$/;
+const OFFICIAL_STAGE_RE = /^stage-([0-7])$/;
+
+/**
+ * Returns deterministic `YYYY-MM-DD` date string in Vietnam timezone (`UTC+7`, Asia/Ho_Chi_Minh).
+ */
+export function getVietnamDateYmd(nowMs = Date.now()) {
+  const safeMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const vnShiftedMs = safeMs + 7 * 3600 * 1000;
+  return new Date(vnShiftedMs).toISOString().slice(0, 10);
+}
+
+/**
+ * Computes day difference (`todayYmd - prevYmd`) between two `YYYY-MM-DD` strings.
+ */
+export function diffYmdDays(prevYmd, todayYmd) {
+  if (!prevYmd || !todayYmd) return 999;
+  if (prevYmd === todayYmd) return 0;
+  const pMs = Date.parse(`${prevYmd}T00:00:00.000Z`);
+  const tMs = Date.parse(`${todayYmd}T00:00:00.000Z`);
+  if (!Number.isFinite(pMs) || !Number.isFinite(tMs)) return 999;
+  return Math.round((tMs - pMs) / 86_400_000);
+}
+
+/**
+ * Counts strictly verified official curriculum tiles completed by `profile`:
+ * 56 official lessons (`s0-l1`..`s7-l7`) + 8 official stage bosses (`stage-0`..`stage-7`) = 64 tiles.
+ */
+export function evaluateCurriculumCompletion(profile) {
+  const lessonsSet = new Set();
+  const bossesSet = new Set();
+  if (Array.isArray(profile?.completedLessonIds)) {
+    for (const item of profile.completedLessonIds) {
+      const s = String(item || '').trim();
+      if (OFFICIAL_LESSON_RE.test(s)) lessonsSet.add(s);
+    }
+  }
+  if (Array.isArray(profile?.completedBossStageIds)) {
+    for (const item of profile.completedBossStageIds) {
+      const s = String(item || '').trim();
+      if (OFFICIAL_STAGE_RE.test(s)) bossesSet.add(s);
+    }
+  }
+  const completedTiles = lessonsSet.size + bossesSet.size;
+  return {
+    completedLessons: lessonsSet.size,
+    completedBosses: bossesSet.size,
+    completedTiles,
+    totalTiles: TOTAL_CURRICULUM_TILES,
+    isFullCompleted: lessonsSet.size >= 56 && bossesSet.size >= 8,
+  };
+}
+
+/**
+ * Converts donated VND amount to awarded Gems:
+ * - Minimum 10,000 VND -> 10 Gems
+ * - Proportional 1,000 VND = 1 Gem (`20,000 -> 20`, `50,000 -> 50`)
+ * - Transfers < 10,000 VND award 0 Gems.
+ */
+export function computeDonateGemsFromVnd(amountVnd) {
+  const vnd = Math.floor(Number(amountVnd) || 0);
+  if (vnd < SEPAY_MIN_DONATE_VND) return 0;
+  return Math.floor(vnd / SEPAY_VND_PER_GEM);
+}
+
+/**
+ * Formats bank-safe alphanumeric transfer memo without hyphens so every VN banking app preserves it:
+ * e.g. `DC-839201` -> `DUCKCHESS DC839201`
+ */
+export function buildSepayTransferMemo(publicCode) {
+  const raw = String(publicCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const codeNoHyphen = raw.startsWith('DC') ? raw : `DC${raw}`;
+  return `DUCKCHESS ${codeNoHyphen}`;
+}
+
+/**
+ * Extracts normalized `DC-XXXXXX` public code from SePay webhook `code` and/or `content`.
+ */
+export function extractPublicCodeFromSepayPayload(payload) {
+  const combined = `${String(payload?.code || '')} ${String(payload?.content || '')}`;
+  const match = /\bDC[\s_-]*([0-9A-Z]{6})\b/i.exec(combined);
+  if (!match) return null;
+  return `DC-${match[1].toUpperCase()}`;
+}
+
+/**
+ * Constant-time string comparison (UTF-8 bytes) to prevent timing attacks on SePay Webhook API Key.
+ */
+export function timingSafeEqualText(a, b) {
+  const enc = new TextEncoder();
+  const aBytes = enc.encode(String(a ?? ''));
+  const bBytes = enc.encode(String(b ?? ''));
+  const len = Math.max(aBytes.length, bBytes.length);
+  let diff = aBytes.length ^ bBytes.length;
+  for (let i = 0; i < len; i += 1) {
+    diff |= (aBytes[i] ?? 0) ^ (bBytes[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+/**
+ * Verifies SePay Webhook `Authorization: Apikey <SEPAY_WEBHOOK_API_KEY>` header (fail-closed!).
+ */
+export function verifySepayWebhookAuthHeader(authHeader, configuredApiKey) {
+  const secret = String(configuredApiKey || '').trim();
+  if (!secret || secret.length < 16) {
+    return { ok: false, statusCode: 503, error: 'SePay webhook secret is not configured.' };
+  }
+  const raw = String(authHeader || '').trim();
+  if (!raw) {
+    return { ok: false, statusCode: 401, error: 'Missing Authorization header.' };
+  }
+  const m = /^(?:Apikey|Bearer)\s+(.+)$/i.exec(raw);
+  const candidate = m ? m[1].trim() : raw;
+  if (!timingSafeEqualText(candidate, secret)) {
+    return { ok: false, statusCode: 401, error: 'Invalid SePay webhook API key.' };
+  }
+  return { ok: true, statusCode: 200 };
+}
+
+/**
+ * Builds public SePay VietQR client configuration for a logged-in user (never exposes webhook secret!).
+ */
+export function buildSepayDonateClientConfig(envLike = {}, publicCode = '') {
+  const bankCode = String(envLike?.SEPAY_BANK_CODE || '').trim();
+  const accountNumber = String(envLike?.SEPAY_ACCOUNT_NUMBER || '').trim();
+  const accountHolder = String(envLike?.SEPAY_ACCOUNT_HOLDER || '').trim();
+  const transferMemo = buildSepayTransferMemo(publicCode);
+  const configured = Boolean(bankCode && accountNumber);
+
+  return {
+    configured,
+    bankCode: configured ? bankCode : '',
+    accountNumber: configured ? accountNumber : '',
+    accountHolder: configured ? accountHolder : '',
+    transferMemo,
+    minAmountVnd: SEPAY_MIN_DONATE_VND,
+    vndPerGem: SEPAY_VND_PER_GEM,
+    presetAmountsVnd: [10_000, 20_000, 50_000, 100_000],
+  };
+}
+
+/**
+ * Builds dynamic SePay VietQR image URL (`https://qr.sepay.vn/img?...`).
+ */
+export function buildSepayQrImageUrl({ bankCode, accountNumber, amountVnd, transferMemo }) {
+  const bank = String(bankCode || '').trim();
+  const acc = String(accountNumber || '').trim();
+  if (!bank || !acc) return '';
+  const amt = Math.max(SEPAY_MIN_DONATE_VND, Math.floor(Number(amountVnd) || SEPAY_MIN_DONATE_VND));
+  const params = new URLSearchParams({
+    acc,
+    bank,
+    amount: String(amt),
+    des: String(transferMemo || '').trim(),
+    template: 'compact',
+  });
+  return `https://qr.sepay.vn/img?${params.toString()}`;
+}
