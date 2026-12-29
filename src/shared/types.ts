@@ -19,6 +19,7 @@ export interface GmLegendPreset {
   nameVi: string;
   shortNameVi: string;
   titleVi: string;
+  avatarSrc: string;
   elo: number;
   basePersonality: BotPersonalityId;
   accentHex: string;

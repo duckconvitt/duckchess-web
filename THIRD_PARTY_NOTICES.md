@@ -25,3 +25,9 @@ This project incorporates or interacts with the following open-source components
 
 5. **Vite, TypeScript, Tailwind CSS & Vitest**
    - **License**: MIT / Apache-2.0
+
+6. **Grandmaster Portrait Photographs (`public/assets/gms/`)**
+   - `magnus.jpg` (Magnus Carlsen, Tata Steel Chess 2023) — Photo by Frans Peeters Photography, Wikimedia Commons, licensed under `CC BY-SA 2.0`.
+   - `hikaru.jpg` (Hikaru Nakamura, 2026) — Photo by ChessKelly, Wikimedia Commons, licensed under `CC BY 4.0`.
+   - `tal.jpg` (Mikhail Tal, 1962) — Photo by Harry Pot / Anefo (Dutch National Archives), Wikimedia Commons, licensed under `CC BY-SA 3.0 NL`.
+   - `karpov.jpg` (Anatoly Karpov, 2017) — Photo by Veni Markovski, Wikimedia Commons, licensed under `CC BY-SA 4.0`.

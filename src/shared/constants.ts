@@ -202,15 +202,16 @@ export const BOT_PERSONALITIES: Record<BotPersonalityId, BotPersonalitySpec> = {
 export const GM_BOT_PRESETS: Record<GmLegendId, GmLegendPreset> = {
   magnus: {
     id: 'magnus',
-    nameVi: 'Boss Magnus',
-    shortNameVi: 'Magnus',
-    titleVi: 'Bậc Thầy Tàn Cuộc & Ép Vị Trí',
+    nameVi: 'Magnus Carlsen',
+    shortNameVi: 'Magnus Carlsen',
+    titleVi: 'Vua Cờ Tàn Cuộc & Ép Vị Trí',
+    avatarSrc: '/assets/gms/magnus.jpg',
     elo: 2850,
     basePersonality: 'coach',
     accentHex: '#F5C563',
     styleSummaryVi: 'Độ chính xác máy tính, khai thác từng ưu thế nhỏ và siết tàn cuộc lạnh lùng.',
     selectionNoticeVi:
-      'Bạn đang khiêu chiến {{#D97706|Boss Magnus (2850 Elo)}} — bậc thầy chuyển hóa ưu thế nhỏ và tàn cuộc chuẩn xác tới từng ô cờ!',
+      'Bạn đang khiêu chiến {{#D97706|Đại Kiện Tướng Magnus Carlsen (2850 Elo)}} — bậc thầy chuyển hóa ưu thế nhỏ và tàn cuộc chuẩn xác tới từng ô cờ!',
     preferredWhiteOpeningsUci: [
       ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5'],
       ['d2d4', 'g8f6', 'c2c4', 'e7e6', 'g2g3'],
@@ -225,15 +226,16 @@ export const GM_BOT_PRESETS: Record<GmLegendId, GmLegendPreset> = {
   },
   hikaru: {
     id: 'hikaru',
-    nameVi: 'Boss Hikaru',
-    shortNameVi: 'Hikaru',
-    titleVi: 'Vua Tốc Độ & Phản Công Thực Chiến',
+    nameVi: 'Hikaru Nakamura',
+    shortNameVi: 'Hikaru Nakamura',
+    titleVi: 'Vua Cờ Chớp & Phản Công Thực Chiến',
+    avatarSrc: '/assets/gms/hikaru.jpg',
     elo: 2800,
     basePersonality: 'tricky',
     accentHex: '#A855F7',
     styleSummaryVi: 'Tính toán biến phức tạp cực nhanh, phòng thủ lì lợm và phản đòn sắc lẹm.',
     selectionNoticeVi:
-      'Bạn đang khiêu chiến {{#8B2CF5|Boss Hikaru (2800 Elo)}} — lối đánh tốc độ biến ảo, luôn tạo thế cờ rối rắm để phản công chí mạng!',
+      'Bạn đang khiêu chiến {{#8B2CF5|Đại Kiện Tướng Hikaru Nakamura (2800 Elo)}} — lối đánh tốc độ biến ảo, luôn tạo thế cờ rối rắm để phản công chí mạng!',
     preferredWhiteOpeningsUci: [
       ['g1f3', 'd7d5', 'g2g3'],
       ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4'],
@@ -248,15 +250,16 @@ export const GM_BOT_PRESETS: Record<GmLegendId, GmLegendPreset> = {
   },
   tal: {
     id: 'tal',
-    nameVi: 'Boss Mikhail Tal',
-    shortNameVi: 'M. Tal',
+    nameVi: 'Mikhail Tal',
+    shortNameVi: 'Mikhail Tal',
     titleVi: 'Phù Thủy Riga — Bão Thí Quân',
+    avatarSrc: '/assets/gms/tal.jpg',
     elo: 2700,
     basePersonality: 'aggressive',
     accentHex: '#EF4444',
     styleSummaryVi: 'Sẵn sàng thí quân mở toang cột dọc, dồn toàn lực công phá thành Vua đối thủ.',
     selectionNoticeVi:
-      'Bạn đang khiêu chiến {{#DC2626|Boss Mikhail Tal (2700 Elo)}} — phù thủy thí quân táo bạo, luôn kéo bạn vào khu rừng chiến thuật rực lửa!',
+      'Bạn đang khiêu chiến {{#DC2626|Đại Kiện Tướng Mikhail Tal (2700 Elo)}} — phù thủy thí quân táo bạo, luôn kéo bạn vào khu rừng chiến thuật rực lửa!',
     preferredWhiteOpeningsUci: [
       ['e2e4', 'c7c5', 'g1f3', 'd7d6', 'd2d4'],
       ['e2e4', 'e7e5', 'f2f4'],
@@ -270,15 +273,16 @@ export const GM_BOT_PRESETS: Record<GmLegendId, GmLegendPreset> = {
   },
   karpov: {
     id: 'karpov',
-    nameVi: 'Boss Karpov',
-    shortNameVi: 'Karpov',
-    titleVi: 'Mãng Xà Siết Chặt Không Gian',
+    nameVi: 'Anatoly Karpov',
+    shortNameVi: 'Anatoly Karpov',
+    titleVi: 'Bậc Thầy Siết Chặt Không Gian',
+    avatarSrc: '/assets/gms/karpov.jpg',
     elo: 2750,
     basePersonality: 'solid',
     accentHex: '#3B82F6',
     styleSummaryVi: 'Triệt tiêu mọi ý đồ phản công của đối phương từ trong trứng nước bằng thế trận thép.',
     selectionNoticeVi:
-      'Bạn đang khiêu chiến {{#1D6FE8|Boss Karpov (2750 Elo)}} — pháo đài kiểm soát không gian nghẹt thở, bóp nghẹt mọi cơ hội phản kích!',
+      'Bạn đang khiêu chiến {{#1D6FE8|Đại Kiện Tướng Anatoly Karpov (2750 Elo)}} — pháo đài kiểm soát không gian nghẹt thở, bóp nghẹt mọi cơ hội phản kích!',
     preferredWhiteOpeningsUci: [
       ['d2d4', 'g8f6', 'c2c4', 'e7e6', 'b1c3'],
       ['e2e4', 'c7c6', 'd2d4', 'd7d5'],

@@ -12,7 +12,7 @@ import {
 import { CapturedMaterialStrip } from '@/components/CapturedMaterialStrip';
 import { ChessPieceSvg } from '@/components/ChessPieces';
 import { EvalBar } from '@/components/EvalBar';
-import { GameIcon, type GameIconName } from '@/components/GameIcon';
+import { GameIcon } from '@/components/GameIcon';
 import { HumanCoachHeader } from '@/components/HumanCoachHeader';
 import { InteractiveBoard, type SolvedCelebration } from '@/components/InteractiveBoard';
 import {
@@ -68,12 +68,7 @@ const ELO_PRESETS = [
   { label: '2200 · Kiện tướng (SF19)', value: 2200 },
 ];
 
-const GM_BOSS_STRIP_ITEMS: ReadonlyArray<{ id: GmLegendId; icon: GameIconName }> = [
-  { id: 'magnus', icon: 'crown' },
-  { id: 'hikaru', icon: 'power-lightning' },
-  { id: 'tal', icon: 'flame' },
-  { id: 'karpov', icon: 'checked-shield' },
-];
+const GM_BOSS_ORDER: ReadonlyArray<GmLegendId> = ['magnus', 'hikaru', 'tal', 'karpov'];
 
 interface UndoSnapshot {
   fen: string;
@@ -945,9 +940,22 @@ export const SparringView: React.FC<SparringViewProps> = ({
         {/* Top Player Bar */}
         <div className="mb-1.5 flex w-full items-center justify-between gap-2 pl-8 text-xs font-bold text-[#EBEBEB]">
           <div className="flex min-w-0 items-center gap-2">
-            <div className="h-7 w-7 shrink-0 rounded border border-[#3B3936] bg-[#262421] p-1">
-              <ChessPieceSvg color={topSide} type="k" className="h-full w-full" />
-            </div>
+            {topSide !== playerColor && activeGmPreset ? (
+              <div
+                className="h-7 w-7 shrink-0 overflow-hidden rounded border bg-[#262421]"
+                style={{ borderColor: activeGmPreset.accentHex }}
+              >
+                <img
+                  src={activeGmPreset.avatarSrc}
+                  alt={activeGmPreset.nameVi}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            ) : (
+              <div className="h-7 w-7 shrink-0 rounded border border-[#3B3936] bg-[#262421] p-1">
+                <ChessPieceSvg color={topSide} type="k" className="h-full w-full" />
+              </div>
+            )}
             <span className="truncate">
               {topSide === playerColor
                 ? user?.displayName ?? 'Bạn'
@@ -1018,9 +1026,22 @@ export const SparringView: React.FC<SparringViewProps> = ({
         {/* Bottom Player Bar */}
         <div className="mt-1.5 flex w-full items-center justify-between gap-2 pl-8 text-xs font-bold text-[#EBEBEB]">
           <div className="flex min-w-0 items-center gap-2">
-            <div className="h-7 w-7 shrink-0 rounded border border-[#3B3936] bg-[#262421] p-1">
-              <ChessPieceSvg color={bottomSide} type="k" className="h-full w-full" />
-            </div>
+            {bottomSide !== playerColor && activeGmPreset ? (
+              <div
+                className="h-7 w-7 shrink-0 overflow-hidden rounded border bg-[#262421]"
+                style={{ borderColor: activeGmPreset.accentHex }}
+              >
+                <img
+                  src={activeGmPreset.avatarSrc}
+                  alt={activeGmPreset.nameVi}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            ) : (
+              <div className="h-7 w-7 shrink-0 rounded border border-[#3B3936] bg-[#262421] p-1">
+                <ChessPieceSvg color={bottomSide} type="k" className="h-full w-full" />
+              </div>
+            )}
             <span className="truncate">
               {bottomSide === playerColor
                 ? user?.displayName ?? 'Bạn'
@@ -1182,24 +1203,23 @@ export const SparringView: React.FC<SparringViewProps> = ({
             </div>
           </div>
 
-          {/* GM Legends Boss Challenge Strip — 4-Pill Horizontal Grid */}
+          {/* GM Legends Portrait Row — 4 Real Grandmaster Headshot Cards */}
           <div className="shrink-0">
             <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider text-[#8E8C88]">
-              <span className="inline-flex items-center gap-1">
-                <GameIcon name="crown" className="h-3 w-3 text-[#F5C563]" />
-                <span>BOSS ĐẠI KIỆN TƯỚNG (KHIÊU CHIẾN)</span>
-              </span>
-              {previewGmPreset && (
+              <span>Khiêu chiến Đại Kiện Tướng</span>
+              {previewGmPreset ? (
                 <span
-                  className="truncate normal-case font-bold transition-colors duration-150"
+                  className="truncate transition-colors duration-150"
                   style={{ color: previewGmPreset.accentHex }}
                 >
-                  {previewGmPreset.titleVi}
+                  {previewGmPreset.nameVi} • {previewGmPreset.elo}
                 </span>
+              ) : (
+                <span className="truncate text-[#6E6C68]">Chọn chân dung để thách đấu</span>
               )}
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-              {GM_BOSS_STRIP_ITEMS.map(({ id, icon }) => {
+            <div className="grid grid-cols-4 gap-2">
+              {GM_BOSS_ORDER.map((id) => {
                 const gm = GM_BOT_PRESETS[id];
                 const active = selectedGmId === gm.id;
                 const hovered = hoveredGmId === gm.id;
@@ -1209,6 +1229,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
                     key={gm.id}
                     type="button"
                     data-testid={`gm-boss-${gm.id}`}
+                    aria-label={`${gm.nameVi} (${gm.elo} Elo)`}
                     aria-pressed={active}
                     title={`${gm.nameVi} (${gm.elo} Elo) — ${gm.titleVi}`}
                     onMouseEnter={() => setHoveredGmId(gm.id)}
@@ -1229,29 +1250,49 @@ export const SparringView: React.FC<SparringViewProps> = ({
                         setCoachMsg(gm.selectionNoticeVi);
                       }
                     }}
-                    className="inline-flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1.5 text-[10.5px] font-extrabold tracking-tight transition-all duration-150"
+                    className="group relative flex h-14 items-center justify-center rounded-xl border transition-all duration-150"
                     style={{
                       borderColor: lit ? gm.accentHex : '#34322F',
                       backgroundColor: hovered
                         ? `${gm.accentHex}24`
                         : active
-                          ? `${gm.accentHex}1A`
+                          ? `${gm.accentHex}18`
                           : '#201F1C',
-                      color: lit ? '#FFFFFF' : '#C6C4BF',
                       boxShadow: hovered
-                        ? `0 0 14px ${gm.accentHex}45, inset 0 0 8px ${gm.accentHex}22`
+                        ? `0 0 18px ${gm.accentHex}4D, inset 0 0 10px ${gm.accentHex}26`
                         : active
-                          ? `0 0 10px ${gm.accentHex}33`
+                          ? `0 0 12px ${gm.accentHex}33`
                           : undefined,
                     }}
                   >
-                    <GameIcon
-                      name={icon}
-                      className="h-3.5 w-3.5 shrink-0 transition-transform duration-150"
-                      style={{ color: lit ? gm.accentHex : '#9E9B95' }}
-                    />
-                    <span className="truncate">
-                      {gm.shortNameVi} · {gm.elo}
+                    <div
+                      className={`h-11 w-11 overflow-hidden rounded-lg border transition-all duration-150 ${
+                        hovered
+                          ? 'scale-105'
+                          : active
+                            ? 'scale-[1.03]'
+                            : 'opacity-85 group-hover:opacity-100'
+                      }`}
+                      style={{
+                        borderColor: lit ? gm.accentHex : '#3E3C38',
+                      }}
+                    >
+                      <img
+                        src={gm.avatarSrc}
+                        alt={gm.nameVi}
+                        loading="eager"
+                        decoding="async"
+                        className="h-full w-full object-cover select-none"
+                      />
+                    </div>
+                    <span
+                      className="pointer-events-none absolute bottom-0.5 right-1 rounded px-1 py-[0.5px] font-mono text-[9px] font-black leading-tight shadow"
+                      style={{
+                        backgroundColor: lit ? gm.accentHex : '#161513E6',
+                        color: lit ? '#141311' : '#CFCBC4',
+                      }}
+                    >
+                      {gm.elo}
                     </span>
                   </button>
                 );
