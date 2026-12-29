@@ -241,6 +241,7 @@ export async function ensureExtensionTables(d1) {
          site TEXT NOT NULL,
          ply_at_consume INTEGER NOT NULL DEFAULT 4,
          last_ply INTEGER NOT NULL DEFAULT 4,
+         ip_hash TEXT NOT NULL DEFAULT '',
          created_at_ms INTEGER NOT NULL,
          updated_at_ms INTEGER NOT NULL DEFAULT 0,
          PRIMARY KEY (user_id, date_vn, game_hash),
@@ -300,6 +301,16 @@ export async function ensureExtensionTables(d1) {
         .prepare('ALTER TABLE ext_daily_games ADD COLUMN updated_at_ms INTEGER NOT NULL DEFAULT 0')
         .run();
     }
+    if (!gameCols.has('ip_hash')) {
+      await d1
+        .prepare("ALTER TABLE ext_daily_games ADD COLUMN ip_hash TEXT NOT NULL DEFAULT ''")
+        .run();
+    }
+    await d1
+      .prepare(
+        'CREATE INDEX IF NOT EXISTS idx_ext_daily_games_ip_date ON ext_daily_games(ip_hash, date_vn)',
+      )
+      .run();
   } catch {
     // Already up-to-date
   }
@@ -470,12 +481,25 @@ export function buildVietQrInfo(user, env) {
   };
 }
 
-export async function getQuotaStatusForUser(d1, user, env, nowMs = Date.now()) {
+async function resolveQuotaIpHash(clientIp) {
+  const raw = String(clientIp || '').trim();
+  if (!raw || raw === '0.0.0.0') return '';
+  return hashClientIdentifier(raw);
+}
+
+export async function getQuotaStatusForUser(
+  d1,
+  user,
+  env,
+  nowMs = Date.now(),
+  clientIp = '',
+) {
   assertVerifiedExtensionUser(user);
   await ensureExtensionTables(d1);
   const { dateVn, nextResetAtMs } = getVietnamDayWindow(nowMs);
+  const ipHash = await resolveQuotaIpHash(clientIp);
 
-  const [vipRow, googleRow, usedRow] = await d1.batch([
+  const stmts = [
     d1
       .prepare('SELECT vip_until_ms, plan_code FROM vip_subscriptions WHERE user_id = ? LIMIT 1')
       .bind(user.id),
@@ -487,16 +511,32 @@ export async function getQuotaStatusForUser(d1, user, env, nowMs = Date.now()) {
         'SELECT COUNT(*) AS cnt FROM ext_daily_games WHERE user_id = ? AND date_vn = ?',
       )
       .bind(user.id, dateVn),
-  ]);
+  ];
+  if (ipHash) {
+    stmts.push(
+      d1
+        .prepare(
+          'SELECT COUNT(DISTINCT game_hash) AS cnt FROM ext_daily_games WHERE ip_hash = ? AND date_vn = ?',
+        )
+        .bind(ipHash, dateVn),
+    );
+  }
+
+  const [vipRow, googleRow, usedRow, ipUsedRow] = await d1.batch(stmts);
 
   const vipData = vipRow?.results?.[0] || null;
   const gData = googleRow?.results?.[0] || null;
   const uData = usedRow?.results?.[0] || null;
+  const ipData = ipUsedRow?.results?.[0] || null;
 
   const vipUntilMs = Number(vipData?.vip_until_ms || 0);
   const isVip = vipUntilMs > nowMs;
   const vipDaysLeft = isVip ? Math.max(1, Math.ceil((vipUntilMs - nowMs) / DAY_MS)) : 0;
-  const gamesUsedToday = Number(uData?.cnt || 0);
+  const userGamesUsedToday = Number(uData?.cnt || 0);
+  const ipGamesUsedToday = ipHash ? Number(ipData?.cnt || 0) : 0;
+  const gamesUsedToday = isVip
+    ? userGamesUsedToday
+    : Math.min(FREE_DAILY_GAME_LIMIT, Math.max(userGamesUsedToday, ipGamesUsedToday));
   const gamesLeftToday = isVip ? 9999 : Math.max(0, FREE_DAILY_GAME_LIMIT - gamesUsedToday);
 
   return {
@@ -521,7 +561,14 @@ export async function getQuotaStatusForUser(d1, user, env, nowMs = Date.now()) {
   };
 }
 
-export async function consumeDailyGameForUser(d1, user, payload, env, nowMs = Date.now()) {
+export async function consumeDailyGameForUser(
+  d1,
+  user,
+  payload,
+  env,
+  nowMs = Date.now(),
+  clientIp = '',
+) {
   assertVerifiedExtensionUser(user);
   await ensureExtensionTables(d1);
   const gameHash = String(payload?.gameHash || '').trim();
@@ -532,8 +579,9 @@ export async function consumeDailyGameForUser(d1, user, payload, env, nowMs = Da
   }
   const site = payload?.site === 'lichess' ? 'lichess' : 'chesscom';
   const ply = Math.max(0, Math.min(600, Math.floor(Number(payload?.ply ?? 0) || 0)));
+  const ipHash = await resolveQuotaIpHash(clientIp);
 
-  const preStatus = await getQuotaStatusForUser(d1, user, env, nowMs);
+  const preStatus = await getQuotaStatusForUser(d1, user, env, nowMs, clientIp);
   if (preStatus.isVip) {
     return {
       ok: true,
@@ -574,10 +622,11 @@ export async function consumeDailyGameForUser(d1, user, payload, env, nowMs = Da
       .prepare(
         `UPDATE ext_daily_games
          SET last_ply = CASE WHEN ? > last_ply THEN ? ELSE last_ply END,
+             ip_hash = CASE WHEN ip_hash = '' AND ? != '' THEN ? ELSE ip_hash END,
              updated_at_ms = ?
          WHERE user_id = ? AND date_vn = ? AND game_hash = ?`,
       )
-      .bind(ply, ply, nowMs, user.id, dateVn, gameHash)
+      .bind(ply, ply, ipHash, ipHash, nowMs, user.id, dateVn, gameHash)
       .run();
 
     return {
@@ -682,14 +731,15 @@ export async function consumeDailyGameForUser(d1, user, payload, env, nowMs = Da
     }
   }
 
-  // Atomic conditional insert: never exceeds FREE_DAILY_GAME_LIMIT even under concurrent requests
+  // Atomic conditional insert: never exceeds FREE_DAILY_GAME_LIMIT per user OR per IP/device even under concurrent requests
   await d1
     .prepare(
       `INSERT OR IGNORE INTO ext_daily_games (
-         user_id, date_vn, game_hash, site, ply_at_consume, last_ply, created_at_ms, updated_at_ms
+         user_id, date_vn, game_hash, site, ply_at_consume, last_ply, ip_hash, created_at_ms, updated_at_ms
        )
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?
-       WHERE (SELECT COUNT(*) FROM ext_daily_games WHERE user_id = ? AND date_vn = ?) < ?`,
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+       WHERE (SELECT COUNT(*) FROM ext_daily_games WHERE user_id = ? AND date_vn = ?) < ?
+         AND (? = '' OR (SELECT COUNT(DISTINCT game_hash) FROM ext_daily_games WHERE ip_hash = ? AND date_vn = ?) < ?)`,
     )
     .bind(
       user.id,
@@ -698,9 +748,14 @@ export async function consumeDailyGameForUser(d1, user, payload, env, nowMs = Da
       site,
       ply,
       ply,
+      ipHash,
       nowMs,
       nowMs,
       user.id,
+      dateVn,
+      FREE_DAILY_GAME_LIMIT,
+      ipHash,
+      ipHash,
       dateVn,
       FREE_DAILY_GAME_LIMIT,
     )
@@ -713,7 +768,7 @@ export async function consumeDailyGameForUser(d1, user, payload, env, nowMs = Da
     .bind(user.id, dateVn, gameHash)
     .first();
 
-  const postStatus = await getQuotaStatusForUser(d1, user, env, nowMs);
+  const postStatus = await getQuotaStatusForUser(d1, user, env, nowMs, clientIp);
   if (!inserted) {
     return {
       ok: true,
@@ -1333,7 +1388,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       if (stateHandoff) {
         await storeAuthHandoff(d1, stateHandoff, token, user.id, clientIp);
       }
-      const quota = await getQuotaStatusForUser(d1, user, env);
+      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp);
       return extHtmlResponse(
         renderExtAuthSuccessHtml({
           token,
@@ -1389,7 +1444,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       if (body.handoffId) {
         await storeAuthHandoff(d1, body.handoffId, token, user.id, clientIp);
       }
-      const quota = await getQuotaStatusForUser(d1, user, env);
+      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp);
       return extJsonResponse(request, { ok: true, token, user: quota.user, quota });
     }
 
@@ -1419,7 +1474,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       if (body.handoffId) {
         await storeAuthHandoff(d1, body.handoffId, token, user.id, clientIp);
       }
-      const quota = await getQuotaStatusForUser(d1, user, env);
+      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp);
       return extJsonResponse(request, { ok: true, token, user: quota.user, quota });
     }
 
@@ -1430,13 +1485,22 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
         return extJsonResponse(request, { ok: false, error: 'Missing client header.' }, 403);
       }
       const ipHash = await hashClientIdentifier(clientIp);
-      await db.checkDistributedRateLimit(`auth_create:${ipHash}`, 8, 60 * 60_000);
+      try {
+        await db.checkDistributedRateLimit(`auth_create_day:${ipHash}`, 1, 24 * 60 * 60_000);
+      } catch (rlErr) {
+        const err = new Error(
+          'Thiết bị này đã tạo tài khoản mới trong 24 giờ qua. Vui lòng đăng nhập tài khoản đã tạo hoặc bấm "Tiếp tục bằng Google".',
+        );
+        err.statusCode = 429;
+        if (rlErr?.retryAfterSec) err.retryAfterSec = rlErr.retryAfterSec;
+        throw err;
+      }
       const body = await readExtJson(request, 8192);
       const { token, user } = await db.registerAccount(body);
       if (body.handoffId) {
         await storeAuthHandoff(d1, body.handoffId, token, user.id, clientIp);
       }
-      const quota = await getQuotaStatusForUser(d1, user, env);
+      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp);
       return extJsonResponse(request, { ok: true, token, user: quota.user, quota });
     }
 
@@ -1464,7 +1528,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       if (!user || (user.provider !== 'google' && user.provider !== 'password')) {
         return extJsonResponse(request, { ok: true, ready: false });
       }
-      const quota = await getQuotaStatusForUser(d1, user, env);
+      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp);
       return extJsonResponse(request, {
         ok: true,
         ready: true,
@@ -1490,7 +1554,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
     if (method === 'GET' && pathname === '/api/ext/quota/status') {
       enforceMemoryRateLimit(`ext_qstat:${clientIp}`, 80, 60_000);
       const { user } = await requireBearerExtUser(request, db);
-      const quota = await getQuotaStatusForUser(d1, user, env);
+      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp);
       return extJsonResponse(request, { ok: true, ...quota });
     }
 
@@ -1499,7 +1563,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       enforceMemoryRateLimit(`ext_quse:${clientIp}`, 60, 60_000);
       const { user } = await requireBearerExtUser(request, db);
       const body = await readExtJson(request, 4096);
-      const result = await consumeDailyGameForUser(d1, user, body, env);
+      const result = await consumeDailyGameForUser(d1, user, body, env, Date.now(), clientIp);
       if (result && typeof result.httpStatus === 'number') {
         const { httpStatus, ...payload } = result;
         return extJsonResponse(request, payload, httpStatus);
@@ -1511,7 +1575,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
     if (method === 'GET' && pathname === '/api/ext/billing/qr') {
       enforceMemoryRateLimit(`ext_qr:${clientIp}`, 30, 60_000);
       const { user } = await requireBearerExtUser(request, db);
-      const quota = await getQuotaStatusForUser(d1, user, env);
+      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp);
       return extJsonResponse(request, {
         ok: true,
         isVip: quota.isVip,
