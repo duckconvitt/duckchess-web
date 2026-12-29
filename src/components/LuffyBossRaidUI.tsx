@@ -4,9 +4,6 @@ import { GameIcon } from '@/components/GameIcon';
 import {
   LUFFY_GEAR_ORDER,
   LUFFY_GEAR_SPECS,
-  LUFFY_TIER_GEAR_ELOS,
-  LUFFY_TIER_LABELS,
-  type LuffyDifficultyTier,
   type LuffyGearPhase,
 } from '@/shared/luffyBossConfig';
 import type { LuffyBossRaidStatus } from '@/shared/types';
@@ -35,11 +32,7 @@ export const LuffyBossChallengeCard: React.FC<{
   onStartRaid,
   errorTextVi,
 }) => {
-  const tier: LuffyDifficultyTier = status?.difficultyTier ?? 1;
-  const tierMeta = LUFFY_TIER_LABELS[tier];
-  const elos = status?.gearElos ?? LUFFY_TIER_GEAR_ELOS[tier];
   const coolingDown = liveCooldownSec > 0 && !isRaidActive;
-  const attemptNo = status?.nextAttemptNumber ?? 1;
 
   return (
     <div
@@ -51,7 +44,7 @@ export const LuffyBossChallengeCard: React.FC<{
       }`}
     >
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-[#F59E0B]/70 shadow-md">
             <img
               src={
@@ -68,33 +61,25 @@ export const LuffyBossChallengeCard: React.FC<{
           </div>
 
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs font-black tracking-tight text-white">
-                BOSS TIẾN HÓA · LUFFY
-              </span>
+            <div className="truncate text-xs font-black tracking-tight text-white">
+              BOSS TIẾN HÓA · LUFFY
+            </div>
+            <div className="mt-1 flex items-center gap-1.5">
               {status?.fullPowerWin ? (
-                <span className="inline-flex items-center gap-0.5 rounded-full bg-[#F59E0B]/20 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#FDE68A] ring-1 ring-[#F59E0B]/50">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#F59E0B]/20 px-2 py-0.5 text-[10px] font-extrabold text-[#FDE68A] ring-1 ring-[#F59E0B]/50">
                   <Trophy className="h-2.5 w-2.5" />
-                  Tứ Hoàng
+                  Tứ Hoàng • Voice Luffy
                 </span>
               ) : isLuffyVoiceUnlocked ? (
-                <span className="inline-flex items-center gap-0.5 rounded-full bg-[#81B64C]/20 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#A7DC74] ring-1 ring-[#81B64C]/40">
-                  Đã thu phục Voice
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#81B64C]/20 px-2 py-0.5 text-[10px] font-extrabold text-[#A7DC74] ring-1 ring-[#81B64C]/40">
+                  Đã nhận: Voice Luffy
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-0.5 rounded-full bg-[#EF4444]/20 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#FCA5A5] ring-1 ring-[#EF4444]/40">
-                  <Volume2 className="h-2.5 w-2.5" />
-                  Thắng tặng Voice Luffy
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#F59E0B]/15 px-2 py-0.5 text-[10px] font-extrabold text-[#FCD34D] ring-1 ring-[#F59E0B]/40">
+                  <Volume2 className="h-2.5 w-2.5 text-[#F59E0B]" />
+                  Phần thưởng: Voice Luffy
                 </span>
               )}
-            </div>
-
-            <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] font-bold">
-              <span style={{ color: tierMeta.colorHex }}>{tierMeta.badgeVi}</span>
-              <span className="text-[#787570]">•</span>
-              <span className="font-mono text-[#D4D2CE]">
-                {elos[1]}→{elos[3]}→{elos[4]}→{elos[5]}
-              </span>
             </div>
           </div>
         </div>
@@ -126,18 +111,6 @@ export const LuffyBossChallengeCard: React.FC<{
             )}
           </button>
         )}
-      </div>
-
-      {/* Rules & Pity hint line */}
-      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 border-t border-white/5 pt-1.5 text-[10px] text-[#A7A6A2]">
-        <span>5 phút • Cấm đi lại & gợi ý • 10p hồi lượt</span>
-        <span className="font-semibold text-[#D4D2CE]">
-          {tier === 1
-            ? `Lượt chiến #${attemptNo} (Lần 3 & Lần 5 Boss giảm Elo)`
-            : tier === 2
-              ? `Lượt chiến #${attemptNo} (Đã giảm sức mạnh mốc Lần 3)`
-              : `Lượt chiến #${attemptNo} (Mốc Lần 5 · Khởi đầu 1000 Elo)`}
-        </span>
       </div>
 
       {errorTextVi && (

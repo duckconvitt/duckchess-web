@@ -476,10 +476,10 @@ export const LuffyBossRaidSidePanel: React.FC<LuffyBossRaidSidePanelProps> = ({
               <Trophy className="h-3.5 w-3.5 shrink-0 text-[#F59E0B]" />
               <span className="truncate">
                 {hasFullPowerBadge
-                  ? 'Danh hiệu Tứ Hoàng • Đã mở khóa Giọng Luffy'
+                  ? 'Danh hiệu Tứ Hoàng • Voice Luffy'
                   : isLuffyVoiceUnlocked
-                    ? 'Đã mở khóa Giọng Luffy • Chinh phục Tứ Hoàng'
-                    : 'Thắng: Mở khóa vĩnh viễn Giọng Gia Sư Luffy'}
+                    ? 'Đã nhận: Voice Luffy'
+                    : 'Phần thưởng: Voice Luffy'}
               </span>
             </span>
             <span className="shrink-0 font-mono text-[9.5px] font-bold text-[#B8AEA0]">
