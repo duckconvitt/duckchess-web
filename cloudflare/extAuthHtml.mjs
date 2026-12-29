@@ -88,6 +88,7 @@ export function renderExtAuthPopupHtml({
   const googleStartHref = `/api/ext/auth/google/start?handoff=${encodeURIComponent(cleanChallenge)}&origin=${encodeURIComponent(openerOrigin)}`;
 
   let googleBlockHtml = '';
+  let dividerHtml = '<div class="divider">Hoặc tài khoản DuckChess</div>';
   if (googleMode === 'oauth_code') {
     googleBlockHtml = `
       <a class="google-btn" id="dc-google-oauth-link" referrerpolicy="same-origin" href="${escapeHtmlAttr(googleStartHref)}">
@@ -99,12 +100,8 @@ export function renderExtAuthPopupHtml({
       <div class="gsi-wrap"><div id="dc-gsi-button"></div></div>
       <script src="https://accounts.google.com/gsi/client" async defer></script>`;
   } else {
-    googleBlockHtml = `
-      <button type="button" class="google-btn" aria-disabled="true" id="dc-google-unconfigured">
-        <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
-        <span>Đăng nhập Google (Đang chờ gắn Client ID)</span>
-      </button>
-      <div class="note-box">Bạn có thể đăng nhập hoặc tạo tài khoản <b>DuckChess</b> trong 3 giây ngay bên dưới để nhận <b>5 ván miễn phí/ngày</b> ngay lập tức!</div>`;
+    googleBlockHtml = '';
+    dividerHtml = '';
   }
 
   return `<!DOCTYPE html>
@@ -112,7 +109,7 @@ export function renderExtAuthPopupHtml({
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Đăng nhập duckchess — Free 5 ván/ngày</title>
+  <title>Đăng nhập duckchess</title>
   <style>${POPUP_CSS}</style>
 </head>
 <body>
@@ -124,14 +121,9 @@ export function renderExtAuthPopupHtml({
     <div class="brand">
       <div class="duck-badge">🦆</div>
       <div>
-        <div class="title">duckchess Extension</div>
-        <div class="subtitle">Đồng bộ lượt chơi &amp; gói VIP trên mọi trình duyệt</div>
+        <div class="title">duckchess</div>
+        <div class="subtitle">Đăng nhập tài khoản để đồng bộ tiện ích</div>
       </div>
-    </div>
-
-    <div class="perks">
-      <span class="pill">🎁 Free 5 ván / ngày</span>
-      <span class="pill gold">👑 VIP 20.000đ / 30 ngày</span>
     </div>
 
     <div id="dc-error" class="err-box ${errorText ? '' : 'hidden'}">${escapeHtmlAttr(errorText)}</div>
@@ -144,8 +136,7 @@ export function renderExtAuthPopupHtml({
 
     <div id="dc-forms-wrap">
       ${googleBlockHtml}
-
-      <div class="divider">Hoặc tài khoản DuckChess</div>
+      ${dividerHtml}
 
       <div class="tabs">
         <button type="button" class="tab-btn" id="tab-login" data-active="true">Đăng nhập</button>

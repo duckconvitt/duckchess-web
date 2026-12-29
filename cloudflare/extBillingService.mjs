@@ -423,7 +423,7 @@ async function requireBearerExtUser(request, db) {
   );
   const user = extracted.token ? await db.getUserBySessionToken(extracted.token) : null;
   if (!user) {
-    const err = new Error('Vui lòng đăng nhập để sử dụng gợi ý nước đi (Free 5 ván/ngày).');
+    const err = new Error('Vui lòng đăng nhập tài khoản để sử dụng gợi ý nước đi.');
     err.statusCode = 401;
     throw err;
   }
@@ -629,6 +629,57 @@ export async function consumeDailyGameForUser(d1, user, payload, env, nowMs = Da
       previewOnly: true,
       ...preStatus,
     };
+  }
+
+  // Server-side Premove / Mid-Game Anchor Oscillation Guard (protects v2.6.2/v2.6.3 clients immediately):
+  // If a mid-game request (`ply >= 8`) arrives with a rotated `_s<N>_` hash on the exact same
+  // `<site>_<color>_<pathKey>_s` route prefix while an active match on that route was updated recently
+  // and `ply >= Math.max(8, activeRow.last_ply - 4)`, coalesce it into that active match instead of double-charging!
+  if (ply >= 8) {
+    const routePrefixMatch = /^([a-z]+_(?:white|black)_[0-9a-f]+_\d+_s)\d+_/.exec(gameHash);
+    if (routePrefixMatch) {
+      const routeLikePattern = `${routePrefixMatch[1]}%`;
+      const recentSameRoute = await d1
+        .prepare(
+          `SELECT game_hash, created_at_ms, updated_at_ms, last_ply
+           FROM ext_daily_games
+           WHERE user_id = ? AND date_vn = ? AND game_hash LIKE ?
+           ORDER BY COALESCE(NULLIF(updated_at_ms, 0), created_at_ms) DESC
+           LIMIT 1`,
+        )
+        .bind(user.id, dateVn, routeLikePattern)
+        .first();
+
+      if (recentSameRoute && recentSameRoute.game_hash) {
+        const createdAtMs = Number(recentSameRoute.created_at_ms || 0);
+        const lastActiveMs = Math.max(createdAtMs, Number(recentSameRoute.updated_at_ms || 0));
+        const prevPly = Number(recentSameRoute.last_ply || CONSUME_MIN_PLY);
+        if (
+          nowMs - lastActiveMs <= GAME_HASH_IDLE_TTL_MS &&
+          nowMs - createdAtMs <= GAME_HASH_MAX_LIFETIME_MS &&
+          ply >= Math.max(8, prevPly - 4)
+        ) {
+          await d1
+            .prepare(
+              `UPDATE ext_daily_games
+               SET last_ply = CASE WHEN ? > last_ply THEN ? ELSE last_ply END,
+                   updated_at_ms = ?
+               WHERE user_id = ? AND date_vn = ? AND game_hash = ?`,
+            )
+            .bind(ply, ply, nowMs, user.id, dateVn, recentSameRoute.game_hash)
+            .run();
+
+          return {
+            ok: true,
+            allowed: true,
+            code: 'ALLOWED',
+            alreadyCounted: true,
+            coalescedActiveGame: true,
+            ...preStatus,
+          };
+        }
+      }
+    }
   }
 
   // Atomic conditional insert: never exceeds FREE_DAILY_GAME_LIMIT even under concurrent requests
