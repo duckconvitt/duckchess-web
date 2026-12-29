@@ -1,5 +1,5 @@
 import React from 'react';
-import { Flame, Lock, Music, Music2, Sparkles, Timer, Trophy, Volume2 } from 'lucide-react';
+import { Flame, Music, Music2, Sparkles, Timer, Trophy, Undo2, Volume2 } from 'lucide-react';
 import { GameIcon } from '@/components/GameIcon';
 import {
   LUFFY_GEAR_ORDER,
@@ -236,19 +236,19 @@ export const LuffyBossActivePanel: React.FC<{
           type="button"
           data-testid="boss-locked-undo-btn"
           onClick={onClickLockedAid}
-          className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-[#3A3530] bg-[#24211E] px-2 py-1.5 text-[10.5px] font-bold text-[#9E9B95] transition hover:border-[#EF4444]/60 hover:text-[#FCA5A5]"
+          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#3B3936] bg-[#262320] px-2 py-1.5 text-[10.5px] font-bold text-[#E5E4E2] transition hover:border-[#81B64C] hover:text-white"
         >
-          <Lock className="h-3 w-3 text-[#EF4444]" />
-          <span>Cấm đi lại</span>
+          <Undo2 className="h-3 w-3 text-[#81B64C]" />
+          <span>Đi lại 1 lượt</span>
         </button>
         <button
           type="button"
           data-testid="boss-locked-hint-btn"
           onClick={onClickLockedAid}
-          className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-[#3A3530] bg-[#24211E] px-2 py-1.5 text-[10.5px] font-bold text-[#9E9B95] transition hover:border-[#EF4444]/60 hover:text-[#FCA5A5]"
+          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#3B3936] bg-[#262320] px-2 py-1.5 text-[10.5px] font-bold text-[#FFE29A] transition hover:border-[#F5C563] hover:text-white"
         >
-          <Lock className="h-3 w-3 text-[#EF4444]" />
-          <span>Cấm gợi ý</span>
+          <GameIcon name="light-bulb" className="h-3 w-3 text-[#F5C563]" />
+          <span>Gợi ý nước đi</span>
         </button>
 
         {currentGear === 5 && (

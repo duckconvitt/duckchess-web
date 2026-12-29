@@ -4,7 +4,6 @@ import {
   Check,
   Copy,
   Flag,
-  Lock,
   Music,
   Music2,
   ShieldAlert,
@@ -12,6 +11,7 @@ import {
   Swords,
   Timer,
   Trophy,
+  Undo2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -446,26 +446,28 @@ export const LuffyBossRaidSidePanel: React.FC<LuffyBossRaidSidePanelProps> = ({
           </div>
         </div>
 
-        {/* Hardcore Rules Strip + Victory Bounty Pill */}
+        {/* Normal-looking Takeback & Hint Decoy Buttons (clicking does nothing on board & triggers Luffy's scold script) */}
         <div className="shrink-0 space-y-1.5">
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               data-testid="boss-locked-undo-btn"
+              disabled={Boolean(gameOverText)}
               onClick={onClickLockedAid}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#3B2A28] bg-[#231918] px-2.5 py-1.5 text-[11px] font-extrabold text-[#D8B4B0] transition hover:border-[#EF4444]/70 hover:bg-[#2C1C1B] hover:text-[#FECACA]"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#3B3936] bg-[#262320] px-2.5 py-1.5 text-[11px] font-bold text-[#E5E4E2] transition hover:border-[#81B64C] hover:text-white disabled:opacity-40"
             >
-              <Lock className="h-3.5 w-3.5 text-[#EF4444]" />
-              <span>Cấm đi lại</span>
+              <Undo2 className="h-3.5 w-3.5 text-[#81B64C]" />
+              <span>Đi lại 1 lượt</span>
             </button>
             <button
               type="button"
               data-testid="boss-locked-hint-btn"
+              disabled={Boolean(gameOverText)}
               onClick={onClickLockedAid}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#3B2A28] bg-[#231918] px-2.5 py-1.5 text-[11px] font-extrabold text-[#D8B4B0] transition hover:border-[#EF4444]/70 hover:bg-[#2C1C1B] hover:text-[#FECACA]"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#3B3936] bg-[#262320] px-2.5 py-1.5 text-[11px] font-bold text-[#FFE29A] transition hover:border-[#F5C563] hover:text-white disabled:opacity-40"
             >
-              <Lock className="h-3.5 w-3.5 text-[#EF4444]" />
-              <span>Cấm gợi ý</span>
+              <GameIcon name="light-bulb" className="h-3.5 w-3.5 text-[#F5C563]" />
+              <span>Gợi ý nước đi</span>
             </button>
           </div>
 

@@ -1021,7 +1021,10 @@ export const SparringView: React.FC<SparringViewProps> = ({
   };
 
   const handleClickLockedBossAid = () => {
-    const line = speakLuffyRaidCue('12_no_aid');
+    if (gameOverText) return;
+    const line = speakLuffyRaidCue('12_no_aid', {
+      withLaugh: 'shishishi',
+    });
     setCoachMood('warning');
     setCoachMsg(line);
   };
