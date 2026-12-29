@@ -62,6 +62,8 @@ interface InteractiveBoardProps {
   highlightedSquares?: string[];
   stepFootprints?: string[];
   themeOverride?: BoardThemeId;
+  /** Optional subtle center board emblem/watermark rendered above square backgrounds and below pieces */
+  boardWatermark?: React.ReactNode;
   moveRewardPopup?: MoveRewardPopup | null;
   moveQualityBadge?: BoardMoveQualityBadge | null;
   kingCrownColor?: 'w' | 'b' | null;
@@ -160,6 +162,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
   highlightedSquares = [],
   stepFootprints,
   themeOverride,
+  boardWatermark = null,
   moveRewardPopup = null,
   moveQualityBadge = null,
   kingCrownColor = null,
@@ -1125,7 +1128,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
 
                 {isKingChecked && (
                   <div
-                    className="pointer-events-none absolute inset-0"
+                    className="pointer-events-none absolute inset-0 z-[5]"
                     style={{
                       background:
                         'radial-gradient(circle, rgba(255,0,0,0.88) 0%, rgba(220,0,0,0.48) 45%, transparent 72%)',
@@ -1322,6 +1325,15 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
           }),
         )}
       </div>
+
+      {boardWatermark && (
+        <div
+          data-testid="chessboard-center-watermark"
+          className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center select-none"
+        >
+          {boardWatermark}
+        </div>
+      )}
 
       {queuedPremove && (
         <div className="pointer-events-none absolute bottom-2 left-2 z-[25] inline-flex items-center gap-1.5 rounded-full border border-[#F2796B]/70 bg-[#3B1210]/92 px-2.5 py-1 text-[11px] font-bold text-[#FFD8D3] shadow-[0_4px_14px_rgba(0,0,0,0.55)] backdrop-blur-[2px]">

@@ -40,11 +40,12 @@ import {
   SPARRING_TIME_CONTROLS,
 } from '@/shared/constants';
 import {
-  LuffyBossActivePanel,
   LuffyBossChallengeCard,
   LuffyGearTransformOverlay,
   LuffyVictoryRewardModal,
 } from '@/components/LuffyBossRaidUI';
+import { LuffyBossRaidSidePanel } from '@/components/LuffyBossRaidSidePanel';
+import { StrawHatBoardWatermark } from '@/components/StrawHatBoardWatermark';
 import {
   apiCompleteLuffyBossChallenge,
   apiFetchLuffyBossStatus,
@@ -69,6 +70,8 @@ import { useApp } from '@/state/AppContext';
 import { playMoveSound } from '@/utils/chessSounds';
 import { detectEcoOpeningFromMoves } from '@/utils/ecoOpeningDetector';
 import {
+  type LuffyBossLineCue,
+  type LuffyLaughKind,
   playLuffyBossLine,
   setLuffyGear5DrumsMuted,
   setLuffyGear5DrumsUrgency,
@@ -176,6 +179,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
     voiceRate,
     voiceVolume,
     voiceMuted,
+    toggleVoiceMute,
     sfxMuted,
     isLuffyUnlocked,
     markLuffyVoiceUnlockedFromBoss,
@@ -246,12 +250,19 @@ export const SparringView: React.FC<SparringViewProps> = ({
   const [luffyRaidError, setLuffyRaidError] = useState<string | null>(null);
   const [luffyRaidSession, setLuffyRaidSession] = useState<{
     attemptId: string;
+    attemptNumber: number;
     difficultyTier: LuffyDifficultyTier;
     gearElos: { 1: number; 3: number; 4: number; 5: number };
     currentGear: LuffyGearPhase;
   } | null>(null);
   const luffyRaidRef = useRef(luffyRaidSession);
   luffyRaidRef.current = luffyRaidSession;
+  const lastLuffyCueRef = useRef<LuffyBossLineCue>('01_intro_t1');
+  const preRaidSettingsRef = useRef<{
+    botElo: number;
+    timeControl: SparringTimeControlId;
+    playerColor: 'w' | 'b';
+  } | null>(null);
 
   const [gearTransformOverlay, setGearTransformOverlay] = useState<{
     gear: LuffyGearPhase;
@@ -312,6 +323,19 @@ export const SparringView: React.FC<SparringViewProps> = ({
       : chessState.isDraw()
         ? 'Hòa cờ'
         : null;
+
+  const speakLuffyRaidCue = (
+    cue: LuffyBossLineCue,
+    options?: { withLaugh?: LuffyLaughKind | null; forceUnmuted?: boolean },
+  ): string => {
+    lastLuffyCueRef.current = cue;
+    const v = voiceRef.current;
+    return playLuffyBossLine(cue, {
+      withLaugh: options?.withLaugh ?? null,
+      volume: v.voiceVolume > 0.02 ? v.voiceVolume : 0.85,
+      muted: options?.forceUnmuted ? false : v.voiceMuted,
+    });
+  };
 
   const speakCoach = (text: string, queueIfSpeaking = true) => {
     // During an active Boss Luffy Raid, Boss Luffy speaks directly with his own Eleven v4 Raid lines
@@ -410,13 +434,10 @@ export const SparringView: React.FC<SparringViewProps> = ({
       gearOverlayTimerRef.current = null;
     }, LUFFY_GEAR_FREEZE_MS);
 
-    const v = voiceRef.current;
-    const cue =
+    const cue: LuffyBossLineCue =
       computed === 5 ? '06_gear5' : computed === 4 ? '05_gear4' : '04_gear3';
-    const calloutVi = playLuffyBossLine(cue, {
+    const calloutVi = speakLuffyRaidCue(cue, {
       withLaugh: computed === 5 ? 'gear5' : null,
-      volume: v.voiceVolume,
-      muted: v.voiceMuted,
     });
     setCoachMood(computed === 5 ? 'celebrate' : 'warning');
     setCoachMsg(calloutVi);
@@ -424,7 +445,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
     if (computed === 5) {
       startLuffyGear5Drums({
         muted: luffyDrumsMutedRef.current || sfxMuted,
-        masterVolume: v.voiceVolume,
+        masterVolume: voiceRef.current.voiceVolume,
       });
     }
     return computed;
@@ -480,36 +501,21 @@ export const SparringView: React.FC<SparringViewProps> = ({
 
     if (raid) {
       stopLuffyGear5Drums();
-      const v = voiceRef.current;
       const finalKind = raidEndKind ?? outcome;
       if (finalKind === 'win') {
-        const line = playLuffyBossLine('16_player_victory', {
-          volume: v.voiceVolume,
-          muted: v.voiceMuted,
-        });
+        const line = speakLuffyRaidCue('16_player_victory');
         setCoachMood('celebrate');
         setCoachMsg(line);
       } else if (finalKind === 'timeout') {
-        const line = playLuffyBossLine('14_boss_win_time', {
-          withLaugh: 'shishishi',
-          volume: v.voiceVolume,
-          muted: v.voiceMuted,
-        });
+        const line = speakLuffyRaidCue('14_boss_win_time', { withLaugh: 'shishishi' });
         setCoachMood('warning');
         setCoachMsg(line);
       } else if (finalKind === 'draw') {
-        const line = playLuffyBossLine('15_draw', {
-          volume: v.voiceVolume,
-          muted: v.voiceMuted,
-        });
+        const line = speakLuffyRaidCue('15_draw');
         setCoachMood('thinking');
         setCoachMsg(line);
       } else {
-        const line = playLuffyBossLine('13_boss_win_mate', {
-          withLaugh: 'hahaha',
-          volume: v.voiceVolume,
-          muted: v.voiceMuted,
-        });
+        const line = speakLuffyRaidCue('13_boss_win_mate', { withLaugh: 'hahaha' });
         setCoachMood('warning');
         setCoachMsg(line);
       }
@@ -587,11 +593,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
         setLuffyGear5DrumsUrgency(true);
         if (!warnedLuffyLowClockRef.current) {
           warnedLuffyLowClockRef.current = true;
-          const v = voiceRef.current;
-          const warnTxt = playLuffyBossLine('11_low_time', {
-            volume: v.voiceVolume,
-            muted: v.voiceMuted,
-          });
+          const warnTxt = speakLuffyRaidCue('11_low_time');
           setCoachMood('warning');
           setCoachMsg(warnTxt);
         }
@@ -826,25 +828,19 @@ export const SparringView: React.FC<SparringViewProps> = ({
               );
               const nowMs = Date.now();
               if (afterGear === prevGear && nowMs - lastLuffyReactionAtRef.current >= 14_000) {
-                const v = voiceRef.current;
                 if (
                   moved.captured &&
                   moved.captured !== 'p' &&
                   Math.random() < 0.7
                 ) {
                   lastLuffyReactionAtRef.current = nowMs;
-                  const line = playLuffyBossLine('07_attack_1', {
+                  const line = speakLuffyRaidCue('07_attack_1', {
                     withLaugh: Math.random() < 0.45 ? 'shishishi' : null,
-                    volume: v.voiceVolume,
-                    muted: v.voiceMuted,
                   });
                   setCoachMsg(line);
                 } else if (next.inCheck() && Math.random() < 0.65) {
                   lastLuffyReactionAtRef.current = nowMs;
-                  const line = playLuffyBossLine('08_attack_2', {
-                    volume: v.voiceVolume,
-                    muted: v.voiceMuted,
-                  });
+                  const line = speakLuffyRaidCue('08_attack_2');
                   setCoachMsg(line);
                 }
               }
@@ -962,6 +958,12 @@ export const SparringView: React.FC<SparringViewProps> = ({
     setLuffyRaidError(null);
     setStartingLuffyRaid(true);
     try {
+      const attemptNo = luffyBossStatus?.nextAttemptNumber ?? 1;
+      preRaidSettingsRef.current = {
+        botElo,
+        timeControl: isLuffyRaidActive ? 'unlimited' : timeControl,
+        playerColor,
+      };
       const started = await apiStartLuffyBossChallenge();
       setLuffyBossStatus(started.status);
       setLuffyCooldownSec(started.status.remainingCooldownSec);
@@ -969,6 +971,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
 
       const newSession = {
         attemptId: started.attemptId,
+        attemptNumber: attemptNo,
         difficultyTier: started.difficultyTier,
         gearElos: started.gearElos,
         currentGear: 1 as LuffyGearPhase,
@@ -991,17 +994,14 @@ export const SparringView: React.FC<SparringViewProps> = ({
         keepLuffyRaid: true,
       });
 
-      const v = voiceRef.current;
-      const introCue =
+      const introCue: LuffyBossLineCue =
         started.difficultyTier === 3
           ? '03_intro_t3'
           : started.difficultyTier === 2
             ? '02_intro_t2'
             : '01_intro_t1';
-      const introLine = playLuffyBossLine(introCue, {
+      const introLine = speakLuffyRaidCue(introCue, {
         withLaugh: started.difficultyTier === 1 ? 'shishishi' : null,
-        volume: v.voiceVolume,
-        muted: v.voiceMuted,
       });
       setCoachMood('happy');
       setCoachMsg(introLine);
@@ -1021,13 +1021,41 @@ export const SparringView: React.FC<SparringViewProps> = ({
   };
 
   const handleClickLockedBossAid = () => {
-    const v = voiceRef.current;
-    const line = playLuffyBossLine('12_no_aid', {
-      volume: v.voiceVolume,
-      muted: v.voiceMuted,
-    });
+    const line = speakLuffyRaidCue('12_no_aid');
     setCoachMood('warning');
     setCoachMsg(line);
+  };
+
+  const handleResignLuffyRaid = () => {
+    if (!luffyRaidRef.current || gameOverText) return;
+    matchSeqRef.current += 1;
+    clearBotTimer();
+    setBotThinking(false);
+    playMoveSound('defeat');
+    setManualEndState({
+      outcome: 'loss',
+      textVi: 'Bạn đã rút lui khỏi lượt khiêu chiến Boss Luffy',
+    });
+    setCoachMood('warning');
+    recordSparringMatch('loss', movesHistoryRef.current, playerColor, startFen, 'resign');
+  };
+
+  const handleExitLuffyRaidToNormal = () => {
+    const saved = preRaidSettingsRef.current;
+    const restoredElo = saved?.botElo ?? 1200;
+    const restoredTc = saved?.timeControl ?? 'unlimited';
+    const restoredColor = saved?.playerColor ?? 'w';
+    preRaidSettingsRef.current = null;
+    setBotElo(restoredElo);
+    setTimeControl(restoredTc);
+    startFreshOrCustomGame({
+      color: restoredColor,
+      customFen: STANDARD_START_FEN,
+      scenarioLabelVi: null,
+      nextTimeControl: restoredTc,
+      nextElo: restoredElo,
+      keepLuffyRaid: false,
+    });
   };
 
   const resetGame = (color: 'w' | 'b' = playerColor) => {
@@ -1185,12 +1213,8 @@ export const SparringView: React.FC<SparringViewProps> = ({
         Date.now() - lastLuffyReactionAtRef.current >= 10_000
       ) {
         lastLuffyReactionAtRef.current = Date.now();
-        const v = voiceRef.current;
-        const cue = moved.captured === 'q' ? '10_hit_2' : '09_hit_1';
-        const line = playLuffyBossLine(cue, {
-          volume: v.voiceVolume,
-          muted: v.voiceMuted,
-        });
+        const cue: LuffyBossLineCue = moved.captured === 'q' ? '10_hit_2' : '09_hit_1';
+        const line = speakLuffyRaidCue(cue);
         setCoachMsg(line);
       }
     }
@@ -1207,8 +1231,10 @@ export const SparringView: React.FC<SparringViewProps> = ({
         }
 
         if (analysis && (analysis.quality === 'blunder' || analysis.quality === 'mistake')) {
-          setCoachMood('warning');
-          setCoachMsg(analysis.coachSpeechVi);
+          if (!luffyRaidRef.current) {
+            setCoachMood('warning');
+            setCoachMsg(analysis.coachSpeechVi);
+          }
           if (seq === matchSeqRef.current) {
             setSolvedCelebration({
               targetSquare: to,
@@ -1229,8 +1255,10 @@ export const SparringView: React.FC<SparringViewProps> = ({
           }
         } else if (shouldCommentateLiveMatchMove(analysis) && analysis?.quality === 'brilliant') {
           playMoveSound('success');
-          setCoachMood('celebrate');
-          setCoachMsg(analysis.coachSpeechVi);
+          if (!luffyRaidRef.current) {
+            setCoachMood('celebrate');
+            setCoachMsg(analysis.coachSpeechVi);
+          }
           if (seq === matchSeqRef.current) {
             setSolvedCelebration({
               targetSquare: to,
@@ -1434,6 +1462,17 @@ export const SparringView: React.FC<SparringViewProps> = ({
           <InteractiveBoard
             fen={fen}
             orientation={orientation}
+            themeOverride={isLuffyRaidActive ? 'walnut' : undefined}
+            boardWatermark={
+              isLuffyRaidActive ? (
+                <StrawHatBoardWatermark gear={luffyRaidSession?.currentGear ?? 1} />
+              ) : undefined
+            }
+            className={
+              isLuffyRaidActive
+                ? 'ring-2 ring-[#B47824]/75 shadow-[0_14px_38px_rgba(0,0,0,0.65)]'
+                : ''
+            }
             interactive={!botThinking && !pendingBlunderWarning && !gameOverText}
             allowPremove={!pendingBlunderWarning && !gameOverText}
             playerColor={playerColor}
@@ -1485,7 +1524,58 @@ export const SparringView: React.FC<SparringViewProps> = ({
         </div>
       </div>
 
-      {/* Right: Chess.com Control & Speaking Coach Panel */}
+      {/* Right: Dedicated Raid Boss Luffy Panel OR Normal Chess.com Control & Speaking Coach Panel */}
+      {isLuffyRaidActive && luffyRaidSession ? (
+        <LuffyBossRaidSidePanel
+          currentGear={luffyRaidSession.currentGear}
+          difficultyTier={luffyRaidSession.difficultyTier}
+          attemptNumber={luffyRaidSession.attemptNumber}
+          gearElos={luffyRaidSession.gearElos}
+          fullMovesPlayed={Math.floor(moveHistorySan.length / 2)}
+          movePairs={movePairs}
+          playerColor={playerColor}
+          playerDisplayName={user?.displayName ?? 'Bạn'}
+          botThinking={botThinking}
+          bossSpeechVi={coachMsg}
+          voiceMuted={voiceMuted}
+          onToggleVoiceMute={toggleVoiceMute}
+          onReplayBossSpeech={() => {
+            speakLuffyRaidCue(lastLuffyCueRef.current, { forceUnmuted: true });
+          }}
+          drumsMuted={luffyDrumsMuted}
+          onToggleDrumsMute={() => {
+            const next = !luffyDrumsMuted;
+            setLuffyDrumsMuted(next);
+            setLuffyGear5DrumsMuted(next);
+          }}
+          onClickLockedAid={handleClickLockedBossAid}
+          isLuffyVoiceUnlocked={isLuffyUnlocked || Boolean(luffyBossStatus?.voiceUnlocked)}
+          hasFullPowerBadge={Boolean(luffyBossStatus?.fullPowerWin)}
+          activePremove={activePremove}
+          gameOverText={gameOverText}
+          isVictoryOutcome={
+            manualEndState
+              ? manualEndState.outcome === 'win'
+              : chessState.isCheckmate() && chessState.turn() !== playerColor
+          }
+          remainingCooldownSec={luffyCooldownSec}
+          lastCompletedPgn={lastCompletedPgn}
+          copiedPgn={copiedPgn}
+          onCopyPgn={() => {
+            if (!lastCompletedPgn) return;
+            navigator.clipboard?.writeText(lastCompletedPgn).catch(() => {});
+            setCopiedPgn(true);
+            window.setTimeout(() => setCopiedPgn(false), 1800);
+          }}
+          onReviewCompletedMatch={
+            lastCompletedPgn && onReviewCompletedMatch
+              ? () => onReviewCompletedMatch(lastCompletedPgn, playerColor)
+              : undefined
+          }
+          onResignRaid={handleResignLuffyRaid}
+          onExitRaidToNormal={handleExitLuffyRaidToNormal}
+        />
+      ) : (
       <div className="flex shrink-0 flex-col rounded-xl border border-[#3B3936] bg-[#262421] shadow-2xl chess-panel-height chess-side-panel lg:my-8 overflow-visible">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border-b border-[#1E1D1A] bg-[#21201D] px-4 py-3">
           <div className="flex items-center gap-2 text-sm font-extrabold text-white">
@@ -1729,30 +1819,15 @@ export const SparringView: React.FC<SparringViewProps> = ({
           </div>
 
           {/* Evolving Raid Boss Challenge: Monkey D. Luffy (4 Gears, 5m Clock, 10m Cooldown, Voice Reward) */}
-          {isLuffyRaidActive && luffyRaidSession && !gameOverText ? (
-            <LuffyBossActivePanel
-              currentGear={luffyRaidSession.currentGear}
-              gearElos={luffyRaidSession.gearElos}
-              fullMovesPlayed={Math.floor(moveHistorySan.length / 2)}
-              drumsMuted={luffyDrumsMuted}
-              onToggleDrumsMute={() => {
-                const next = !luffyDrumsMuted;
-                setLuffyDrumsMuted(next);
-                setLuffyGear5DrumsMuted(next);
-              }}
-              onClickLockedAid={handleClickLockedBossAid}
-            />
-          ) : (
-            <LuffyBossChallengeCard
-              status={luffyBossStatus}
-              liveCooldownSec={luffyCooldownSec}
-              isRaidActive={Boolean(isLuffyRaidActive && !gameOverText)}
-              startingRaid={startingLuffyRaid}
-              isLuffyVoiceUnlocked={isLuffyUnlocked || Boolean(luffyBossStatus?.voiceUnlocked)}
-              onStartRaid={() => void handleStartLuffyBossRaid()}
-              errorTextVi={luffyRaidError}
-            />
-          )}
+          <LuffyBossChallengeCard
+            status={luffyBossStatus}
+            liveCooldownSec={luffyCooldownSec}
+            isRaidActive={false}
+            startingRaid={startingLuffyRaid}
+            isLuffyVoiceUnlocked={isLuffyUnlocked || Boolean(luffyBossStatus?.voiceUnlocked)}
+            onStartRaid={() => void handleStartLuffyBossRaid()}
+            errorTextVi={luffyRaidError}
+          />
 
           {/* Elo + Time Control (Bot always plays at fast pacing) */}
           <div className="grid grid-cols-2 gap-2 shrink-0">
@@ -2028,15 +2103,15 @@ export const SparringView: React.FC<SparringViewProps> = ({
           </button>
           <button
             type="button"
-            disabled={Boolean(isLuffyRaidActive && !gameOverText)}
             onClick={() => resetGame(playerColor)}
-            className="btn-chess-primary flex-1 text-xs disabled:opacity-40"
+            className="btn-chess-primary flex-1 text-xs"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            {isLuffyRaidActive && gameOverText ? 'Về Đấu Bot' : 'Ván mới'}
+            Ván mới
           </button>
         </div>
       </div>
+      )}
 
       {luffyVictoryModal && (
         <LuffyVictoryRewardModal
