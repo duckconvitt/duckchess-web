@@ -27,6 +27,7 @@ import {
   type RegisterPayload,
 } from '@/services/duckchessApi';
 import {
+  BOARD_THEMES,
   CONSENT_VERSION_VN,
   getTierByElo,
   STORAGE_KEYS,
@@ -120,20 +121,32 @@ const RATE_MIGRATION_KEY = 'chesstutor_rate_migrated_v23';
 const DEVICE_HIDE_PREFIX = 'duckchess_voice_hidden_';
 const UNLOCKED_VOICES_HINT_PREFIX = 'duckchess_unlocked_voices_hint_';
 
+function clearStaleDeviceVoiceHideKeys(userId: string | null): void {
+  if (!userId) return;
+  try {
+    for (const vid of ['mahiru', 'dopamine', 'aatrox'] as const) {
+      localStorage.removeItem(`${DEVICE_HIDE_PREFIX}${vid}_${userId}`);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function readUnlockedVoicesHint(userId: string | null): {
   mahiru: boolean;
   dopamine: boolean;
   aatrox: boolean;
 } {
   if (!userId) return { mahiru: false, dopamine: false, aatrox: false };
+  clearStaleDeviceVoiceHideKeys(userId);
   try {
     const raw = localStorage.getItem(`${UNLOCKED_VOICES_HINT_PREFIX}${userId}`);
     if (!raw) return { mahiru: false, dopamine: false, aatrox: false };
     const parsed = JSON.parse(raw) as Partial<Record<'mahiru' | 'dopamine' | 'aatrox', boolean>>;
     return {
-      mahiru: Boolean(parsed.mahiru) && localStorage.getItem(`${DEVICE_HIDE_PREFIX}mahiru_${userId}`) !== '1',
-      dopamine: Boolean(parsed.dopamine) && localStorage.getItem(`${DEVICE_HIDE_PREFIX}dopamine_${userId}`) !== '1',
-      aatrox: Boolean(parsed.aatrox) && localStorage.getItem(`${DEVICE_HIDE_PREFIX}aatrox_${userId}`) !== '1',
+      mahiru: Boolean(parsed.mahiru),
+      dopamine: Boolean(parsed.dopamine),
+      aatrox: Boolean(parsed.aatrox),
     };
   } catch {
     return { mahiru: false, dopamine: false, aatrox: false };
@@ -232,8 +245,10 @@ function writeUsersMap(map: Record<string, UserProfile>): void {
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [boardTheme, setBoardThemeState] = useState<BoardThemeId>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEYS.BOARD_THEME) as BoardThemeId | null;
-      if (saved === 'chesscom' || saved === 'lichess' || saved === 'ice') return saved;
+      const saved = localStorage.getItem(STORAGE_KEYS.BOARD_THEME);
+      if (saved && Object.prototype.hasOwnProperty.call(BOARD_THEMES, saved)) {
+        return saved as BoardThemeId;
+      }
     } catch {
       // Ignore
     }
@@ -345,29 +360,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const isVoiceStatusPending = Boolean(
     user && isCustomRawVoice && !hasCachedCustomUnlock && voiceStatusResolvedUserId !== user.id,
   );
-  const isLocallyHiddenCustom = (() => {
-    if (!user) return false;
-    if (
-      rawVoiceGender !== 'mahiru' &&
-      rawVoiceGender !== 'dopamine' &&
-      rawVoiceGender !== 'aatrox'
-    ) {
-      return false;
-    }
-    try {
-      return localStorage.getItem(`${DEVICE_HIDE_PREFIX}${rawVoiceGender}_${user.id}`) === '1';
-    } catch {
-      return false;
-    }
-  })();
   // Do NOT prematurely downgrade a saved custom voice to 'female' during the brief F5 /api/voice/status check;
   // server /api/tts strictly enforces HttpOnly session + D1 ownership, and once status resolves, locked voices revert cleanly.
   const isSelectedCustomLocked =
-    isLocallyHiddenCustom ||
-    (!isVoiceStatusPending &&
-      ((rawVoiceGender === 'mahiru' && !isMahiruUnlocked) ||
-        (rawVoiceGender === 'dopamine' && !isDopamineUnlocked) ||
-        (rawVoiceGender === 'aatrox' && !isAatroxUnlocked)));
+    !isVoiceStatusPending &&
+    ((rawVoiceGender === 'mahiru' && !isMahiruUnlocked) ||
+      (rawVoiceGender === 'dopamine' && !isDopamineUnlocked) ||
+      (rawVoiceGender === 'aatrox' && !isAatroxUnlocked));
   const voiceGender: VoiceGender = isSelectedCustomLocked ? 'female' : rawVoiceGender;
   const voiceRate = clampRate(
     user
@@ -528,30 +527,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           };
         }
 
-        if (data.newlyGrantedFromReview) {
-          try {
-            localStorage.removeItem(`${DEVICE_HIDE_PREFIX}mahiru_${activeUserId}`);
-          } catch {
-            // ignore
-          }
-        }
-
-        let hideMahiru = false;
-        let hideDopamine = false;
-        let hideAatrox = false;
-        try {
-          hideMahiru = localStorage.getItem(`${DEVICE_HIDE_PREFIX}mahiru_${activeUserId}`) === '1';
-          hideDopamine =
-            localStorage.getItem(`${DEVICE_HIDE_PREFIX}dopamine_${activeUserId}`) === '1';
-          hideAatrox = localStorage.getItem(`${DEVICE_HIDE_PREFIX}aatrox_${activeUserId}`) === '1';
-        } catch {
-          // ignore
-        }
+        clearStaleDeviceVoiceHideKeys(activeUserId);
 
         const list = Array.isArray(data.unlockedVoices) ? data.unlockedVoices : [];
-        const hasM = !hideMahiru && (list.includes('mahiru') || Boolean(data.grants?.mahiru));
-        const hasD = !hideDopamine && (list.includes('dopamine') || Boolean(data.grants?.dopamine));
-        const hasA = !hideAatrox && (list.includes('aatrox') || Boolean(data.grants?.aatrox));
+        const hasM = list.includes('mahiru') || Boolean(data.grants?.mahiru);
+        const hasD = list.includes('dopamine') || Boolean(data.grants?.dopamine);
+        const hasA = list.includes('aatrox') || Boolean(data.grants?.aatrox);
         const wasM = unlockedVoicesRef.current.mahiru;
         const newlyGranted = Boolean(data.newlyGrantedFromReview || (!wasM && hasM && options?.forceFormSync));
 
@@ -807,30 +788,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const targets: Array<'mahiru' | 'dopamine' | 'aatrox'> = targetVoiceId
         ? [targetVoiceId]
         : ['mahiru', 'dopamine', 'aatrox'];
-      setUnlockedVoices((prev) => {
-        const next = { ...prev };
-        for (const vid of targets) {
-          next[vid] = false;
-          if (cur) {
-            try {
-              localStorage.setItem(`${DEVICE_HIDE_PREFIX}${vid}_${cur.id}`, '1');
-            } catch {
-              // ignore
-            }
-          }
-        }
-        if (cur) {
-          writeUnlockedVoicesHint(cur.id, next);
-        }
-        return next;
-      });
 
-      if (cur && targets.includes(cur.voiceGender as 'mahiru' | 'dopamine' | 'aatrox')) {
-        syncSpeechPreferences({ gender: 'female', rate: 1.3 });
+      if (!cur) {
+        setAnonVoice((prev) =>
+          targets.includes(prev.gender as 'mahiru' | 'dopamine' | 'aatrox')
+            ? { ...prev, gender: 'female', rate: DEFAULT_VOICE_RATE }
+            : prev,
+        );
+        return;
+      }
+
+      if (targets.includes(cur.voiceGender as 'mahiru' | 'dopamine' | 'aatrox')) {
+        syncSpeechPreferences({ gender: 'female', rate: DEFAULT_VOICE_RATE });
         persistUserPreferences({
           ...cur,
           voiceGender: 'female',
-          voiceRate: 1.3,
+          voiceRate: DEFAULT_VOICE_RATE,
         });
       }
     },

@@ -450,9 +450,15 @@ export function composeDynamicChessPhraseSlugs(cleanText) {
     const sq = mainSquares[0];
     return sq ? ['m_pressure', `pos_${sq}`] : ['m_pressure'];
   }
+  if (/^bước ngoặt lớn!\s+.+\s+phong cấp thành\s+/iu.test(lower)) {
+    return ['op_capture_gain'];
+  }
   if (
     /^nước\s+.+\s+rất chắc chắn,\s+giúp\s+.+\s+đặt\s+.+\s+ở vị trí đẹp/iu.test(lower) ||
-    /^(?:vua|hậu|xe|tượng|mã|tốt)\s+phát triển lên\s+.+\s+giúp củng cố cấu trúc quân/iu.test(lower)
+    /^(?:vua|hậu|xe|tượng|mã|tốt)\s+phát triển lên\s+.+\s+giúp củng cố cấu trúc quân/iu.test(lower) ||
+    /^(?:xử lý bình tĩnh|phòng thủ chuẩn xác|trao đổi quân hợp lý|đổi quân gọn gàng|kỹ thuật tàn cuộc chuẩn|kích hoạt vua cờ tàn|đẩy tốt thông nguy hiểm|kiểm soát trung tâm|củng cố trục trung tâm|phát triển quân nhẹ chuẩn mực|triển khai lực lượng nhịp nhàng|đột nhập hàng ngang xung yếu|chiếm tuyến cột dọc|tái bố trí quân nặng|gia cố phòng tuyến|chiếm tiền đồn chiến lược|cải thiện tầm hoạt động|phối hợp hậu linh hoạt|điều chuyển hậu chuẩn xác|nước cờ phòng ngừa tinh tế|củng cố cấu trúc tốt|mở rộng không gian|củng cố an toàn vua|điều quân có chiều sâu|nước cờ vị trí chắc chắn|tái cơ cấu lực lượng)[,:]\s+/iu.test(
+      lower,
+    )
   ) {
     const destSq = mainSquares[mainSquares.length - 1] || allSquares[0];
     return destSq ? ['op_good_solid', `pos_${destSq}`] : ['op_good_solid'];

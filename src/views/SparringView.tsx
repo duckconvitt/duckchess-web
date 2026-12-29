@@ -12,7 +12,7 @@ import {
 import { CapturedMaterialStrip } from '@/components/CapturedMaterialStrip';
 import { ChessPieceSvg } from '@/components/ChessPieces';
 import { EvalBar } from '@/components/EvalBar';
-import { GameIcon } from '@/components/GameIcon';
+import { GameIcon, type GameIconName } from '@/components/GameIcon';
 import { HumanCoachHeader } from '@/components/HumanCoachHeader';
 import { InteractiveBoard, type SolvedCelebration } from '@/components/InteractiveBoard';
 import {
@@ -36,11 +36,13 @@ import {
 import {
   BOT_PERSONALITIES,
   BOT_SPEED_MS,
+  GM_BOT_PRESETS,
   SPARRING_TIME_CONTROLS,
 } from '@/shared/constants';
 import type {
   BotPersonalityId,
   ExternalSparringRequest,
+  GmLegendId,
   SparringTimeControlId,
 } from '@/shared/types';
 import { useApp } from '@/state/AppContext';
@@ -59,10 +61,18 @@ const ELO_PRESETS = [
   { label: '450 · Tập sự', value: 450 },
   { label: '750 · Cơ bản', value: 750 },
   { label: '1050 · Trung cấp', value: 1050 },
+  { label: '1200 · Thực chiến', value: 1200 },
   { label: '1350 · Khá', value: 1350 },
   { label: '1600 · CLB (SF)', value: 1600 },
   { label: '1900 · Cao thủ (SF)', value: 1900 },
   { label: '2200 · Kiện tướng (SF19)', value: 2200 },
+];
+
+const GM_BOSS_STRIP_ITEMS: ReadonlyArray<{ id: GmLegendId; icon: GameIconName }> = [
+  { id: 'magnus', icon: 'crown' },
+  { id: 'hikaru', icon: 'power-lightning' },
+  { id: 'tal', icon: 'flame' },
+  { id: 'karpov', icon: 'checked-shield' },
 ];
 
 interface UndoSnapshot {
@@ -155,6 +165,8 @@ export const SparringView: React.FC<SparringViewProps> = ({
   const [botElo, setBotElo] = useState<number>(750);
   const [botPersonality, setBotPersonality] = useState<BotPersonalityId>('coach');
   const [hoveredPersonality, setHoveredPersonality] = useState<BotPersonalityId | null>(null);
+  const [selectedGmId, setSelectedGmId] = useState<GmLegendId | null>(null);
+  const [hoveredGmId, setHoveredGmId] = useState<GmLegendId | null>(null);
   const [timeControl, setTimeControl] = useState<SparringTimeControlId>('unlimited');
   const [blunderShield, setBlunderShield] = useState(true);
   const [lastMoveUci, setLastMoveUci] = useState<string | null>(null);
@@ -202,6 +214,12 @@ export const SparringView: React.FC<SparringViewProps> = ({
 
   const activePersonalitySpec = BOT_PERSONALITIES[botPersonality];
   const previewPersonalitySpec = BOT_PERSONALITIES[hoveredPersonality ?? botPersonality];
+  const activeGmPreset = selectedGmId ? GM_BOT_PRESETS[selectedGmId] : null;
+  const previewGmPreset = (hoveredGmId ? GM_BOT_PRESETS[hoveredGmId] : null) ?? activeGmPreset;
+  const activeBotTitleVi = activeGmPreset ? activeGmPreset.nameVi : activePersonalitySpec.nameVi;
+  const activeBotDisplayLabelVi = activeGmPreset
+    ? `${activeGmPreset.nameVi} (${activeGmPreset.elo} Elo)`
+    : `${activePersonalitySpec.nameVi} (${botElo})`;
   const activeTimeSpec = SPARRING_TIME_CONTROLS[timeControl];
   const isTimedMatch = timeControl !== 'unlimited';
 
@@ -217,7 +235,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
     ? manualEndState.textVi
     : chessState.isCheckmate()
       ? chessState.turn() === playerColor
-        ? `${activePersonalitySpec.nameVi} thắng bằng Chiếu hết`
+        ? `${activeBotTitleVi} thắng bằng Chiếu hết`
         : 'Bạn thắng bằng Chiếu hết!'
       : chessState.isDraw()
         ? 'Hòa cờ'
@@ -257,12 +275,15 @@ export const SparringView: React.FC<SparringViewProps> = ({
           ? '1-0'
           : '0-1';
     const playerName = user?.displayName ?? 'Bạn';
-    const botName = `${activePersonalitySpec.nameVi} (${botElo})`;
+    const effectiveBotElo = activeGmPreset ? activeGmPreset.elo : botElo;
+    const botName = activeGmPreset
+      ? `${activeGmPreset.nameVi} (${activeGmPreset.elo} Elo)`
+      : `${activePersonalitySpec.nameVi} (${botElo})`;
     const playerElo = user?.eloRating ?? 800;
     const whiteName = side === 'w' ? playerName : botName;
     const blackName = side === 'b' ? playerName : botName;
-    const whiteElo = side === 'w' ? playerElo : botElo;
-    const blackElo = side === 'b' ? playerElo : botElo;
+    const whiteElo = side === 'w' ? playerElo : effectiveBotElo;
+    const blackElo = side === 'b' ? playerElo : effectiveBotElo;
     const pgn = buildSparringPgn({
       startFen: originFen,
       whiteName,
@@ -344,7 +365,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
           recordSparringMatch('draw', movesHistoryRef.current, playerColor);
         } else if (turn === playerColor) {
           playMoveSound('defeat');
-          const txt = `Hết giờ (${activeTimeSpec.shortVi}) — ${activePersonalitySpec.nameVi} chiến thắng!`;
+          const txt = `Hết giờ (${activeTimeSpec.shortVi}) — ${activeBotTitleVi} chiến thắng!`;
           setManualEndState({ outcome: 'loss', textVi: txt });
           setCoachMood('warning');
           setCoachMsg('Đồng hồ đã điểm 0:00! Hãy thử chọn mức thời gian dài hơn hoặc đặt nước trước (Premove) ở cờ chớp nhé.');
@@ -432,22 +453,52 @@ export const SparringView: React.FC<SparringViewProps> = ({
     activeSide: 'w' | 'b' = playerColor,
     overrideElo?: number,
     overridePersonality?: BotPersonalityId,
+    overrideGmId?: GmLegendId | null,
+    overrideTimeControl?: SparringTimeControlId,
   ) => {
     const checkChess = new Chess(currentFen);
     if (checkChess.isGameOver() || checkChess.turn() === activeSide) return;
 
     const seq = expectedSeq ?? ++matchSeqRef.current;
-    const effectiveElo = overrideElo ?? botElo;
+    const effectiveGmId = overrideGmId !== undefined ? overrideGmId : selectedGmId;
+    const effectiveElo =
+      overrideElo ?? (effectiveGmId ? GM_BOT_PRESETS[effectiveGmId].elo : botElo);
     const effectivePers = overridePersonality ?? botPersonality;
+    const effectiveTc = overrideTimeControl ?? timeControl;
+    const effectiveTimed = effectiveTc !== 'unlimited';
+    const botSide = checkChess.turn();
+    const rawBotBaseMs =
+      botSide === 'w' ? whiteBaseMsRef.current : blackBaseMsRef.current;
+    const botRemainingMs = effectiveTimed
+      ? Math.max(
+          1,
+          rawBotBaseMs -
+            (movesHistoryRef.current.length > 0
+              ? Math.max(0, Date.now() - turnStartMsRef.current)
+              : 0),
+        )
+      : null;
+    const uiDelayMs =
+      effectiveTimed &&
+      (effectiveTc === 'bullet_1_0' || (botRemainingMs !== null && botRemainingMs < 30_000))
+        ? 45
+        : BOT_SPEED_MS.fast.delayMs;
+
     setBotThinking(true);
     clearBotTimer();
 
-    const botComputePromise = chooseBotMoveOffThread(currentFen, effectiveElo, effectivePers);
+    const botComputePromise = chooseBotMoveOffThread(
+      currentFen,
+      effectiveElo,
+      effectivePers,
+      effectiveGmId,
+      botRemainingMs,
+    );
     const delayPromise = new Promise<void>((resolve) => {
       botTimerRef.current = window.setTimeout(() => {
         botTimerRef.current = null;
         resolve();
-      }, BOT_SPEED_MS.fast.delayMs);
+      }, uiDelayMs);
     });
 
     Promise.all([botComputePromise, delayPromise])
@@ -523,6 +574,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
     nextTimeControl?: SparringTimeControlId;
     nextElo?: number;
     nextPersonality?: BotPersonalityId;
+    nextGmId?: GmLegendId | null;
   }) => {
     let targetFen = STANDARD_START_FEN;
     if (options?.customFen) {
@@ -537,8 +589,10 @@ export const SparringView: React.FC<SparringViewProps> = ({
     const tcId = options?.nextTimeControl ?? timeControl;
     const tcSpec = SPARRING_TIME_CONTROLS[tcId];
     const initMs = tcSpec.initialTimeSec * 1_000;
+    const nextGm = options?.nextGmId !== undefined ? options.nextGmId : selectedGmId;
+    const nextGmPreset = nextGm ? GM_BOT_PRESETS[nextGm] : null;
     const nextPers = options?.nextPersonality ?? botPersonality;
-    const nextBotElo = options?.nextElo ?? botElo;
+    const nextBotElo = options?.nextElo ?? (nextGmPreset ? nextGmPreset.elo : botElo);
 
     matchSeqRef.current += 1;
     recordedMatchRef.current = false;
@@ -575,12 +629,13 @@ export const SparringView: React.FC<SparringViewProps> = ({
 
     setCoachMood('happy');
     const persSpec = BOT_PERSONALITIES[nextPers];
+    const introNoticeVi = nextGmPreset ? nextGmPreset.selectionNoticeVi : persSpec.selectionNoticeVi;
     const msg =
       options?.scenarioLabelVi && targetFen !== STANDARD_START_FEN
         ? `Bắt đầu thực chiến từ "${options.scenarioLabelVi}"! Bạn cầm quân ${
             color === 'w' ? 'Trắng' : 'Đen'
           }.`
-        : `${persSpec.selectionNoticeVi} Bạn cầm ${color === 'w' ? 'Trắng' : 'Đen'}${
+        : `${introNoticeVi} Bạn cầm ${color === 'w' ? 'Trắng' : 'Đen'}${
             tcId !== 'unlimited' ? ` · Đồng hồ ${tcSpec.shortVi}` : ''
           }.`;
     setCoachMsg(msg);
@@ -588,7 +643,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
     evaluateFenOffThread(targetFen).then(setEvalCp).catch(() => {});
 
     if (!startBoard.isGameOver() && startBoard.turn() !== color) {
-      triggerBotTurn(targetFen, undefined, color, nextBotElo, nextPers);
+      triggerBotTurn(targetFen, undefined, color, nextBotElo, nextPers, nextGm, tcId);
     }
   };
 
@@ -616,6 +671,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
       // Keep default
     }
     if (externalSparringRequest.botElo) {
+      setSelectedGmId(null);
       setBotElo(externalSparringRequest.botElo);
     }
     if (externalSparringRequest.personality) {
@@ -627,6 +683,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
       scenarioLabelVi: externalSparringRequest.labelVi,
       nextElo: externalSparringRequest.botElo ?? botElo,
       nextPersonality: externalSparringRequest.personality ?? botPersonality,
+      nextGmId: externalSparringRequest.botElo ? null : selectedGmId,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalSparringRequest]);
@@ -706,7 +763,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
       playMoveSound('victory');
       setEvalCp(playerColor === 'w' ? 90000 : -90000);
       setCoachMood('celebrate');
-      const winMsg = `Xuất sắc! Bạn vừa chiếu hết ${activePersonalitySpec.nameVi}!`;
+      const winMsg = `Xuất sắc! Bạn vừa chiếu hết ${activeBotTitleVi}!`;
       setCoachMsg(winMsg);
       setSolvedCelebration({
         targetSquare: to,
@@ -894,17 +951,17 @@ export const SparringView: React.FC<SparringViewProps> = ({
             <span className="truncate">
               {topSide === playerColor
                 ? user?.displayName ?? 'Bạn'
-                : `${activePersonalitySpec.nameVi} (${botElo})`}
+                : activeBotDisplayLabelVi}
             </span>
             {topSide !== playerColor && (
               <span
                 className="hidden sm:inline-flex rounded px-1.5 py-0.5 text-[10px] font-extrabold"
                 style={{
-                  backgroundColor: `${activePersonalitySpec.accentHex}24`,
-                  color: activePersonalitySpec.accentHex,
+                  backgroundColor: `${(activeGmPreset ?? activePersonalitySpec).accentHex}24`,
+                  color: (activeGmPreset ?? activePersonalitySpec).accentHex,
                 }}
               >
-                {activePersonalitySpec.badgeVi}
+                {activeGmPreset ? 'GM BOSS' : activePersonalitySpec.badgeVi}
               </span>
             )}
             <CapturedMaterialStrip fen={fen} side={topSide} className="hidden sm:inline-flex" />
@@ -967,7 +1024,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
             <span className="truncate">
               {bottomSide === playerColor
                 ? user?.displayName ?? 'Bạn'
-                : `${activePersonalitySpec.nameVi} (${botElo})`}
+                : activeBotDisplayLabelVi}
             </span>
             <CapturedMaterialStrip fen={fen} side={bottomSide} />
           </div>
@@ -1014,8 +1071,8 @@ export const SparringView: React.FC<SparringViewProps> = ({
             messageVi={coachMsg}
             turnLabel={
               botThinking
-                ? `${activePersonalitySpec.nameVi} (${botElo}) đang nghĩ...`
-                : `${activePersonalitySpec.nameVi} · Giọng đọc AI`
+                ? `${activeBotDisplayLabelVi} đang nghĩ...`
+                : `${activeGmPreset ? activeBotDisplayLabelVi : activePersonalitySpec.nameVi} · Giọng đọc AI`
             }
             turnColor={chessState.turn()}
             mood={coachMood}
@@ -1125,16 +1182,116 @@ export const SparringView: React.FC<SparringViewProps> = ({
             </div>
           </div>
 
+          {/* GM Legends Boss Challenge Strip — 4-Pill Horizontal Grid */}
+          <div className="shrink-0">
+            <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider text-[#8E8C88]">
+              <span className="inline-flex items-center gap-1">
+                <GameIcon name="crown" className="h-3 w-3 text-[#F5C563]" />
+                <span>BOSS ĐẠI KIỆN TƯỚNG (KHIÊU CHIẾN)</span>
+              </span>
+              {previewGmPreset && (
+                <span
+                  className="truncate normal-case font-bold transition-colors duration-150"
+                  style={{ color: previewGmPreset.accentHex }}
+                >
+                  {previewGmPreset.titleVi}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              {GM_BOSS_STRIP_ITEMS.map(({ id, icon }) => {
+                const gm = GM_BOT_PRESETS[id];
+                const active = selectedGmId === gm.id;
+                const hovered = hoveredGmId === gm.id;
+                const lit = active || hovered;
+                return (
+                  <button
+                    key={gm.id}
+                    type="button"
+                    data-testid={`gm-boss-${gm.id}`}
+                    aria-pressed={active}
+                    title={`${gm.nameVi} (${gm.elo} Elo) — ${gm.titleVi}`}
+                    onMouseEnter={() => setHoveredGmId(gm.id)}
+                    onMouseLeave={() => setHoveredGmId((cur) => (cur === gm.id ? null : cur))}
+                    onFocus={() => setHoveredGmId(gm.id)}
+                    onBlur={() => setHoveredGmId((cur) => (cur === gm.id ? null : cur))}
+                    onClick={() => {
+                      stopSpeech();
+                      setCoachMood('happy');
+                      if (selectedGmId === gm.id) {
+                        setSelectedGmId(null);
+                        setBotElo(1200);
+                        setCoachMsg(BOT_PERSONALITIES[botPersonality].selectionNoticeVi);
+                      } else {
+                        setSelectedGmId(gm.id);
+                        setBotElo(gm.elo);
+                        setBotPersonality(gm.basePersonality);
+                        setCoachMsg(gm.selectionNoticeVi);
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1.5 text-[10.5px] font-extrabold tracking-tight transition-all duration-150"
+                    style={{
+                      borderColor: lit ? gm.accentHex : '#34322F',
+                      backgroundColor: hovered
+                        ? `${gm.accentHex}24`
+                        : active
+                          ? `${gm.accentHex}1A`
+                          : '#201F1C',
+                      color: lit ? '#FFFFFF' : '#C6C4BF',
+                      boxShadow: hovered
+                        ? `0 0 14px ${gm.accentHex}45, inset 0 0 8px ${gm.accentHex}22`
+                        : active
+                          ? `0 0 10px ${gm.accentHex}33`
+                          : undefined,
+                    }}
+                  >
+                    <GameIcon
+                      name={icon}
+                      className="h-3.5 w-3.5 shrink-0 transition-transform duration-150"
+                      style={{ color: lit ? gm.accentHex : '#9E9B95' }}
+                    />
+                    <span className="truncate">
+                      {gm.shortNameVi} · {gm.elo}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Elo + Time Control (Bot always plays at fast pacing) */}
           <div className="grid grid-cols-2 gap-2 shrink-0">
             <div>
-              <label className="mb-1 block text-[10px] font-bold text-[#8E8C88]">Trình độ</label>
+              <div className="mb-1 flex items-center justify-between gap-1 text-[10px] font-bold text-[#8E8C88]">
+                <label htmlFor="sparring-elo-select">Trình độ</label>
+                {activeGmPreset && (
+                  <span
+                    data-testid="sparring-gm-elo-indicator"
+                    className="truncate font-extrabold"
+                    style={{ color: activeGmPreset.accentHex }}
+                  >
+                    {activeGmPreset.nameVi} ({activeGmPreset.elo} Elo)
+                  </span>
+                )}
+              </div>
               <select
+                id="sparring-elo-select"
                 data-testid="sparring-elo-select"
                 value={botElo}
-                onChange={(e) => setBotElo(Number(e.target.value))}
+                onChange={(e) => {
+                  setSelectedGmId(null);
+                  setBotElo(Number(e.target.value));
+                }}
                 className="w-full rounded-lg border border-[#3B3936] bg-[#302E2B] px-2.5 py-1.5 text-[11px] font-bold text-white focus:border-[#81B64C] focus:outline-none"
               >
+                {activeGmPreset && (
+                  <option value={activeGmPreset.elo}>
+                    {activeGmPreset.nameVi} ({activeGmPreset.elo} Elo)
+                  </option>
+                )}
+                {!activeGmPreset && !ELO_PRESETS.some((p) => p.value === botElo) && (
+                  <option value={botElo}>{botElo} · Tự chọn</option>
+                )}
                 {ELO_PRESETS.map((p) => (
                   <option key={p.value} value={p.value}>
                     {p.label}
@@ -1285,7 +1442,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
                 clearBotTimer();
                 setBotThinking(false);
                 playMoveSound('victory');
-                const winText = `${activePersonalitySpec.nameVi} (${botElo}) xin thua — Bạn thắng áp đảo!`;
+                const winText = `${activeBotDisplayLabelVi} xin thua — Bạn thắng áp đảo!`;
                 setManualEndState({ outcome: 'win', textVi: winText });
                 setCoachMood('celebrate');
                 setCoachMsg('Thế trận áp đảo hoàn toàn! Đối thủ xin thua và ván đấu đã được lưu vào Hồ sơ.');

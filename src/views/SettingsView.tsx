@@ -4,10 +4,10 @@ import {
   ExternalLink,
   Gauge,
   KeyRound,
-  Lock,
   Mic2,
   Palette,
   Play,
+  RotateCcw,
   Smartphone,
   Square,
   Volume2,
@@ -87,7 +87,6 @@ export const SettingsView: React.FC = () => {
     isDopamineUnlocked,
     isAatroxUnlocked,
     unlockInternalVoice,
-    lockInternalVoice,
     refreshVoiceStatus,
   } = useApp();
 
@@ -223,13 +222,21 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  const handleLockVoice = (targetVoice: 'mahiru' | 'dopamine' | 'aatrox') => {
+  const handleSelectGender = (nextGender: VoiceGender) => {
     stopSpeech();
-    lockInternalVoice(targetVoice);
-    setUnlockFeedback({
-      ok: true,
-      text: 'Đã tạm ẩn gói giọng nội bộ trên trình duyệt này.',
-    });
+    setActivePreviewId(null);
+    setVoiceGender(nextGender);
+    const nextIsCustom =
+      nextGender === 'mahiru' || nextGender === 'dopamine' || nextGender === 'aatrox';
+    const nextRate =
+      nextIsCustom && voiceRate > 1.05
+        ? 1.0
+        : !nextIsCustom && Math.abs(voiceRate - 1.0) < 0.02
+          ? 1.3
+          : voiceRate;
+    if (nextRate !== voiceRate) {
+      setVoiceRate(nextRate);
+    }
   };
 
   const unlockedInternalCount =
@@ -370,19 +377,21 @@ export const SettingsView: React.FC = () => {
                         {voiceGender === 'aatrox' ? 'Nghe thử Aatrox' : 'Chọn & Nghe thử'}
                       </button>
 
-                      <button
-                        type="button"
-                        data-testid="settings-lock-aatrox-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleLockVoice('aatrox');
-                        }}
-                        className="inline-flex items-center gap-1 rounded-xl border border-[#3D3A35] bg-[#1C1A17] px-3 py-2 text-xs font-bold text-[#A7A6A2] transition hover:border-[#5C5850] hover:text-white"
-                        title="Tạm ẩn gói giọng này trên thiết bị hiện tại"
-                      >
-                        <Lock className="h-3.5 w-3.5" />
-                        Khóa lại
-                      </button>
+                      {voiceGender === 'aatrox' && (
+                        <button
+                          type="button"
+                          data-testid="settings-default-voice-from-aatrox-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectGender('female');
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#3D3A35] bg-[#1C1A17] px-3 py-2 text-xs font-bold text-[#CFCBC4] transition hover:border-[#81B64C]/60 hover:text-white"
+                          title="Chuyển về giọng mặc định Cô Hoài My (gói giọng đã mở khóa vẫn được giữ nguyên)"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5 text-[#9FD367]" />
+                          Dùng giọng mặc định
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -466,19 +475,21 @@ export const SettingsView: React.FC = () => {
                         {voiceGender === 'dopamine' ? 'Nghe thử Đôpamine' : 'Chọn & Nghe thử'}
                       </button>
 
-                      <button
-                        type="button"
-                        data-testid="settings-lock-dopamine-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleLockVoice('dopamine');
-                        }}
-                        className="inline-flex items-center gap-1 rounded-xl border border-[#3D3A35] bg-[#1C1A17] px-3 py-2 text-xs font-bold text-[#A7A6A2] transition hover:border-[#5C5850] hover:text-white"
-                        title="Tạm ẩn gói giọng này trên thiết bị hiện tại"
-                      >
-                        <Lock className="h-3.5 w-3.5" />
-                        Khóa lại
-                      </button>
+                      {voiceGender === 'dopamine' && (
+                        <button
+                          type="button"
+                          data-testid="settings-default-voice-from-dopamine-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectGender('female');
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#3D3A35] bg-[#1C1A17] px-3 py-2 text-xs font-bold text-[#CFCBC4] transition hover:border-[#81B64C]/60 hover:text-white"
+                          title="Chuyển về giọng mặc định Cô Hoài My (gói giọng đã mở khóa vẫn được giữ nguyên)"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5 text-[#9FD367]" />
+                          Dùng giọng mặc định
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -564,19 +575,21 @@ export const SettingsView: React.FC = () => {
                         {voiceGender === 'mahiru' ? 'Nghe thử giọng Mahiru' : 'Chọn & Nghe thử'}
                       </button>
 
-                      <button
-                        type="button"
-                        data-testid="settings-lock-internal-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleLockVoice('mahiru');
-                        }}
-                        className="inline-flex items-center gap-1 rounded-xl border border-[#3D3A35] bg-[#1C1A17] px-3 py-2 text-xs font-bold text-[#A7A6A2] transition hover:border-[#5C5850] hover:text-white"
-                        title="Tạm ẩn gói giọng này trên thiết bị hiện tại"
-                      >
-                        <Lock className="h-3.5 w-3.5" />
-                        Khóa lại
-                      </button>
+                      {voiceGender === 'mahiru' && (
+                        <button
+                          type="button"
+                          data-testid="settings-default-voice-from-mahiru-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectGender('female');
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#3D3A35] bg-[#1C1A17] px-3 py-2 text-xs font-bold text-[#CFCBC4] transition hover:border-[#81B64C]/60 hover:text-white"
+                          title="Chuyển về giọng mặc định Cô Hoài My (gói giọng đã mở khóa vẫn được giữ nguyên)"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5 text-[#9FD367]" />
+                          Dùng giọng mặc định
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -861,7 +874,7 @@ export const SettingsView: React.FC = () => {
             <div className="flex items-center gap-2">
               <Volume2 className="h-4 w-4 text-[#81B64C]" />
               <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
-                3. Nghe Thử Lời Giảng Mẫu
+                Nghe Thử Lời Giảng Mẫu
               </h2>
             </div>
             <span className="rounded-lg bg-[#1A1917] px-2.5 py-1 text-[11px] font-bold text-[#CFCBC4]">
@@ -942,13 +955,60 @@ export const SettingsView: React.FC = () => {
       </div>
 
       {/* Section 3: Board Color Theme & Wooden Sound Effects */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <section className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg space-y-3.5">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <section className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg space-y-3.5 lg:col-span-7">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Palette className="h-4 w-4 text-[#81B64C]" />
+              <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
+                3. Màu Sắc Bàn Cờ
+              </h2>
+            </div>
+            <span className="text-xs font-semibold text-[#9E9B95]">
+              {BOARD_THEMES[boardTheme].labelVi}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            {(Object.keys(BOARD_THEMES) as BoardThemeId[]).map((id) => {
+              const t = BOARD_THEMES[id];
+              const active = boardTheme === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`settings-board-theme-${id}`}
+                  onClick={() => setBoardTheme(id)}
+                  className={`flex items-center gap-2.5 rounded-xl border-2 p-2.5 text-left transition ${
+                    active
+                      ? 'border-[#81B64C] bg-[#2A2D25] text-white'
+                      : 'border-[#34312D] bg-[#1C1B19] text-[#A7A6A2] hover:border-[#4D4943] hover:text-white'
+                  }`}
+                >
+                  <div className="grid h-9 w-9 shrink-0 grid-cols-2 overflow-hidden rounded-lg shadow">
+                    <div style={{ backgroundColor: t.lightHex }} />
+                    <div style={{ backgroundColor: t.darkHex }} />
+                    <div style={{ backgroundColor: t.darkHex }} />
+                    <div style={{ backgroundColor: t.lightHex }} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-extrabold text-white">{t.labelVi}</div>
+                    <div className="truncate font-mono text-[10px] text-[#8E8C88]">
+                      {t.shortVi} · {t.darkHex}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg space-y-3.5 lg:col-span-5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <GameIcon name="crossed-swords" className="h-4 w-4 text-[#81B64C]" />
               <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
-                4. Âm Thanh Quân Cờ & Hiệu Ứng Bàn Cờ
+                Âm Thanh Quân Cờ
               </h2>
             </div>
             <button
@@ -968,7 +1028,7 @@ export const SettingsView: React.FC = () => {
           <p className="text-xs leading-relaxed text-[#A7A6A2]">
             Tách biệt hoàn toàn với Giọng đọc Huấn luyện viên: bạn có thể tắt tiếng gõ quân cờ gỗ hoặc giữ tiếng gõ cờ thực chiến khi tắt giọng bình luận.
           </p>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 pt-1">
+          <div className="grid grid-cols-2 gap-2 pt-1">
             {(
               [
                 { kind: 'move', labelVi: 'Đi quân' },
@@ -990,48 +1050,56 @@ export const SettingsView: React.FC = () => {
             ))}
           </div>
         </section>
-
-        <section className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg space-y-3.5">
-          <div className="flex items-center gap-2">
-            <Palette className="h-4 w-4 text-[#81B64C]" />
-            <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
-              5. Chủ Đề Màu Bàn Cờ
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-            {(Object.keys(BOARD_THEMES) as BoardThemeId[]).map((id) => {
-              const t = BOARD_THEMES[id];
-              const active = boardTheme === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setBoardTheme(id)}
-                  className={`flex items-center gap-2.5 rounded-xl border-2 p-2.5 text-left transition ${
-                    active
-                      ? 'border-[#81B64C] bg-[#2A2D25] text-white'
-                      : 'border-[#34312D] bg-[#1C1B19] text-[#A7A6A2] hover:text-white'
-                  }`}
-                >
-                  <div className="grid h-9 w-9 shrink-0 grid-cols-2 overflow-hidden rounded-lg shadow">
-                    <div style={{ backgroundColor: t.lightHex }} />
-                    <div style={{ backgroundColor: t.darkHex }} />
-                    <div style={{ backgroundColor: t.darkHex }} />
-                    <div style={{ backgroundColor: t.lightHex }} />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-extrabold text-white">{t.labelVi}</div>
-                    <div className="truncate font-mono text-[10px] text-[#8E8C88]">
-                      {t.lightHex}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </section>
       </div>
+
+      {/* Section 4: Permanent Feedback & Bug Report Card */}
+      <section
+        data-testid="settings-feedback-card"
+        className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg"
+      >
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-2">
+                <GameIcon name="quill-ink" className="h-4 w-4 text-[#81B64C]" />
+                <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
+                  4. Đóng Góp Ý Kiến & Báo Lỗi DuckChess
+                </h2>
+              </div>
+              {isMahiruUnlocked ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#81B64C]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#A7DC74] ring-1 ring-[#81B64C]/40">
+                  <CheckCircle2 className="h-3 w-3" />
+                  Đã nhận thưởng Voice Mahiru
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#E5B869]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#F5D28B] ring-1 ring-[#E5B869]/40">
+                  <GameIcon name="present" className="h-3 w-3 text-[#E5B869]" />
+                  Tặng miễn phí Voice Mahiru
+                </span>
+              )}
+            </div>
+            <p className="text-xs leading-relaxed text-[#A7A6A2]">
+              Mọi ý kiến đóng góp, đề xuất tính năng hoặc báo lỗi của bạn đều giúp học viện cờ vua
+              DuckChess hoàn thiện hơn mỗi ngày. Mã định danh tài khoản của bạn được điền sẵn trên
+              biểu mẫu.
+            </p>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <a
+              href={buildMahiruFeedbackFormUrl(user)}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="settings-feedback-form-link"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#81B64C] px-4 py-2.5 text-xs font-extrabold text-[#141E0D] shadow transition hover:bg-[#91C859]"
+            >
+              <GameIcon name="quill-ink" className="h-4 w-4" />
+              <span>Mở biểu mẫu góp ý & Báo lỗi</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          </div>
+        </div>
+      </section>
 
       <p className="pt-1 text-center text-[11px] text-[#787570]">
         Biểu tượng trò chơi: Game-Icons.net (CC BY 3.0)

@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import type { BotPersonalityId, GameReviewReport } from '@/shared/types';
+import type { BotPersonalityId, GameReviewReport, GmLegendId } from '@/shared/types';
 import { applyUciMove, moveToUci } from '../chess/boardUtils';
 import { evaluatePositionsWithStockfish } from './stockfishAdapter';
 import {
@@ -13,6 +13,7 @@ import type { EngineWorkerRequest, EngineWorkerResponse } from './engine.worker'
 import {
   chooseBotMove,
   evaluatePositionBalancedCp,
+  pickGmSignatureOpeningMove,
   type EngineCandidate,
 } from './localEngine';
 
@@ -177,21 +178,88 @@ export async function analyzeMoveOffThread(
   });
 }
 
+function withClockBudgetTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timerId = setTimeout(() => {
+      reject(new Error('__BOT_CLOCK_BUDGET_TIMEOUT__'));
+    }, timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timerId !== null) clearTimeout(timerId);
+  });
+}
+
 export async function chooseBotMoveOffThread(
   fen: string,
   targetElo: number,
   personality: BotPersonalityId = 'coach',
+  gmId?: GmLegendId | null,
+  botRemainingMs?: number | null,
 ): Promise<{ candidate: EngineCandidate | null; evalAfterCp: number }> {
-  // For >= 1600 Elo (CLB / Cao Thủ / Kiện Tướng & Endgame Drills), harness Stockfish 19 NNUE WASM
+  // 1. GM Legend Signature Opening Book (first 6 plies / fullmove <= 3)
+  if (gmId) {
+    const gmOpeningMove = pickGmSignatureOpeningMove(fen, gmId);
+    if (gmOpeningMove) {
+      let evalAfterCp = gmOpeningMove.scoreWhiteCp;
+      try {
+        const next = new Chess(fen);
+        applyUciMove(next, gmOpeningMove.uci);
+        evalAfterCp = evaluatePositionBalancedCp(next.fen());
+      } catch {
+        // Keep static eval fallback
+      }
+      return { candidate: gmOpeningMove, evalAfterCp };
+    }
+  }
+
+  // 2. Strict Bullet / Low-Clock Time Budget (#006)
+  const hasClockBudget = botRemainingMs != null && botRemainingMs > 0;
+  const maxThinkMs: number | undefined = hasClockBudget
+    ? botRemainingMs <= 20_000
+      ? 90
+      : botRemainingMs <= 65_000
+        ? 160
+        : 420
+    : undefined;
+
+  // 3. For >= 1600 Elo (CLB / Cao Thủ / Kiện Tướng / GM Legends & Endgame Drills), harness Stockfish 19 NNUE WASM
   if (targetElo >= 1600) {
     try {
-      const sfDepth = targetElo >= 2100 ? 12 : targetElo >= 1850 ? 9 : 6;
-      const sfNodes = targetElo >= 2100 ? 32000 : targetElo >= 1850 ? 12000 : 3200;
-      const [sfEval] = await evaluatePositionsWithStockfish([fen], {
+      const sfDepth =
+        targetElo >= 2600
+          ? 14
+          : targetElo >= 2350
+            ? 13
+            : targetElo >= 2100
+              ? 12
+              : targetElo >= 1850
+                ? 9
+                : 6;
+      const sfNodes =
+        maxThinkMs !== undefined
+          ? 0
+          : targetElo >= 2600
+            ? 72000
+            : targetElo >= 2350
+              ? 52000
+              : targetElo >= 2100
+                ? 32000
+                : targetElo >= 1850
+                  ? 12000
+                  : 3200;
+
+      const sfSearchPromise = evaluatePositionsWithStockfish([fen], {
         depth: sfDepth,
         maxNodes: sfNodes,
+        moveTimeMs: maxThinkMs,
         resetHash: false,
       });
+      const [sfEval] =
+        maxThinkMs !== undefined
+          ? await withClockBudgetTimeout(sfSearchPromise, maxThinkMs + 220)
+          : await sfSearchPromise;
+
       if (sfEval && !sfEval.isTerminal && sfEval.pv1?.uci) {
         const chess = new Chess(fen);
         const side = chess.turn();
@@ -202,7 +270,8 @@ export async function chooseBotMoveOffThread(
             side === 'w'
               ? sfEval.pv1.scoreWhiteCp - sfEval.pv2.scoreWhiteCp
               : sfEval.pv2.scoreWhiteCp - sfEval.pv1.scoreWhiteCp;
-          if (drop <= 38) {
+          const maxStyleDropCp = targetElo >= 2400 ? 18 : 38;
+          if (drop <= maxStyleDropCp) {
             const legal = chess.moves({ verbose: true });
             const m2 = legal.find((m) => moveToUci(m) === sfEval.pv2!.uci);
             if (m2) {
@@ -252,7 +321,7 @@ export async function chooseBotMoveOffThread(
 
   return new Promise((resolve) => {
     setTimeout(() => {
-      const candidate = chooseBotMove(fen, targetElo, personality);
+      const candidate = chooseBotMove(fen, targetElo, personality, gmId);
       let evalAfterCp = 0;
       try {
         const next = new Chess(fen);

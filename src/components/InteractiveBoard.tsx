@@ -128,6 +128,27 @@ const ARROW_COLOR_HEX: Record<BoardArrowColor, string> = {
   purple: '#913AFF',
 };
 
+type UserMarkColor = 'orange' | 'green' | 'red' | 'blue';
+
+const USER_MARK_HEX: Record<UserMarkColor, string> = {
+  orange: '#F5A623',
+  green: '#81B64C',
+  blue: '#3B82F6',
+  red: '#EB5B4B',
+};
+
+function resolveRightClickColor(e: {
+  shiftKey: boolean;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+}): UserMarkColor {
+  if (e.shiftKey) return 'green';
+  if (e.altKey) return 'blue';
+  if (e.ctrlKey || e.metaKey) return 'red';
+  return 'orange';
+}
+
 export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
   fen,
   orientation = 'white',
@@ -162,13 +183,19 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
   const [queuedPremove, setQueuedPremove] = useState<{ from: Square; to: Square } | null>(null);
   const [dragFrom, setDragFrom] = useState<Square | null>(null);
   const [userArrows, setUserArrows] = useState<BoardArrowAnnotation[]>([]);
-  const [userMarkedSquares, setUserMarkedSquares] = useState<string[]>([]);
+  const [userMarkedSquares, setUserMarkedSquares] = useState<Record<string, UserMarkColor>>({});
+  const [rightDragPreview, setRightDragPreview] = useState<{
+    from: Square;
+    to: Square;
+    color: UserMarkColor;
+  } | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<{
     from: Square;
     to: Square;
     color: 'w' | 'b';
   } | null>(null);
   const rightDragFromRef = useRef<Square | null>(null);
+  const rightDragColorRef = useRef<UserMarkColor>('orange');
 
   const pieceRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const trailSvgRef = useRef<SVGSVGElement | null>(null);
@@ -231,6 +258,8 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
         setPremoveSelectedSquare(null);
         setSelectedSquare(null);
         setPendingPromotion(null);
+        rightDragFromRef.current = null;
+        setRightDragPreview(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -238,6 +267,19 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
+
+  const isRightDragging = rightDragPreview !== null;
+  useEffect(() => {
+    if (!isRightDragging) return;
+    const handleWindowMouseUp = () => {
+      rightDragFromRef.current = null;
+      setRightDragPreview(null);
+    };
+    window.addEventListener('mouseup', handleWindowMouseUp);
+    return () => {
+      window.removeEventListener('mouseup', handleWindowMouseUp);
+    };
+  }, [isRightDragging]);
 
   const { emptyTargets, captureTargets, castleRookTargets } = useMemo(() => {
     if (!selectedSquare || !interactive || canPremove) {
@@ -507,19 +549,20 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
 
   useEffect(() => {
     setUserArrows([]);
-    setUserMarkedSquares([]);
+    setUserMarkedSquares({});
+    setRightDragPreview(null);
     setPendingPromotion(null);
     rightDragFromRef.current = null;
   }, [fen]);
 
   const handleSquareClick = (sq: Square) => {
+    if (userArrows.length > 0 || Object.keys(userMarkedSquares).length > 0) {
+      setUserArrows([]);
+      setUserMarkedSquares({});
+    }
     if (onRawSquareClick) {
       onRawSquareClick(sq);
       if (!onAttemptMove) return;
-    }
-    if (userArrows.length > 0 || userMarkedSquares.length > 0) {
-      setUserArrows([]);
-      setUserMarkedSquares([]);
     }
     const piece = chess.get(sq);
 
@@ -628,12 +671,26 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
       }
     }
     for (const ua of userArrows) {
-      if (!combined.some((a) => a.from === ua.from && a.to === ua.to)) {
+      const existingIdx = combined.findIndex((a) => a.from === ua.from && a.to === ua.to);
+      if (existingIdx >= 0) {
+        combined[existingIdx] = ua;
+      } else {
         combined.push(ua);
       }
     }
 
-    if (combined.length === 0) return null;
+    const previewArrow: BoardArrowAnnotation | null =
+      rightDragPreview && rightDragPreview.from !== rightDragPreview.to
+        ? {
+            from: rightDragPreview.from,
+            to: rightDragPreview.to,
+            color: rightDragPreview.color,
+            isKnightL: isKnightJumpGeometry(rightDragPreview.from, rightDragPreview.to),
+            opacity: 0.5,
+          }
+        : null;
+
+    if (combined.length === 0 && !previewArrow) return null;
 
     const renderSingleArrow = (arrow: BoardArrowAnnotation, idx: number) => {
       if (!isValidSquareName(arrow.from) || !isValidSquareName(arrow.to)) return null;
@@ -743,6 +800,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
         className="pointer-events-none absolute inset-0 z-20 h-full w-full"
       >
         {combined.map((arrow, idx) => renderSingleArrow(arrow, idx))}
+        {previewArrow && renderSingleArrow(previewArrow, -1)}
       </svg>
     );
   };
@@ -870,11 +928,9 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
     <div
       onContextMenu={(e) => {
         e.preventDefault();
-        if (queuedPremove || premoveSelectedSquare || selectedSquare) {
+        if (!rightDragFromRef.current && (queuedPremove || premoveSelectedSquare)) {
           setQueuedPremove(null);
           setPremoveSelectedSquare(null);
-          setSelectedSquare(null);
-          rightDragFromRef.current = null;
         }
       }}
       className={`relative aspect-square select-none overflow-hidden rounded-[4px] shadow-[0_10px_28px_rgba(0,0,0,0.48)] ${resolvedSizeClass} ${className}`}
@@ -885,7 +941,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
             const sq = `${file}${rank}` as Square;
             const fileOriginalIdx = FILES.indexOf(file);
             const rankOriginalIdx = Number(rank);
-            const isLight = (fileOriginalIdx + rankOriginalIdx) % 2 === 1;
+            const isLight = (fileOriginalIdx + rankOriginalIdx) % 2 === 0;
             const piece = chess.get(sq);
             const isSelected = selectedSquare === sq;
             const isPremoveSelected = canPremove && premoveSelectedSquare === sq;
@@ -903,7 +959,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
             const isSolvedTarget = solvedCelebration?.targetSquare === sq;
             const showRewardHere = moveRewardPopup?.square === sq;
 
-            const isUserMarked = userMarkedSquares.includes(sq);
+            const userMarkColor = userMarkedSquares[sq];
             const badgePosClass = `${rIdx === 0 ? 'top-0.5' : '-top-1.5'} ${fIdx === 7 ? 'right-0.5' : '-right-1.5'}`;
 
             let bgHex = isLight ? theme.lightHex : theme.darkHex;
@@ -919,9 +975,6 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
             if (isPremoveQueuedSq) {
               bgHex = isLight ? '#F2796B' : '#D95448';
             }
-            if (isUserMarked) {
-              bgHex = isLight ? '#EB786B' : '#D85547';
-            }
 
             return (
               <div
@@ -930,37 +983,86 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
                 tabIndex={0}
                 aria-label={`Ô ${sq}`}
                 data-premove={isPremoveQueuedSq ? 'true' : undefined}
+                data-user-mark={userMarkColor}
                 style={{ backgroundColor: bgHex }}
                 onClick={() => handleSquareClick(sq)}
                 onMouseDown={(e) => {
+                  if (e.button === 0 && rightDragFromRef.current) {
+                    rightDragFromRef.current = null;
+                    setRightDragPreview(null);
+                    return;
+                  }
                   if (e.button === 2) {
-                    if (queuedPremove || premoveSelectedSquare || selectedSquare) {
+                    if (queuedPremove || premoveSelectedSquare) {
+                      setQueuedPremove(null);
+                      setPremoveSelectedSquare(null);
                       rightDragFromRef.current = null;
+                      setRightDragPreview(null);
                       return;
                     }
+                    if (selectedSquare !== null) {
+                      setSelectedSquare(null);
+                    }
+                    const color = resolveRightClickColor(e);
                     rightDragFromRef.current = sq;
+                    rightDragColorRef.current = color;
+                    setRightDragPreview({ from: sq, to: sq, color });
+                  }
+                }}
+                onMouseEnter={(e) => {
+                  if (rightDragFromRef.current) {
+                    const fromSq = rightDragFromRef.current;
+                    const hasMod = e.shiftKey || e.altKey || e.ctrlKey || e.metaKey;
+                    const color = hasMod ? resolveRightClickColor(e) : rightDragColorRef.current;
+                    setRightDragPreview((prev) =>
+                      prev && prev.from === fromSq && prev.to === sq && prev.color === color
+                        ? prev
+                        : { from: fromSq, to: sq, color },
+                    );
                   }
                 }}
                 onMouseUp={(e) => {
                   if (e.button === 2 && rightDragFromRef.current) {
                     const fromSq = rightDragFromRef.current;
+                    const hasMod = e.shiftKey || e.altKey || e.ctrlKey || e.metaKey;
+                    const finalColor = hasMod
+                      ? resolveRightClickColor(e)
+                      : rightDragColorRef.current;
                     rightDragFromRef.current = null;
+                    setRightDragPreview(null);
                     if (fromSq === sq) {
-                      setUserMarkedSquares((prev) =>
-                        prev.includes(sq) ? prev.filter((s) => s !== sq) : [...prev, sq],
-                      );
+                      setUserMarkedSquares((prev) => {
+                        const next = { ...prev };
+                        if (next[sq] === finalColor) {
+                          delete next[sq];
+                        } else {
+                          next[sq] = finalColor;
+                        }
+                        return next;
+                      });
                     } else {
                       setUserArrows((prev) => {
-                        const exists = prev.some((a) => a.from === fromSq && a.to === sq);
-                        if (exists) {
-                          return prev.filter((a) => !(a.from === fromSq && a.to === sq));
+                        const existingIdx = prev.findIndex(
+                          (a) => a.from === fromSq && a.to === sq,
+                        );
+                        if (existingIdx >= 0) {
+                          const existingColor = prev[existingIdx].color ?? 'orange';
+                          if (existingColor === finalColor) {
+                            return prev.filter((_, idx) => idx !== existingIdx);
+                          }
+                          const next = [...prev];
+                          next[existingIdx] = {
+                            ...next[existingIdx],
+                            color: finalColor,
+                          };
+                          return next;
                         }
                         return [
                           ...prev,
                           {
                             from: fromSq,
                             to: sq,
-                            color: 'orange',
+                            color: finalColor,
                             isKnightL: isKnightJumpGeometry(fromSq, sq),
                           },
                         ];
@@ -1011,6 +1113,16 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
                     : 'cursor-default'
                 }`}
               >
+                {userMarkColor && (
+                  <div
+                    className="pointer-events-none absolute inset-0 z-[4]"
+                    style={{
+                      backgroundColor: USER_MARK_HEX[userMarkColor],
+                      opacity: isLight ? 0.64 : 0.7,
+                    }}
+                  />
+                )}
+
                 {isKingChecked && (
                   <div
                     className="pointer-events-none absolute inset-0"
@@ -1056,7 +1168,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
 
                 {fIdx === 0 && (
                   <span
-                    className="chess-board-coord pointer-events-none absolute left-1.5 top-1 select-none"
+                    className="chess-board-coord pointer-events-none absolute left-1.5 top-1 z-[6] select-none"
                     style={{ color: isLight ? theme.darkHex : theme.lightHex }}
                   >
                     {rank}
@@ -1064,7 +1176,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
                 )}
                 {rIdx === 7 && (
                   <span
-                    className="chess-board-coord pointer-events-none absolute bottom-1 right-1.5 select-none"
+                    className="chess-board-coord pointer-events-none absolute bottom-1 right-1.5 z-[6] select-none"
                     style={{ color: isLight ? theme.darkHex : theme.lightHex }}
                   >
                     {file}

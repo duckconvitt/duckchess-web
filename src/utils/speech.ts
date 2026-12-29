@@ -406,9 +406,14 @@ function fallbackBrowserSpeech(
     utterance.pitch = opts.gender === 'male' ? 0.88 : 1.08;
 
     const matchedVoice = selectVietnameseBrowserVoice(opts.gender);
-    if (matchedVoice) {
-      utterance.voice = matchedVoice;
+    if (!matchedVoice) {
+      // Never speak Vietnamese text through an English default OS voice (e.g. Microsoft David)!
+      isAudioLoading = false;
+      setSpeaking(false);
+      flushQueuedSpeechIfAny();
+      return;
     }
+    utterance.voice = matchedVoice;
 
     const utteranceWatchdog = setTimeout(() => {
       if (requestId === activeRequestId) {

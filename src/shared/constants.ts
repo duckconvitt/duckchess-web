@@ -7,6 +7,8 @@ import type {
   EloAnchorId,
   EloPillar,
   EloTier,
+  GmLegendId,
+  GmLegendPreset,
   MoveQuality,
   SparringTimeControlId,
   SparringTimeControlSpec,
@@ -57,6 +59,7 @@ export const STORAGE_KEYS = {
 export interface BoardThemeSpec {
   id: BoardThemeId;
   labelVi: string;
+  shortVi: string;
   lightHex: string;
   darkHex: string;
   lastLightHex: string;
@@ -68,6 +71,7 @@ export const BOARD_THEMES: Record<BoardThemeId, BoardThemeSpec> = {
   chesscom: {
     id: 'chesscom',
     labelVi: 'Chess.com Xanh',
+    shortVi: 'Xanh',
     lightHex: '#EEEED2',
     darkHex: '#769656',
     lastLightHex: '#F5F682',
@@ -77,6 +81,7 @@ export const BOARD_THEMES: Record<BoardThemeId, BoardThemeSpec> = {
   lichess: {
     id: 'lichess',
     labelVi: 'Lichess Gỗ',
+    shortVi: 'Gỗ',
     lightHex: '#F0D9B5',
     darkHex: '#B58863',
     lastLightHex: '#CDD26A',
@@ -86,11 +91,42 @@ export const BOARD_THEMES: Record<BoardThemeId, BoardThemeSpec> = {
   ice: {
     id: 'ice',
     labelVi: 'Băng Xanh',
+    shortVi: 'Băng',
     lightHex: '#DEE3E6',
     darkHex: '#8CA2AD',
     lastLightHex: '#D2E39B',
     lastDarkHex: '#9BB874',
     selectedHex: '#7FA650',
+  },
+  walnut: {
+    id: 'walnut',
+    labelVi: 'Gỗ Óc Chó Cổ Điển',
+    shortVi: 'Óc Chó',
+    lightHex: '#EAD6B8',
+    darkHex: '#8B5A2B',
+    lastLightHex: '#E5D36B',
+    lastDarkHex: '#B28F2E',
+    selectedHex: '#C2A633',
+  },
+  ocean: {
+    id: 'ocean',
+    labelVi: 'Đại Dương Giải Đấu',
+    shortVi: 'Biển',
+    lightHex: '#E4EFF7',
+    darkHex: '#4B7399',
+    lastLightHex: '#CBE896',
+    lastDarkHex: '#6F9F63',
+    selectedHex: '#5FA8D3',
+  },
+  contrast: {
+    id: 'contrast',
+    labelVi: 'Tương Phản Cao (Dễ Nhìn)',
+    shortVi: 'Rõ Nét',
+    lightHex: '#FAF7F0',
+    darkHex: '#525B66',
+    lastLightHex: '#F7EA7E',
+    lastDarkHex: '#969F3E',
+    selectedHex: '#81B64C',
   },
 };
 
@@ -160,6 +196,99 @@ export const BOT_PERSONALITIES: Record<BotPersonalityId, BotPersonalitySpec> = {
     checkBanterVi: 'Bất ngờ chưa? Đòn chiếu này đã nằm trong tính toán từ hai nhịp trước!',
     captureBanterVi: 'Ồ, cảm ơn món quà chiến thuật này nhé!',
     endgameBanterVi: 'Cờ tàn vẫn đầy rẫy bẫy chĩa đôi và phong cấp bất ngờ, đừng lơ là!',
+  },
+};
+
+export const GM_BOT_PRESETS: Record<GmLegendId, GmLegendPreset> = {
+  magnus: {
+    id: 'magnus',
+    nameVi: 'Boss Magnus',
+    shortNameVi: 'Magnus',
+    titleVi: 'Bậc Thầy Tàn Cuộc & Ép Vị Trí',
+    elo: 2850,
+    basePersonality: 'coach',
+    accentHex: '#F5C563',
+    styleSummaryVi: 'Độ chính xác máy tính, khai thác từng ưu thế nhỏ và siết tàn cuộc lạnh lùng.',
+    selectionNoticeVi:
+      'Bạn đang khiêu chiến {{#D97706|Boss Magnus (2850 Elo)}} — bậc thầy chuyển hóa ưu thế nhỏ và tàn cuộc chuẩn xác tới từng ô cờ!',
+    preferredWhiteOpeningsUci: [
+      ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5'],
+      ['d2d4', 'g8f6', 'c2c4', 'e7e6', 'g2g3'],
+      ['c2c4', 'e7e5', 'b1c3', 'g8f6', 'g1f3'],
+    ],
+    preferredBlackRepliesByFirstMove: {
+      e2e4: ['c7c5', 'e7e5'],
+      d2d4: ['g8f6', 'd7d5'],
+      c2c4: ['e7e5', 'g8f6'],
+      g1f3: ['g8f6', 'd7d5'],
+    },
+  },
+  hikaru: {
+    id: 'hikaru',
+    nameVi: 'Boss Hikaru',
+    shortNameVi: 'Hikaru',
+    titleVi: 'Vua Tốc Độ & Phản Công Thực Chiến',
+    elo: 2800,
+    basePersonality: 'tricky',
+    accentHex: '#A855F7',
+    styleSummaryVi: 'Tính toán biến phức tạp cực nhanh, phòng thủ lì lợm và phản đòn sắc lẹm.',
+    selectionNoticeVi:
+      'Bạn đang khiêu chiến {{#8B2CF5|Boss Hikaru (2800 Elo)}} — lối đánh tốc độ biến ảo, luôn tạo thế cờ rối rắm để phản công chí mạng!',
+    preferredWhiteOpeningsUci: [
+      ['g1f3', 'd7d5', 'g2g3'],
+      ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4'],
+      ['b2b3', 'e7e5', 'c1b2'],
+    ],
+    preferredBlackRepliesByFirstMove: {
+      e2e4: ['c7c5', 'g7g6'],
+      d2d4: ['g8f6', 'g7g6'],
+      c2c4: ['g8f6', 'e7e5'],
+      g1f3: ['g7g6', 'c7c5'],
+    },
+  },
+  tal: {
+    id: 'tal',
+    nameVi: 'Boss Mikhail Tal',
+    shortNameVi: 'M. Tal',
+    titleVi: 'Phù Thủy Riga — Bão Thí Quân',
+    elo: 2700,
+    basePersonality: 'aggressive',
+    accentHex: '#EF4444',
+    styleSummaryVi: 'Sẵn sàng thí quân mở toang cột dọc, dồn toàn lực công phá thành Vua đối thủ.',
+    selectionNoticeVi:
+      'Bạn đang khiêu chiến {{#DC2626|Boss Mikhail Tal (2700 Elo)}} — phù thủy thí quân táo bạo, luôn kéo bạn vào khu rừng chiến thuật rực lửa!',
+    preferredWhiteOpeningsUci: [
+      ['e2e4', 'c7c5', 'g1f3', 'd7d6', 'd2d4'],
+      ['e2e4', 'e7e5', 'f2f4'],
+    ],
+    preferredBlackRepliesByFirstMove: {
+      e2e4: ['c7c5'],
+      d2d4: ['g8f6', 'c7c5'],
+      c2c4: ['c7c5', 'g8f6'],
+      g1f3: ['c7c5'],
+    },
+  },
+  karpov: {
+    id: 'karpov',
+    nameVi: 'Boss Karpov',
+    shortNameVi: 'Karpov',
+    titleVi: 'Mãng Xà Siết Chặt Không Gian',
+    elo: 2750,
+    basePersonality: 'solid',
+    accentHex: '#3B82F6',
+    styleSummaryVi: 'Triệt tiêu mọi ý đồ phản công của đối phương từ trong trứng nước bằng thế trận thép.',
+    selectionNoticeVi:
+      'Bạn đang khiêu chiến {{#1D6FE8|Boss Karpov (2750 Elo)}} — pháo đài kiểm soát không gian nghẹt thở, bóp nghẹt mọi cơ hội phản kích!',
+    preferredWhiteOpeningsUci: [
+      ['d2d4', 'g8f6', 'c2c4', 'e7e6', 'b1c3'],
+      ['e2e4', 'c7c6', 'd2d4', 'd7d5'],
+    ],
+    preferredBlackRepliesByFirstMove: {
+      e2e4: ['c7c6', 'e7e5'],
+      d2d4: ['e7e6', 'g8f6'],
+      c2c4: ['e7e6'],
+      g1f3: ['e7e6', 'd7d5'],
+    },
   },
 };
 

@@ -1,5 +1,6 @@
 import { Chess, type Move, type PieceSymbol } from 'chess.js';
-import type { BotPersonalityId } from '@/shared/types';
+import { GM_BOT_PRESETS } from '@/shared/constants';
+import type { BotPersonalityId, GmLegendId } from '@/shared/types';
 import { moveToUci, PIECE_VALUE_CP } from '../chess/boardUtils';
 
 // Piece-square tables from White's perspective (rank 8 at index 0 -> rank 1 at index 7)
@@ -191,6 +192,135 @@ export function isBookMove(fen: string, uci: string): boolean {
   const cleanUci = uci.trim().toLowerCase();
   const moves = COMPILED_OPENING_BOOK.get(normalizeFenKey(fen));
   return moves ? moves.has(cleanUci) : false;
+}
+
+const COMPILED_GM_OPENING_BOOK: Map<GmLegendId, Map<string, string[]>> = (() => {
+  const byGm = new Map<GmLegendId, Map<string, string[]>>();
+
+  for (const gmId of Object.keys(GM_BOT_PRESETS) as GmLegendId[]) {
+    const preset = GM_BOT_PRESETS[gmId];
+    const posMap = new Map<string, string[]>();
+    const addMove = (key: string, uci: string) => {
+      const clean = uci.trim().toLowerCase();
+      let list = posMap.get(key);
+      if (!list) {
+        list = [];
+        posMap.set(key, list);
+      }
+      if (!list.includes(clean)) {
+        list.push(clean);
+      }
+    };
+
+    // 1. Compile 1st Black replies against White's opening move
+    for (const [whiteFirstUci, blackReplies] of Object.entries(
+      preset.preferredBlackRepliesByFirstMove,
+    )) {
+      const board = new Chess();
+      let firstOk = false;
+      try {
+        firstOk = Boolean(
+          board.move({
+            from: whiteFirstUci.slice(0, 2),
+            to: whiteFirstUci.slice(2, 4),
+          }),
+        );
+      } catch {
+        firstOk = false;
+      }
+      if (!firstOk) continue;
+
+      const key = normalizeFenKey(board.fen());
+      for (const replyUci of blackReplies) {
+        try {
+          const replyMoved = board.move({
+            from: replyUci.slice(0, 2),
+            to: replyUci.slice(2, 4),
+          });
+          if (replyMoved) {
+            board.undo();
+            addMove(key, replyUci);
+          }
+        } catch {
+          // Ignore invalid UCI
+        }
+      }
+    }
+
+    // 2. Compile GM White opening prefixes (up to first 6 plies) + matching Black 2nd/3rd continuations
+    for (const line of preset.preferredWhiteOpeningsUci) {
+      const board = new Chess();
+      const blackReplyMatchesGm =
+        line.length >= 2 &&
+        Boolean(preset.preferredBlackRepliesByFirstMove[line[0]]?.includes(line[1]));
+
+      for (let ply = 0; ply < Math.min(line.length, 6); ply += 1) {
+        const uci = line[ply];
+        const key = normalizeFenKey(board.fen());
+        let moved: Move | null = null;
+        try {
+          moved = board.move({
+            from: uci.slice(0, 2),
+            to: uci.slice(2, 4),
+          });
+        } catch {
+          break;
+        }
+        if (!moved) break;
+
+        if (ply % 2 === 0 || (ply >= 3 && blackReplyMatchesGm)) {
+          addMove(key, uci);
+        }
+      }
+    }
+
+    byGm.set(gmId, posMap);
+  }
+
+  return byGm;
+})();
+
+/**
+ * Selects a GM Legend signature opening move when within the first 6 plies (`fullmove <= 3`)
+ * of standard chess, matching `preferredWhiteOpeningsUci` or `preferredBlackRepliesByFirstMove`.
+ */
+export function pickGmSignatureOpeningMove(
+  fen: string,
+  gmId?: GmLegendId | null,
+): EngineCandidate | null {
+  if (!gmId || !GM_BOT_PRESETS[gmId]) return null;
+  let chess: Chess;
+  try {
+    chess = new Chess(fen);
+  } catch {
+    return null;
+  }
+
+  const fullmove = Number(fen.trim().split(/\s+/)[5] ?? '1') || 1;
+  const sideToMove = chess.turn();
+  const estimatedPlies = (fullmove - 1) * 2 + (sideToMove === 'b' ? 1 : 0);
+  if (chess.history().length > 6 || fullmove > 3 || estimatedPlies > 6) {
+    return null;
+  }
+
+  const preferredUcis = COMPILED_GM_OPENING_BOOK.get(gmId)?.get(normalizeFenKey(fen));
+  if (!preferredUcis || preferredUcis.length === 0) return null;
+
+  const legalByUci = new Map<string, Move>();
+  for (const m of chess.moves({ verbose: true })) {
+    legalByUci.set(moveToUci(m), m);
+  }
+  const matchedMoves = preferredUcis
+    .map((u) => legalByUci.get(u))
+    .filter((m): m is Move => Boolean(m));
+  if (matchedMoves.length === 0) return null;
+
+  const chosen = matchedMoves[Math.floor(Math.random() * matchedMoves.length)];
+  return {
+    uci: moveToUci(chosen),
+    san: chosen.san,
+    scoreWhiteCp: evaluateBoardWhiteCp(chess),
+  };
 }
 
 const PASSED_PAWN_BONUS_WHITE_ROW = [0, 95, 58, 34, 20, 10, 5, 0];
@@ -724,7 +854,13 @@ export function chooseBotMove(
   fen: string,
   targetElo: number,
   personality: BotPersonalityId = 'coach',
+  gmId?: GmLegendId | null,
 ): EngineCandidate | null {
+  if (gmId) {
+    const gmMove = pickGmSignatureOpeningMove(fen, gmId);
+    if (gmMove) return gmMove;
+  }
+
   const chess = new Chess(fen);
   const sideToMove = chess.turn();
   const bookSet = COMPILED_OPENING_BOOK.get(normalizeFenKey(fen));

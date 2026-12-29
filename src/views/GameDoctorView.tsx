@@ -46,6 +46,7 @@ import {
   type UserHistoryPageSession,
 } from '@/core/chesscom/chessComService';
 import { analyzeGamePgnOffThread } from '@/core/engine/engineClient';
+import { evaluatePositionBalancedCp } from '@/core/engine/localEngine';
 import { winPctFromCp } from '@/core/engine/seeAndWinProb';
 import {
   matchKnownPlayerSide,
@@ -240,13 +241,59 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
   const [copiedTag, setCopiedTag] = useState<'fen' | 'pgn' | null>(null);
   const [showExplainCard, setShowExplainCard] = useState<boolean>(false);
   const [showBestPreview, setShowBestPreview] = useState<boolean>(false);
+  const [sandboxMode, setSandboxMode] = useState<boolean>(false);
+  const [sandboxFen, setSandboxFen] = useState<string | null>(null);
+  const [sandboxLastUci, setSandboxLastUci] = useState<string | null>(null);
+  const [sandboxMovesSan, setSandboxMovesSan] = useState<string[]>([]);
+  const [sandboxEvalWhiteCp, setSandboxEvalWhiteCp] = useState<number | null>(null);
+  const [isDesktopLg, setIsDesktopLg] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 1024px)').matches
+      : true,
+  );
   const [importExpanded, setImportExpanded] = useState(true);
   const analysisRunIdRef = useRef(0);
   const handledExternalReqIdRef = useRef<number | null>(null);
   const lastSavedReviewKeyRef = useRef<string | null>(null);
   const moveBtnRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+  const moveListContainerRef = useRef<HTMLDivElement | null>(null);
+  const lowerStackRef = useRef<HTMLDivElement | null>(null);
+  const manualSpeakTimerRef = useRef<number | null>(null);
 
-  useEffect(() => () => stopSpeech(), []);
+  const clearPendingManualSpeech = useCallback(() => {
+    if (manualSpeakTimerRef.current !== null) {
+      window.clearTimeout(manualSpeakTimerRef.current);
+      manualSpeakTimerRef.current = null;
+    }
+  }, []);
+
+  const resetSandboxVariation = useCallback(() => {
+    setSandboxMode(false);
+    setSandboxFen(null);
+    setSandboxLastUci(null);
+    setSandboxMovesSan([]);
+    setSandboxEvalWhiteCp(null);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktopLg(e.matches);
+    setIsDesktopLg(mql.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (manualSpeakTimerRef.current !== null) {
+        window.clearTimeout(manualSpeakTimerRef.current);
+        manualSpeakTimerRef.current = null;
+      }
+      stopSpeech();
+    },
+    [],
+  );
 
   const getKnownUserCandidates = useCallback(
     (extraHandle?: string | null): string[] => {
@@ -295,9 +342,11 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
     (
       idx: number,
       rep: GameReviewReport | null = report,
-      options?: { fromAutoPlay?: boolean; sideOverride?: 'w' | 'b' },
+      options?: { fromAutoPlay?: boolean; manual?: boolean; sideOverride?: 'w' | 'b' },
     ) => {
       const fromAuto = Boolean(options?.fromAutoPlay);
+      const isManual = options?.manual ?? !fromAuto;
+      clearPendingManualSpeech();
       if (!fromAuto) {
         setIsAutoPlaying(false);
       }
@@ -308,6 +357,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
       setClinicShowRefutation(false);
       setShowExplainCard(false);
       setShowBestPreview(false);
+      resetSandboxVariation();
 
       if (!rep || rep.moves.length === 0) {
         stopSpeech();
@@ -335,7 +385,6 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
           rep.blackName,
         );
 
-        // Pre-warm the upcoming 2 moves so repeated > clicks start speaking in <20ms
         const upcomingTexts: string[] = [];
         for (let step = 1; step <= 2; step += 1) {
           const nextMv = rep.moves[clampedIdx + step];
@@ -345,32 +394,53 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
             );
           }
         }
-        if (upcomingTexts.length > 0) {
-          prefetchVietnameseTts(upcomingTexts, {
-            gender: voiceGender,
-            rate: voiceRate,
-            muted: voiceMuted,
-          });
-        }
 
-        if (!fromAuto) {
-          // Manual step (>, <, >|, clicking move list): ALWAYS interrupt old voice & speak current move!
-          if (speech) {
-            speakMove(speech, false);
-          } else {
-            stopSpeech();
+        if (isManual) {
+          // Immediately halt previous utterance at 0ms, then debounce TTS + prefetch by 180ms
+          // so rapid '>' scrubbing never floods /api/tts with intermediate moves.
+          stopSpeech();
+          manualSpeakTimerRef.current = window.setTimeout(() => {
+            manualSpeakTimerRef.current = null;
+            if (upcomingTexts.length > 0) {
+              prefetchVietnameseTts(upcomingTexts, {
+                gender: voiceGender,
+                rate: voiceRate,
+                muted: voiceMuted,
+              });
+            }
+            if (speech) {
+              speakMove(speech, false);
+            }
+          }, 180);
+        } else {
+          if (upcomingTexts.length > 0) {
+            prefetchVietnameseTts(upcomingTexts, {
+              gender: voiceGender,
+              rate: voiceRate,
+              muted: voiceMuted,
+            });
           }
-        } else if (shouldAutoPlaySpeakMove(mv)) {
-          // Auto-play (▶): speak notable moves cleanly; auto-play timer waits until speech completes
-          speakMove(speech, false);
+          if (shouldAutoPlaySpeakMove(mv)) {
+            speakMove(speech, false);
+          }
         }
       }
     },
-    [playerSide, report, speakMove, voiceGender, voiceMuted, voiceRate],
+    [
+      clearPendingManualSpeech,
+      playerSide,
+      report,
+      resetSandboxVariation,
+      speakMove,
+      voiceGender,
+      voiceMuted,
+      voiceRate,
+    ],
   );
 
   const toggleAutoPlay = useCallback(() => {
     if (!report || report.moves.length === 0) return;
+    clearPendingManualSpeech();
     if (isAutoPlaying) {
       setIsAutoPlaying(false);
       stopSpeech();
@@ -378,11 +448,19 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
     }
     setPracticeRetryFen(null);
     setRetryFeedback(null);
+    resetSandboxVariation();
     if (selectedPlyIndex >= report.moves.length - 1) {
       selectPly(0, report, { fromAutoPlay: true });
     }
     setIsAutoPlaying(true);
-  }, [isAutoPlaying, report, selectPly, selectedPlyIndex]);
+  }, [
+    clearPendingManualSpeech,
+    isAutoPlaying,
+    report,
+    resetSandboxVariation,
+    selectPly,
+    selectedPlyIndex,
+  ]);
 
   // Auto-Play stepping interval: waits for active Coach speech to finish before stepping to next move
   useEffect(() => {
@@ -408,12 +486,35 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
     return () => window.clearTimeout(timer);
   }, [coachIsSpeaking, isAutoPlaying, report, selectPly, selectedPlyIndex, status]);
 
-  // Auto-scroll active move button into view inside the move list container
+  // Auto-scroll active move button ONLY inside moveListContainerRef (NEVER scroll window!)
   useEffect(() => {
-    if (selectedPlyIndex < 0) return;
+    const container = moveListContainerRef.current;
+    if (selectedPlyIndex < 0) {
+      if (container) container.scrollTop = 0;
+      return;
+    }
     const btn = moveBtnRefs.current[selectedPlyIndex];
-    if (btn && typeof btn.scrollIntoView === 'function') {
-      btn.scrollIntoView({ block: 'nearest' });
+    if (!btn) return;
+    if (container && container.scrollHeight > container.clientHeight) {
+      const containerRect = container.getBoundingClientRect();
+      const btnRect = btn.getBoundingClientRect();
+      const btnTopInContainer = btnRect.top - containerRect.top + container.scrollTop;
+      container.scrollTop = Math.max(
+        0,
+        btnTopInContainer - container.clientHeight / 2 + btn.offsetHeight / 2,
+      );
+    } else if (
+      lowerStackRef.current &&
+      lowerStackRef.current.scrollHeight > lowerStackRef.current.clientHeight
+    ) {
+      const outer = lowerStackRef.current;
+      const outerRect = outer.getBoundingClientRect();
+      const btnRect = btn.getBoundingClientRect();
+      const btnTopInOuter = btnRect.top - outerRect.top + outer.scrollTop;
+      outer.scrollTop = Math.max(
+        0,
+        btnTopInOuter - outer.clientHeight / 2 + btn.offsetHeight / 2,
+      );
     }
   }, [selectedPlyIndex]);
 
@@ -436,7 +537,10 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
     const runId = analysisRunIdRef.current;
 
     const initialSide: 'w' | 'b' = perspectiveSide ?? detectRawPgnPerspective(pgnText);
+    clearPendingManualSpeech();
+    stopSpeech();
     setIsAutoPlaying(false);
+    resetSandboxVariation();
     applyPlayerPerspective(initialSide);
     setStatus('loading');
     setErrorMsg(null);
@@ -469,6 +573,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
       setClinicCompleted(false);
       setPracticeRetryFen(null);
       setRetrySolved(false);
+      resetSandboxVariation();
       setReport(res);
       applyPlayerPerspective(resolvedSide);
       const startIdx = res.moves.length > 0 ? 0 : -1;
@@ -616,8 +721,10 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
     analysisRunIdRef.current += 1;
     const importToken = analysisRunIdRef.current;
 
+    clearPendingManualSpeech();
     stopSpeech();
     setIsAutoPlaying(false);
+    resetSandboxVariation();
     setStatus('loading');
     setErrorMsg(null);
     setProgress({ done: 0, total: 0 });
@@ -688,22 +795,22 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
       if (e.key === 'Home') {
         e.preventDefault();
         if (selectedPlyIndex > -1) {
-          selectPly(-1);
+          selectPly(-1, report, { manual: true });
         }
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         if (selectedPlyIndex > -1) {
-          selectPly(selectedPlyIndex - 1);
+          selectPly(selectedPlyIndex - 1, report, { manual: true });
         }
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         if (selectedPlyIndex < report.moves.length - 1) {
-          selectPly(selectedPlyIndex + 1);
+          selectPly(selectedPlyIndex + 1, report, { manual: true });
         }
       } else if (e.key === 'End') {
         e.preventDefault();
         if (selectedPlyIndex < report.moves.length - 1) {
-          selectPly(report.moves.length - 1);
+          selectPly(report.moves.length - 1, report, { manual: true });
         }
       } else if (e.key === ' ' || e.code === 'Space') {
         if (target && target.closest('button, a, input, textarea, select, [role="button"]')) {
@@ -727,17 +834,20 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
 
   const displayFen =
     practiceRetryFen ??
+    sandboxFen ??
     (showBestPreview && activeMove
       ? activeMove.fenBefore
       : activeMove
         ? activeMove.fenAfter
         : initialBoardFen);
   const displayEvalCp =
-    showBestPreview && activeMove
-      ? activeMove.evalBeforeCp
-      : activeMove
-        ? activeMove.evalAfterCp
-        : initialEvalCp;
+    sandboxFen !== null && sandboxEvalWhiteCp !== null
+      ? sandboxEvalWhiteCp
+      : showBestPreview && activeMove
+        ? activeMove.evalBeforeCp
+        : activeMove
+          ? activeMove.evalAfterCp
+          : initialEvalCp;
 
   const activeVisualAnnotations = useMemo(() => {
     if (!activeMove) return null;
@@ -760,6 +870,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
   }, [activeMove]);
 
   const activeBoardArrows = useMemo<BoardArrowAnnotation[]>(() => {
+    if (sandboxFen !== null) return [];
     if (!activeMove) return [];
     if (practiceRetryFen) {
       const clinicArrows: BoardArrowAnnotation[] = [];
@@ -840,6 +951,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
     clinicHintLevel,
     clinicShowRefutation,
     practiceRetryFen,
+    sandboxFen,
     showBestPreview,
   ]);
 
@@ -889,10 +1001,10 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
 
   const boardHighlightedSquares = useMemo(() => {
     if (hoveredSquare) return [hoveredSquare];
-    if (practiceRetryFen || !activeMove) return [];
+    if (sandboxFen !== null || practiceRetryFen || !activeMove) return [];
     const destSquare = activeMove.uci.slice(2, 4);
     return activeMove.highlightSquares.filter((sq) => sq !== destSquare);
-  }, [activeMove, hoveredSquare, practiceRetryFen]);
+  }, [activeMove, hoveredSquare, practiceRetryFen, sandboxFen]);
 
   const coachSpeechText = useMemo(() => {
     if (!report) return '';
@@ -939,7 +1051,9 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
       const targetIdx = clinicMistakeIndices[clamped];
       const mv = report.moves[targetIdx];
       if (!mv) return;
+      clearPendingManualSpeech();
       setIsAutoPlaying(false);
+      resetSandboxVariation();
       setClinicActive(true);
       setClinicCompleted(false);
       setClinicCursor(clamped);
@@ -954,7 +1068,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
       setRetryFeedback(intro);
       speakMove(intro, false);
     },
-    [clinicMistakeIndices, report, speakMove],
+    [clearPendingManualSpeech, clinicMistakeIndices, report, resetSandboxVariation, speakMove],
   );
 
   const exitMistakeClinic = useCallback(() => {
@@ -989,6 +1103,58 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
         : `Chưa phải nước mạnh nhất (${activeMove.bestMoveSan}). Hãy thử tìm lại nhé!`;
       setRetryFeedback(msg);
       speakMove(msg);
+    }
+  };
+
+  const toggleSandboxExplore = useCallback(() => {
+    clearPendingManualSpeech();
+    if (sandboxMode || sandboxMovesSan.length > 0) {
+      resetSandboxVariation();
+      return;
+    }
+    setIsAutoPlaying(false);
+    stopSpeech();
+    setPracticeRetryFen(null);
+    setRetryFeedback(null);
+    setRetrySolved(false);
+    setShowBestPreview(false);
+    setShowExplainCard(false);
+    setSandboxMode(true);
+  }, [clearPendingManualSpeech, resetSandboxVariation, sandboxMode, sandboxMovesSan.length]);
+
+  const handleBoardAttemptMove = (from: Square, to: Square, promotion?: PieceSymbol) => {
+    if (practiceRetryFen) {
+      handleRetryAttemptMove(from, to, promotion);
+      return;
+    }
+    if (status !== 'success' || !report) return;
+    try {
+      const nextChess = new Chess(displayFen);
+      const movingPiece = nextChess.get(from);
+      const isPawnPromo =
+        movingPiece?.type === 'p' &&
+        ((movingPiece.color === 'w' && to[1] === '8') ||
+          (movingPiece.color === 'b' && to[1] === '1'));
+      const moved = nextChess.move({
+        from,
+        to,
+        ...(isPawnPromo || promotion ? { promotion: promotion ?? 'q' } : {}),
+      });
+      if (!moved) return;
+      clearPendingManualSpeech();
+      setIsAutoPlaying(false);
+      stopSpeech();
+      setShowBestPreview(false);
+      setShowExplainCard(false);
+      const nextFen = nextChess.fen();
+      const uci = `${moved.from}${moved.to}${moved.promotion ?? ''}`;
+      setSandboxMode(true);
+      setSandboxFen(nextFen);
+      setSandboxLastUci(uci);
+      setSandboxMovesSan((prev) => [...prev, moved.san]);
+      setSandboxEvalWhiteCp(evaluatePositionBalancedCp(nextFen));
+    } catch {
+      // Ignore illegal move attempts
     }
   };
 
@@ -1107,7 +1273,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
       const idx = (baseIdx + offset) % total;
       const m = report.moves[idx];
       if (m.quality === quality && (!preferredSide || m.side === preferredSide)) {
-        selectPly(idx);
+        selectPly(idx, report, { manual: true });
         return;
       }
     }
@@ -1650,22 +1816,260 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
               <InteractiveBoard
                 fen={displayFen}
                 orientation={boardOrientation}
-                interactive={Boolean(practiceRetryFen) && !retrySolved}
+                interactive={Boolean(
+                  practiceRetryFen ? !retrySolved : status === 'success' && report,
+                )}
                 lastMoveUci={
-                  practiceRetryFen || showBestPreview || !activeMove ? null : activeMove.uci
+                  practiceRetryFen
+                    ? null
+                    : sandboxFen
+                      ? sandboxLastUci
+                      : showBestPreview || !activeMove
+                        ? null
+                        : activeMove.uci
                 }
                 arrows={activeBoardArrows}
                 hintPieceSquare={clinicHintPieceSquare}
                 moveQualityBadge={
-                  practiceRetryFen || showBestPreview || !activeMove ? null : activeBoardBadge
+                  practiceRetryFen || sandboxFen || showBestPreview || !activeMove
+                    ? null
+                    : activeBoardBadge
                 }
                 highlightedSquares={boardHighlightedSquares}
-                onAttemptMove={handleRetryAttemptMove}
+                onAttemptMove={handleBoardAttemptMove}
                 useViewportSizing
               />
             </div>
 
             {renderPlayerBar('bottom')}
+
+            {/* Mobile Under-Board Transport & Quick Action Bar (lg:hidden) */}
+            <div
+              data-testid="mobile-underboard-transport"
+              className="lg:hidden w-full rounded-xl border border-[#3B3936] bg-[#21201D] p-2.5 shadow-lg space-y-2"
+            >
+              {/* Compact 1-Line Current Move Verdict Header */}
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[#302E2B] bg-[#1A1917] px-2.5 py-1.5">
+                {activeMove ? (
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <MoveQualityIcon quality={activeMove.quality} size={16} />
+                    <span className="shrink-0 font-mono text-xs font-extrabold text-white">
+                      {activeMove.moveNumber}
+                      {activeMove.side === 'w' ? '.' : '...'}{' '}
+                      <SanMoveWithFigurine san={activeMove.san} side={activeMove.side} />
+                    </span>
+                    <span
+                      className="truncate text-[11px] font-bold"
+                      style={{ color: MOVE_QUALITY_META[activeMove.quality].colorHex }}
+                    >
+                      · {MOVE_QUALITY_META[activeMove.quality].labelVi}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <GameIcon name="sparkles" className="h-3.5 w-3.5 shrink-0 text-[#F5C563]" />
+                    <span className="truncate text-xs font-bold text-[#EBEBEB]">
+                      Đầu ván · Trắng {report.whiteAccuracy}% — Đen {report.blackAccuracy}%
+                    </span>
+                  </div>
+                )}
+
+                <span
+                  className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-extrabold ${
+                    displayEvalCp >= 0
+                      ? 'bg-[#F4F3EF] text-[#262421]'
+                      : 'border border-[#52504C] bg-[#141311] text-[#F3F2EE]'
+                  }`}
+                >
+                  {formatEvalPillText(
+                    displayEvalCp,
+                    sandboxFen !== null ? null : activeMove?.mateIn,
+                  )}
+                </span>
+              </div>
+
+              {!isDesktopLg && sandboxMovesSan.length > 0 && (
+                <div
+                  data-testid="sandbox-variation-banner"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#26C2A3]/60 bg-gradient-to-r from-[#132E29] to-[#2B2415] px-2.5 py-1.5 text-xs"
+                >
+                  <span className="min-w-0 flex-1 truncate font-mono font-bold text-[#A5FBF6]">
+                    Đang đi thử: {sandboxMovesSan.join(' ')}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="reset-sandbox-btn"
+                    onClick={resetSandboxVariation}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#F5C563]/65 bg-[#F5C563]/20 px-2 py-1 text-[11px] font-extrabold text-[#FFE29A] transition hover:bg-[#F5C563]/30 hover:text-white"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>Quay lại ván gốc</span>
+                  </button>
+                </div>
+              )}
+
+              {!isDesktopLg && sandboxMode && sandboxMovesSan.length === 0 && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-[#26C2A3]/45 bg-[#132E29]/80 px-2.5 py-1.5 text-[11px] font-semibold text-[#A5FBF6]">
+                  <span>Chế độ đi thử 2 bên: Kéo hoặc chạm quân tới lượt trên bàn cờ!</span>
+                  <button
+                    type="button"
+                    onClick={resetSandboxVariation}
+                    className="shrink-0 font-bold text-[#FFE29A] underline"
+                  >
+                    Tắt
+                  </button>
+                </div>
+              )}
+
+              {/* 5 Thumb-Friendly Transport Buttons (min 40px touch height) */}
+              <div className="grid grid-cols-5 gap-1.5">
+                <button
+                  type="button"
+                  disabled={selectedPlyIndex <= -1}
+                  onClick={() => selectPly(-1, report, { manual: true })}
+                  aria-label="Về đầu ván"
+                  className="flex min-h-[42px] items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition active:bg-[#3C3A37] disabled:pointer-events-none disabled:opacity-40"
+                >
+                  <ChevronFirst className="h-5 w-5" strokeWidth={2.4} />
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedPlyIndex <= -1}
+                  onClick={() => selectPly(selectedPlyIndex - 1, report, { manual: true })}
+                  aria-label="Nước trước"
+                  className="flex min-h-[42px] items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition active:bg-[#3C3A37] disabled:pointer-events-none disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-5 w-5" strokeWidth={2.5} />
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleAutoPlay}
+                  aria-label={isAutoPlaying ? 'Tạm dừng tự chạy' : 'Tự động phát ván đấu'}
+                  className={`flex min-h-[42px] items-center justify-center rounded-lg transition ${
+                    isAutoPlaying
+                      ? 'bg-[#81B64C] text-white shadow-[0_0_12px_rgba(129,182,76,0.45)]'
+                      : 'bg-[#302E2B] text-[#D2D0CC] active:bg-[#3C3A37]'
+                  }`}
+                >
+                  {isAutoPlaying ? (
+                    <Pause className="h-4 w-4 fill-current" />
+                  ) : (
+                    <Play className="h-4 w-4 fill-current" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedPlyIndex >= report.moves.length - 1}
+                  onClick={() => selectPly(selectedPlyIndex + 1, report, { manual: true })}
+                  aria-label="Nước tiếp theo"
+                  className="flex min-h-[42px] items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition active:bg-[#3C3A37] disabled:pointer-events-none disabled:opacity-40"
+                >
+                  <ChevronRight className="h-5 w-5" strokeWidth={2.5} />
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedPlyIndex >= report.moves.length - 1}
+                  onClick={() => selectPly(report.moves.length - 1, report, { manual: true })}
+                  aria-label="Tới nước cuối"
+                  className="flex min-h-[42px] items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition active:bg-[#3C3A37] disabled:pointer-events-none disabled:opacity-40"
+                >
+                  <ChevronLast className="h-5 w-5" strokeWidth={2.4} />
+                </button>
+              </div>
+
+              {/* Quick Toggle Pills: Đi thử 2 bên · Tốt nhất · Sửa sai */}
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  data-testid={
+                    isDesktopLg ? 'toggle-sandbox-explore-mobile' : 'toggle-sandbox-explore'
+                  }
+                  onClick={toggleSandboxExplore}
+                  className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-extrabold transition ${
+                    sandboxMode || sandboxMovesSan.length > 0
+                      ? 'border-[#26C2A3] bg-[#26C2A3]/20 text-[#A5FBF6]'
+                      : 'border-[#3B3936] bg-[#302E2B] text-[#E5E4E2]'
+                  }`}
+                >
+                  <GameIcon name="compass" className="h-3.5 w-3.5 shrink-0 text-[#26C2A3]" />
+                  <span className="truncate">Đi thử 2 bên</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!activeMove}
+                  onClick={() => {
+                    if (!activeMove) return;
+                    const next = !showBestPreview;
+                    resetSandboxVariation();
+                    setPracticeRetryFen(null);
+                    setShowBestPreview(next);
+                    if (next) {
+                      const msg =
+                        activeMove.uci === activeMove.bestMoveUci
+                          ? `${activeMove.san} chính là nước đi tốt nhất ở thế cờ này.`
+                          : `Ở thế cờ trước đó, nước tốt nhất là ${activeMove.bestMoveSan}.`;
+                      speakMove(msg, false);
+                    }
+                  }}
+                  className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-extrabold transition disabled:opacity-40 ${
+                    showBestPreview
+                      ? 'border-[#81B64C] bg-[#81B64C]/25 text-[#c7ee9e]'
+                      : 'border-[#3B3936] bg-[#302E2B] text-[#E5E4E2]'
+                  }`}
+                >
+                  <MoveQualityIcon quality="best" size={14} />
+                  <span className="truncate">Tốt nhất</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={
+                    !(
+                      activeMove &&
+                      (activeMove.quality === 'blunder' ||
+                        activeMove.quality === 'mistake' ||
+                        activeMove.quality === 'miss')
+                    ) && clinicMistakeIndices.length === 0
+                  }
+                  onClick={() => {
+                    if (
+                      activeMove &&
+                      (activeMove.quality === 'blunder' ||
+                        activeMove.quality === 'mistake' ||
+                        activeMove.quality === 'miss')
+                    ) {
+                      if (practiceRetryFen) {
+                        setPracticeRetryFen(null);
+                        setRetryFeedback(null);
+                        setRetrySolved(false);
+                      } else {
+                        clearPendingManualSpeech();
+                        setIsAutoPlaying(false);
+                        resetSandboxVariation();
+                        setShowBestPreview(false);
+                        setPracticeRetryFen(activeMove.fenBefore);
+                        setRetrySolved(false);
+                        setClinicHintLevel(0);
+                        setRetryFeedback(null);
+                      }
+                    } else if (clinicActive) {
+                      exitMistakeClinic();
+                    } else if (clinicMistakeIndices.length > 0) {
+                      loadClinicStep(0);
+                    }
+                  }}
+                  className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-extrabold transition disabled:opacity-40 ${
+                    practiceRetryFen || clinicActive
+                      ? 'border-[#F5C563] bg-[#F5C563]/20 text-[#FFE29A]'
+                      : 'border-[#3B3936] bg-[#302E2B] text-[#E5E4E2]'
+                  }`}
+                >
+                  <GameIcon name="anvil-impact" className="h-3.5 w-3.5 shrink-0 text-[#F5C563]" />
+                  <span className="truncate">Sửa sai</span>
+                </button>
+              </div>
+            </div>
           </div>
 
           {/* Right: Chess.com Game Review Panel + Pinned 5-Button Transport Footer */}
@@ -1793,7 +2197,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                     );
                     const targetIdx = Math.round(ratio * (report.moves.length - 1));
                     exitMistakeClinic();
-                    selectPly(targetIdx);
+                    selectPly(targetIdx, report, { manual: true });
                   }}
                   className="h-16 w-full cursor-pointer rounded border border-[#2F2D2A] bg-[#161513]"
                 >
@@ -1967,8 +2371,8 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                   onHoverSquare={setHoveredSquare}
                 />
 
-                {/* Chess.com 3-Button Action Strip: Giải thích · Tốt nhất · Tiếp theo */}
-                <div className="grid grid-cols-3 gap-2">
+                {/* Chess.com 4-Button Action Grid: Giải thích · Tốt nhất · Đi thử 2 bên · Tiếp theo */}
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     disabled={!activeMove}
@@ -1996,6 +2400,8 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                     onClick={() => {
                       if (!activeMove) return;
                       const next = !showBestPreview;
+                      resetSandboxVariation();
+                      setPracticeRetryFen(null);
                       setShowBestPreview(next);
                       if (next) {
                         const msg =
@@ -2017,14 +2423,63 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
 
                   <button
                     type="button"
+                    data-testid={
+                      isDesktopLg ? 'toggle-sandbox-explore' : 'toggle-sandbox-explore-desktop'
+                    }
+                    onClick={toggleSandboxExplore}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-extrabold transition ${
+                      sandboxMode || sandboxMovesSan.length > 0
+                        ? 'border-[#26C2A3] bg-[#26C2A3]/20 text-[#A5FBF6]'
+                        : 'border-[#3B3936] bg-[#33312E] text-[#E5E4E2] hover:bg-[#3F3C39] hover:text-white'
+                    }`}
+                  >
+                    <GameIcon name="compass" className="h-3.5 w-3.5 text-[#26C2A3]" />
+                    <span>Đi thử 2 bên</span>
+                  </button>
+
+                  <button
+                    type="button"
                     disabled={selectedPlyIndex >= report.moves.length - 1}
-                    onClick={() => selectPly(selectedPlyIndex + 1)}
+                    onClick={() => selectPly(selectedPlyIndex + 1, report, { manual: true })}
                     className="flex items-center justify-center gap-1.5 rounded-lg bg-[#81B64C] px-2.5 py-1.5 text-xs font-extrabold text-white shadow-[0_2px_0_#557D31] transition hover:bg-[#91C659] disabled:opacity-40"
                   >
                     <ArrowRight className="h-3.5 w-3.5" strokeWidth={2.7} />
                     <span>Tiếp theo</span>
                   </button>
                 </div>
+
+                {isDesktopLg && sandboxMovesSan.length > 0 && (
+                  <div
+                    data-testid="sandbox-variation-banner"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#26C2A3]/60 bg-gradient-to-r from-[#132E29] to-[#2B2415] px-3 py-1.5 text-xs"
+                  >
+                    <span className="min-w-0 flex-1 truncate font-mono font-bold text-[#A5FBF6]">
+                      Đang đi thử: {sandboxMovesSan.join(' ')}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="reset-sandbox-btn"
+                      onClick={resetSandboxVariation}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#F5C563]/65 bg-[#F5C563]/20 px-2 py-0.5 text-[11px] font-extrabold text-[#FFE29A] transition hover:bg-[#F5C563]/30 hover:text-white"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Quay lại ván gốc</span>
+                    </button>
+                  </div>
+                )}
+
+                {isDesktopLg && sandboxMode && sandboxMovesSan.length === 0 && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[#26C2A3]/45 bg-[#132E29]/80 px-3 py-1.5 text-[11px] font-semibold text-[#A5FBF6]">
+                    <span>Chế độ đi thử 2 bên: Kéo hoặc bấm quân Trắng/Đen tới lượt trên bàn cờ!</span>
+                    <button
+                      type="button"
+                      onClick={resetSandboxVariation}
+                      className="shrink-0 font-bold text-[#FFE29A] underline hover:text-white"
+                    >
+                      Tắt
+                    </button>
+                  </div>
+                )}
 
                 {showExplainCard && activeMove && activeVisualAnnotations?.explainSpeechVi && (
                   <div className="rounded-lg border border-[#FFA800]/45 bg-[#2D2518] px-3 py-2 text-xs leading-relaxed text-[#F5E8CE]">
@@ -2208,7 +2663,9 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          clearPendingManualSpeech();
                           setIsAutoPlaying(false);
+                          resetSandboxVariation();
                           setPracticeRetryFen(activeMove.fenBefore);
                           setRetrySolved(false);
                           setClinicHintLevel(0);
@@ -2243,7 +2700,10 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
               )}
 
               {/* Scrollable Lower Stack: Quality Breakdown Table + 2-Column Move List */}
-              <div className="flex-1 min-h-[140px] overflow-y-auto space-y-2.5 pr-0.5">
+              <div
+                ref={lowerStackRef}
+                className="flex-1 min-h-[140px] overflow-y-auto space-y-2.5 pr-0.5"
+              >
                 {/* Bảng Thống Kê Chất Lượng Nước Đi */}
                 {qualitySummary && (
                   <div className="rounded-lg border border-[#3B3936] bg-[#21201D] px-2.5 py-2">
@@ -2336,7 +2796,10 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                   <div className="mb-1 px-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#8E8C88]">
                     Biên bản ván đấu (Home / ← / Space / → / End)
                   </div>
-                  <div className="space-y-0.5 font-mono text-xs">
+                  <div
+                    ref={moveListContainerRef}
+                    className="relative max-h-[240px] lg:max-h-none overflow-y-auto space-y-0.5 font-mono text-xs pr-0.5"
+                  >
                     {moveRows.map((row) => (
                       <div
                         key={`${row.moveNumber}-${row.wIdx ?? 0}`}
@@ -2369,7 +2832,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                                 moveBtnRefs.current[moveIndex] = el;
                               }}
                               type="button"
-                              onClick={() => selectPly(moveIndex)}
+                              onClick={() => selectPly(moveIndex, report, { manual: true })}
                               className={`col-span-5 flex items-center gap-1.5 rounded px-2 py-1 text-left transition ${
                                 isActive
                                   ? 'bg-[#3C3A37] font-bold text-white ring-1 ring-[#81B64C]'
@@ -2410,7 +2873,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 <button
                   type="button"
                   disabled={selectedPlyIndex <= -1}
-                  onClick={() => selectPly(-1)}
+                  onClick={() => selectPly(-1, report, { manual: true })}
                   title="Về đầu ván (Home)"
                   aria-label="Về đầu ván"
                   className="flex h-9 items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition hover:bg-[#3C3A37] hover:text-white disabled:pointer-events-none disabled:opacity-40"
@@ -2421,7 +2884,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 <button
                   type="button"
                   disabled={selectedPlyIndex <= -1}
-                  onClick={() => selectPly(selectedPlyIndex - 1)}
+                  onClick={() => selectPly(selectedPlyIndex - 1, report, { manual: true })}
                   title="Nước trước (←)"
                   aria-label="Nước trước"
                   className="flex h-9 items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition hover:bg-[#3C3A37] hover:text-white disabled:pointer-events-none disabled:opacity-40"
@@ -2450,7 +2913,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 <button
                   type="button"
                   disabled={selectedPlyIndex >= report.moves.length - 1}
-                  onClick={() => selectPly(selectedPlyIndex + 1)}
+                  onClick={() => selectPly(selectedPlyIndex + 1, report, { manual: true })}
                   title="Nước tiếp theo (→)"
                   aria-label="Nước tiếp theo"
                   className="flex h-9 items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition hover:bg-[#3C3A37] hover:text-white disabled:pointer-events-none disabled:opacity-40"
@@ -2461,7 +2924,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 <button
                   type="button"
                   disabled={selectedPlyIndex >= report.moves.length - 1}
-                  onClick={() => selectPly(report.moves.length - 1)}
+                  onClick={() => selectPly(report.moves.length - 1, report, { manual: true })}
                   title="Tới nước cuối (End)"
                   aria-label="Tới nước cuối"
                   className="flex h-9 items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition hover:bg-[#3C3A37] hover:text-white disabled:pointer-events-none disabled:opacity-40"

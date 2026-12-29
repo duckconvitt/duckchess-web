@@ -47,6 +47,7 @@ export function consumeDailyGameForUser(
   payload: { gameHash?: string; site?: string; ply?: number },
   env: Record<string, unknown>,
   nowMs?: number,
+  clientIp?: string,
 ): Promise<{
   ok: boolean;
   allowed?: boolean;

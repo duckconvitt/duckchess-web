@@ -83,11 +83,11 @@ export const CURRICULUM_STAGES_A: StageMetadata[] = [
             coachMood: 'happy',
             expectedMovesUci: ['c3f6'],
             hintPieceVi: 'Hãy dùng Tượng [c3]!',
-            hintVi: 'Đưa Tượng [c3] trượt dọc đường chéo ô sáng lên ăn gọn Xe Đen ở [f6]!',
+            hintVi: 'Đưa Tượng [c3] trượt dọc đường chéo ô tối lên ăn gọn Xe Đen ở [f6]!',
             successFeedbackVi:
               'Tuyệt vời! Bạn vừa dùng Tượng ăn gọn quân Xe 5 điểm từ xa.',
             wrongMoveFeedbackVi:
-              'Chưa đúng! Hãy nhìn dọc đường chéo ô sáng để tìm quân Đen giá trị cao đang bị bỏ hở.',
+              'Chưa đúng! Hãy nhìn dọc đường chéo ô tối để tìm quân Đen giá trị cao đang bị bỏ hở.',
             highlightSquares: ['c3', 'f6'],
             arrowUci: 'c3f6',
           },

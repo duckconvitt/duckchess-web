@@ -622,7 +622,7 @@ describe('Round-1 & Round-2 Backend & Infrastructure Security Remediation Suite'
     // @ts-expect-error Node path module
     const path = await import('node:path');
     const h = await createIsolatedExtWorkerHarness();
-    const { consumeDailyGameForUser, MAX_DAILY_PREVIEW_HITS } = await import(
+    const { consumeDailyGameForUser } = await import(
       '../../../cloudflare/extBillingService.mjs'
     );
     // @ts-expect-error .mjs module

@@ -1354,12 +1354,14 @@ export async function analyzeSingleMoveWithStockfish(
 
   const narrative = buildCoachMoveNarrative({
     playedMove,
+    beforeChess,
     afterChess,
     quality,
     bestMoveSan,
     cpLoss,
     matDiffPov,
     sacrifice: quality === 'brilliant' ? sacrifice : null,
+    punishmentUci: oppBestUci,
   });
 
   return {
@@ -1656,17 +1658,19 @@ export async function analyzeFullGamePgnWithStockfish(
       keyMomentPly = i + 1;
     }
 
+    const punishmentUci = nextPos.isTerminal ? null : (nextPos.pv1.uci || null);
     const narrative = buildCoachMoveNarrative({
       playedMove: move,
+      beforeChess,
       afterChess,
       quality,
       bestMoveSan,
       cpLoss,
       matDiffPov,
       sacrifice: quality === 'brilliant' ? sacrifice : null,
+      punishmentUci,
     });
 
-    const punishmentUci = nextPos.isTerminal ? null : (nextPos.pv1.uci || null);
     const visualAnnotations = extractMoveVisualAnnotations({
       fenBefore,
       uci: playedUci,

@@ -15,6 +15,7 @@ export function extractClientIp(
   fallbackIp?: string,
   options?: { trustCloudflareHeaders?: boolean; trustProxy?: boolean },
 ): string;
+export function normalizeClientIdentifierForHash(rawValue: string): string;
 export function hashClientIdentifier(rawValue: string): Promise<string>;
 export function enforceMemoryRateLimit(
   bucketKey: string,

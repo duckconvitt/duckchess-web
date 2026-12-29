@@ -2,7 +2,7 @@ export type AuthProviderType = 'password' | 'google' | 'facebook' | 'quick' | 'g
 
 export type AppTab = 'learn' | 'sparring' | 'practice' | 'doctor' | 'profile' | 'settings';
 
-export type BoardThemeId = 'chesscom' | 'lichess' | 'ice';
+export type BoardThemeId = 'chesscom' | 'lichess' | 'ice' | 'walnut' | 'ocean' | 'contrast';
 
 export type VoiceGender = 'female' | 'male' | 'mahiru' | 'dopamine' | 'aatrox';
 
@@ -11,6 +11,22 @@ export type EloTier = 'beginner' | 'novice' | 'intermediate' | 'club' | 'advance
 export type BotSpeed = 'slow' | 'natural' | 'fast';
 
 export type BotPersonalityId = 'coach' | 'aggressive' | 'solid' | 'tricky';
+
+export type GmLegendId = 'magnus' | 'hikaru' | 'tal' | 'karpov';
+
+export interface GmLegendPreset {
+  id: GmLegendId;
+  nameVi: string;
+  shortNameVi: string;
+  titleVi: string;
+  elo: number;
+  basePersonality: BotPersonalityId;
+  accentHex: string;
+  styleSummaryVi: string;
+  selectionNoticeVi: string;
+  preferredWhiteOpeningsUci: string[][];
+  preferredBlackRepliesByFirstMove: Record<string, string[]>;
+}
 
 export interface BotPersonalitySpec {
   id: BotPersonalityId;
