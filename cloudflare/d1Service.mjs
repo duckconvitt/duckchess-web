@@ -34,9 +34,11 @@ import {
   extractPublicCodeFromSepayPayload,
   getVietnamDateYmd,
   LUFFY_WIN_REWARD_GEMS,
+  mapVoiceChestHistoryRow,
   pickRandomVoiceFromChest,
   VOICE_CHEST_COST_GEMS,
 } from './sepayHelper.mjs';
+import { generateDynamicVoiceGiftCode } from './mahiruPack.mjs';
 
 export const CONSENT_VERSION_VN = '2026.1-VN';
 export const CONSENT_ERROR_VI =
@@ -342,13 +344,13 @@ export function createCloudflareD1Service(d1) {
   async function ensureReady() {
     if (bootedBindings.has(d1)) return;
 
-    // Fast 1-row read check: avoids executing 13 DDL statements on every cold isolate boot
-    const existingRateTable = await d1
+    // Fast 1-row read check: avoids executing DDL statements on every cold isolate boot
+    const existingTables = await d1
       .prepare(
-        "SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'rate_limit_buckets' LIMIT 1",
+        "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('rate_limit_buckets', 'voice_chest_history')",
       )
       .first();
-    if (existingRateTable) {
+    if (Number(existingTables?.cnt ?? 0) === 2) {
       const hasSeed = await d1
         .prepare('SELECT 1 AS ok FROM users WHERE id = ? LIMIT 1')
         .bind('seed_minhquan')
@@ -396,6 +398,9 @@ export function createCloudflareD1Service(d1) {
       d1.prepare(
         `CREATE TABLE IF NOT EXISTS sepay_webhook_logs (sepay_tx_id TEXT PRIMARY KEY, gateway TEXT, transaction_date TEXT, account_number TEXT, transfer_type TEXT NOT NULL, transfer_amount INTEGER NOT NULL, reference_code TEXT, content TEXT, matched_user_id TEXT, matched_public_code TEXT, gems_awarded INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, created_at TEXT NOT NULL)`,
       ),
+      d1.prepare(
+        `CREATE TABLE IF NOT EXISTS voice_chest_history (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, voice_id TEXT NOT NULL, outcome_type TEXT NOT NULL, gift_code TEXT, code_hash TEXT UNIQUE, spent_gems INTEGER NOT NULL DEFAULT 10, created_at TEXT NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE)`,
+      ),
       d1.prepare(`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`),
       d1.prepare(
         `CREATE INDEX IF NOT EXISTS idx_matches_user_played ON matches(user_id, played_at DESC)`,
@@ -407,6 +412,12 @@ export function createCloudflareD1Service(d1) {
       ),
       d1.prepare(
         `CREATE INDEX IF NOT EXISTS idx_voice_pack_redemptions_user ON voice_pack_redemptions(user_id)`,
+      ),
+      d1.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_voice_chest_history_user ON voice_chest_history(user_id, id DESC)`,
+      ),
+      d1.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_voice_chest_history_hash ON voice_chest_history(code_hash)`,
       ),
     ]);
 
@@ -2333,7 +2344,7 @@ export function createCloudflareD1Service(d1) {
       });
     }
 
-    const [walletRow, txOut, claimedOut] = await Promise.all([
+    const [walletRow, txOut, claimedOut, chestOut] = await Promise.all([
       d1.prepare('SELECT * FROM gem_wallets WHERE user_id = ? LIMIT 1').bind(uid).first(),
       d1
         .prepare(
@@ -2346,6 +2357,18 @@ export function createCloudflareD1Service(d1) {
           "SELECT idempotency_key FROM gem_transactions WHERE user_id = ? AND idempotency_key IN (?, ?)",
         )
         .bind(uid, `milestone:campaign_full:${uid}`, `milestone:luffy_win:${uid}`)
+        .all(),
+      d1
+        .prepare(
+          `SELECT h.id, h.voice_id, h.outcome_type, h.gift_code, h.spent_gems, h.created_at,
+                  r.user_id AS redeemed_user_id, r.redeemed_at
+             FROM voice_chest_history h
+             LEFT JOIN voice_pack_redemptions r ON r.code_hash = h.code_hash
+            WHERE h.user_id = ?
+            ORDER BY h.id DESC
+            LIMIT 30`,
+        )
+        .bind(uid)
         .all(),
     ]);
 
@@ -2389,6 +2412,7 @@ export function createCloudflareD1Service(d1) {
         noteVi: String(t.note_vi || ''),
         createdAt: String(t.created_at),
       })),
+      chestHistory: (chestOut?.results || []).map(mapVoiceChestHistoryRow),
       donate: buildSepayDonateClientConfig(envLike, userRow.public_code),
     };
   }
@@ -2516,6 +2540,20 @@ export function createCloudflareD1Service(d1) {
     throw err;
   }
 
+  async function isValidChestGiftCodeHash(codeHash, voiceId) {
+    await ensureReady();
+    const hash = String(codeHash || '').trim().toLowerCase();
+    const vid = String(voiceId || '').trim();
+    if (hash.length !== 64 || !vid) return false;
+    const row = await d1
+      .prepare(
+        "SELECT 1 AS ok FROM voice_chest_history WHERE code_hash = ? AND voice_id = ? AND outcome_type = 'duplicate_code' LIMIT 1",
+      )
+      .bind(hash, vid)
+      .first();
+    return Boolean(row);
+  }
+
   async function openVoiceChest(
     userId,
     envLike = {},
@@ -2528,17 +2566,6 @@ export function createCloudflareD1Service(d1) {
     if (!userRow || isRevokedTestAccountId(userRow.id)) {
       const err = new Error('Không tìm thấy tài khoản người dùng.');
       err.statusCode = 404;
-      throw err;
-    }
-
-    const existingUnlocks = await getVoiceUnlocksForUser(uid);
-    const ownedIds = existingUnlocks.map((u) => u.voiceId);
-    const winner = pickRandomVoiceFromChest(ownedIds, randomFloatFn);
-    if (!winner) {
-      const err = new Error(
-        'Bạn đã sưu tầm đủ trọn bộ 5/5 giọng đọc đặc biệt! Hệ thống giữ nguyên số Gem của bạn.',
-      );
-      err.statusCode = 409;
       throw err;
     }
 
@@ -2566,26 +2593,44 @@ export function createCloudflareD1Service(d1) {
       throw err;
     }
 
-    const codeHash = `gem_chest_${uid}_${winner.voiceId}`.slice(0, 64);
-    const unlockIns = await d1
-      .prepare(
-        'INSERT OR IGNORE INTO voice_pack_redemptions (code_hash, voice_id, user_id, redeemed_at) VALUES (?, ?, ?, ?)',
-      )
-      .bind(codeHash, winner.voiceId, uid, nowIso)
-      .run();
+    const existingUnlocks = await getVoiceUnlocksForUser(uid);
+    const ownedSet = new Set(existingUnlocks.map((u) => u.voiceId));
+    const winner = pickRandomVoiceFromChest([...ownedSet], randomFloatFn);
 
-    if (Number(unlockIns?.meta?.changes ?? 0) !== 1) {
-      // Automatic safety rollback if a simultaneous request unlocked the exact same voice milliseconds earlier
-      await d1
-        .prepare('UPDATE gem_wallets SET balance = balance + ?, updated_at = ? WHERE user_id = ?')
-        .bind(VOICE_CHEST_COST_GEMS, nowIso, uid)
+    let outcomeType = 'unlocked';
+    let giftCode = null;
+    let historyCodeHash = null;
+
+    if (!ownedSet.has(winner.voiceId)) {
+      const directHash = `gem_chest_${uid}_${winner.voiceId}`.slice(0, 64);
+      const unlockIns = await d1
+        .prepare(
+          'INSERT OR IGNORE INTO voice_pack_redemptions (code_hash, voice_id, user_id, redeemed_at) VALUES (?, ?, ?, ?)',
+        )
+        .bind(directHash, winner.voiceId, uid, nowIso)
         .run();
-      const err = new Error(
-        'Phiên mở rương bị trùng thao tác đồng thời — hệ thống đã hoàn lại nguyên vẹn 10 Gems của bạn.',
-      );
-      err.statusCode = 409;
-      throw err;
+
+      if (Number(unlockIns?.meta?.changes ?? 0) !== 1) {
+        // Concurrent request unlocked this exact voice milliseconds ago -> convert to duplicate gift code!
+        const minted = await generateDynamicVoiceGiftCode(winner.voiceId);
+        outcomeType = 'duplicate_code';
+        giftCode = minted.giftCode;
+        historyCodeHash = minted.codeHash;
+      }
+    } else {
+      const minted = await generateDynamicVoiceGiftCode(winner.voiceId);
+      outcomeType = 'duplicate_code';
+      giftCode = minted.giftCode;
+      historyCodeHash = minted.codeHash;
     }
+
+    const histIns = await d1
+      .prepare(
+        'INSERT INTO voice_chest_history (user_id, voice_id, outcome_type, gift_code, code_hash, spent_gems, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id',
+      )
+      .bind(uid, winner.voiceId, outcomeType, giftCode, historyCodeHash, VOICE_CHEST_COST_GEMS, nowIso)
+      .first();
+    const chestHistoryId = Number(histIns?.id || 0);
 
     const wAfter = await d1
       .prepare('SELECT balance FROM gem_wallets WHERE user_id = ? LIMIT 1')
@@ -2593,6 +2638,11 @@ export function createCloudflareD1Service(d1) {
       .first();
     const balanceAfter = Number(wAfter?.balance || 0);
     const idemKey = `chest_open:${uid}:${winner.voiceId}:${nowMs}_${randomHex(4)}`;
+    const txNoteVi =
+      outcomeType === 'duplicate_code'
+        ? `Mở Rương Giọng Đọc (-${VOICE_CHEST_COST_GEMS} Gems) → Trùng ${winner.nameVi} (Nhận Mã Code)`
+        : `Mở Rương Giọng Đọc (-${VOICE_CHEST_COST_GEMS} Gems) → Mở khóa ${winner.nameVi}`;
+
     await d1
       .prepare(
         'INSERT INTO gem_transactions (user_id, idempotency_key, kind, delta_gems, balance_after, note_vi, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -2603,7 +2653,7 @@ export function createCloudflareD1Service(d1) {
         'voice_chest_open',
         -VOICE_CHEST_COST_GEMS,
         balanceAfter,
-        `Mở Rương Giọng Đọc (-${VOICE_CHEST_COST_GEMS} Gems) → Trúng ${winner.nameVi}`,
+        txNoteVi,
         nowIso,
       )
       .run();
@@ -2620,9 +2670,15 @@ export function createCloudflareD1Service(d1) {
       rarityLabelVi: winner.rarityLabelVi,
       colorHex: winner.colorHex,
       spentGems: VOICE_CHEST_COST_GEMS,
+      outcomeType,
+      giftCode,
+      chestHistoryId,
       unlockedVoices: updatedUnlocks.map((u) => u.voiceId),
       status,
-      messageVi: `Chúc mừng! Bạn đã mở trúng giọng đọc ${winner.nameVi} (${winner.rarityLabelVi})!`,
+      messageVi:
+        outcomeType === 'duplicate_code'
+          ? `Bạn quay trúng ${winner.nameVi} (đã sở hữu) — hệ thống đã trao cho bạn 1 Mã Code ${winner.nameVi} dùng 1 lần để tặng bạn bè!`
+          : `Chúc mừng! Bạn đã mở trúng giọng đọc ${winner.nameVi} (${winner.rarityLabelVi})!`,
     };
   }
 
@@ -2784,6 +2840,7 @@ export function createCloudflareD1Service(d1) {
     getGemWalletStatus,
     claimDailyGemCheckin,
     claimGemMilestone,
+    isValidChestGiftCodeHash,
     openVoiceChest,
     processSepayWebhook,
   };

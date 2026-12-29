@@ -5,6 +5,7 @@ import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
+  computeInviteCodeCandidateInfo,
   extractSubmittedVoiceKey,
   getVerifiedInternalCodeInfo,
   INTERNAL_VOICE_PACKS,
@@ -1147,7 +1148,13 @@ export async function handleProtectedVoiceHttpRequest(req, res, customDb) {
       const body = await readNodeJsonBody(req);
       const submitted = body?.code || '';
 
-      const codeInfo = await getVerifiedInternalCodeInfo(submitted, voiceSecrets);
+      let codeInfo = await getVerifiedInternalCodeInfo(submitted, voiceSecrets);
+      if (!codeInfo) {
+        const candidate = await computeInviteCodeCandidateInfo(submitted);
+        if (candidate && db.isValidChestGiftCodeHash(candidate.codeHash, candidate.voiceId)) {
+          codeInfo = { voiceId: candidate.voiceId, codeHash: candidate.codeHash };
+        }
+      }
       if (!codeInfo) {
         res.writeHead(403, {
           'Content-Type': 'application/json; charset=utf-8',

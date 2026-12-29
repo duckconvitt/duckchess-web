@@ -190,32 +190,49 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
       expect(ok50k.gemsAwarded).toBe(50);
       expect(ok50k.balance).toBe(72);
 
-      // 7. 10-Gem Random Voice Chest (CS2 Knockout Roulette — 0% duplicate, atomic -10 Gems deduction)
-      // At this point `luffy` is already owned (from Boss win1 above), so 4 voices remain unowned!
+      // 7. 10-Gem Random Voice Chest (Fixed base odds + Duplicate Voice -> 1-Time Redeemable Gift Code + Chest History!)
+      // At this point `luffy` is already owned (from Boss win1 above), and ALL 5 voices keep their fixed base drop rates!
       const oddsBefore = computeVoiceChestOdds(['luffy']);
-      expect(oddsBefore.find((o: { voiceId: string }) => o.voiceId === 'luffy')?.dropChancePct).toBe(0);
-      expect(pickRandomVoiceFromChest(['mahiru', 'dopamine', 'rem', 'aatrox', 'luffy'])).toBeNull();
+      const luffyOdds = oddsBefore.find((o: { voiceId: string }) => o.voiceId === 'luffy');
+      expect(luffyOdds?.owned).toBe(true);
+      expect(luffyOdds?.dropChancePct).toBe(12);
+      expect(pickRandomVoiceFromChest(['mahiru', 'dopamine', 'rem', 'aatrox', 'luffy'], () => 0.95)?.voiceId).toBe(
+        'luffy',
+      );
 
-      const seenWon = new Set<string>(['luffy']);
-      for (let spinIdx = 0; spinIdx < 4; spinIdx += 1) {
-        const res = db.openVoiceChest(guestUser.id, {}, day2Ms + (spinIdx + 1) * 1000, () => 0.42);
-        expect(res.spentGems).toBe(VOICE_CHEST_COST_GEMS);
-        expect(seenWon.has(res.wonVoiceId)).toBe(false);
-        seenWon.add(res.wonVoiceId);
-      }
-      // All 5 voices now owned! Balance should be 72 - 4*10 = 32 Gems
-      expect(seenWon.size).toBe(5);
-      expect(db.getGemWalletStatus(guestUser.id, {}, day2Ms).balance).toBe(32);
+      // 7a. Spin 1: Roll unowned `mahiru` (`0.05` -> first bucket 0..24%) -> unlocks directly!
+      const spin1 = db.openVoiceChest(guestUser.id, {}, day2Ms + 1000, () => 0.05);
+      expect(spin1.spentGems).toBe(VOICE_CHEST_COST_GEMS);
+      expect(spin1.wonVoiceId).toBe('mahiru');
+      expect(spin1.outcomeType).toBe('unlocked');
+      expect(spin1.giftCode).toBeNull();
 
-      // 6th attempt when 5/5 voices are owned MUST throw 409 and preserve all 32 Gems!
-      expect(() => db.openVoiceChest(guestUser.id, {}, day2Ms + 9999)).toThrow(/5\/5/);
-      expect(db.getGemWalletStatus(guestUser.id, {}, day2Ms).balance).toBe(32);
+      // 7b. Spin 2: Roll `mahiru` AGAIN (`0.05`) -> duplicate! Mints a 1-time `duckchess-mahiru-...` gift code!
+      const spin2 = db.openVoiceChest(guestUser.id, {}, day2Ms + 2000, () => 0.05);
+      expect(spin2.wonVoiceId).toBe('mahiru');
+      expect(spin2.outcomeType).toBe('duplicate_code');
+      expect(spin2.giftCode).toMatch(/^duckchess-mahiru-[a-z0-9]{16}$/);
+
+      // 7c. Spin 3: Roll already-owned `luffy` (`0.95`) -> duplicate! Mints a 1-time `duckchess-luffy-...` gift code!
+      const spin3 = db.openVoiceChest(guestUser.id, {}, day2Ms + 3000, () => 0.95);
+      expect(spin3.wonVoiceId).toBe('luffy');
+      expect(spin3.outcomeType).toBe('duplicate_code');
+      expect(spin3.giftCode).toMatch(/^duckchess-luffy-[a-z0-9]{16}$/);
+
+      // Balance: 72 - 3*10 = 42 Gems, and Chest History has all 3 spins newest-first!
+      const stAfterSpins = db.getGemWalletStatus(guestUser.id, {}, day2Ms + 4000);
+      expect(stAfterSpins.balance).toBe(42);
+      expect(stAfterSpins.chestHistory).toHaveLength(3);
+      expect(stAfterSpins.chestHistory[0].outcomeType).toBe('duplicate_code');
+      expect(stAfterSpins.chestHistory[0].giftCode).toBe(spin3.giftCode);
+      expect(stAfterSpins.chestHistory[0].codeRedeemed).toBe(false);
+      expect(stAfterSpins.chestHistory[2].outcomeType).toBe('unlocked');
     } finally {
       db.close();
     }
   });
 
-  it('executes POST /api/db/gems/open-voice-chest end-to-end on Cloudflare Worker + D1 (deducts 10 Gems, sets HttpOnly voice cookie, blocks duplicates)', async () => {
+  it('executes POST /api/db/gems/open-voice-chest on Cloudflare Worker + D1: mints duplicate gift codes, tracks chestHistory, and lets a friend redeem 1-time code via /api/voice/unlock', async () => {
     const [modName] = ['node:module'];
     const { createRequire } = (await import(modName)) as {
       createRequire: (u: string) => (id: string) => {
@@ -265,7 +282,7 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
     const ctx = { waitUntil: () => {} };
 
     try {
-      // 1. Register user on Cloudflare D1
+      // 1. Register User A on Cloudflare D1
       const regRes = await cfWorker.fetch(
         new Request('https://duckchess.chesstutor.workers.dev/api/db/auth/register', {
           method: 'POST',
@@ -303,7 +320,7 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
       );
       expect(emptySpin.status).toBe(400);
 
-      // 3. Credit 50 Gems via SePay Webhook (50,000 VND)
+      // 3. Credit 80 Gems via SePay Webhook (80,000 VND -> 8 chest spins -> Pigeonhole guarantees >= 3 duplicates!)
       const whRes = await cfWorker.fetch(
         new Request('https://duckchess.chesstutor.workers.dev/api/sepay/webhook', {
           method: 'POST',
@@ -316,7 +333,7 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
             id: 777001,
             gateway: 'MBBank',
             transferType: 'in',
-            transferAmount: 50000,
+            transferAmount: 80000,
             content: buildSepayTransferMemo(regJson.user.publicCode),
           }),
         }),
@@ -325,9 +342,9 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
       );
       expect(whRes.status).toBe(200);
 
-      // 4. Spin 5 times on Cloudflare Worker + D1 -> unlocks all 5 distinct voices, balance 50 -> 0!
-      const unlockedSet = new Set<string>();
-      for (let i = 0; i < 5; i += 1) {
+      // 4. Spin 8 times on Cloudflare Worker + D1 -> guarantees >= 3 duplicate gift codes!
+      const mintedCodes: Array<{ voiceId: string; code: string }> = [];
+      for (let i = 0; i < 8; i += 1) {
         const spinRes = await cfWorker.fetch(
           new Request('https://duckchess.chesstutor.workers.dev/api/db/gems/open-voice-chest', {
             method: 'POST',
@@ -347,32 +364,118 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
         const spinJson = (await spinRes.json()) as {
           ok: boolean;
           wonVoiceId: string;
+          outcomeType: 'unlocked' | 'duplicate_code';
+          giftCode: string | null;
           spentGems: number;
-          status: { balance: number };
+          status: { balance: number; chestHistory: Array<{ id: number }> };
         };
         expect(spinJson.ok).toBe(true);
         expect(spinJson.spentGems).toBe(10);
-        expect(unlockedSet.has(spinJson.wonVoiceId)).toBe(false);
-        unlockedSet.add(spinJson.wonVoiceId);
-        expect(spinJson.status.balance).toBe(50 - (i + 1) * 10);
+        expect(spinJson.status.balance).toBe(80 - (i + 1) * 10);
+        expect(spinJson.status.chestHistory).toHaveLength(i + 1);
+        if (spinJson.outcomeType === 'duplicate_code') {
+          expect(spinJson.giftCode).toMatch(
+            new RegExp(`^duckchess-${spinJson.wonVoiceId}-[a-z0-9]{16}$`),
+          );
+          mintedCodes.push({ voiceId: spinJson.wonVoiceId, code: spinJson.giftCode! });
+        }
       }
-      expect(unlockedSet.size).toBe(5);
+      expect(mintedCodes.length).toBeGreaterThanOrEqual(3);
+      const giftToShare = mintedCodes[0];
 
-      // 5. 6th spin when 5/5 owned returns 409 Conflict
-      const fullSpin = await cfWorker.fetch(
-        new Request('https://duckchess.chesstutor.workers.dev/api/db/gems/open-voice-chest', {
+      // 5. Register Friend B (from a distinct /24 IP subnet) and redeem `giftToShare.code` at POST /api/voice/unlock!
+      const friendReg = await cfWorker.fetch(
+        new Request('https://duckchess.chesstutor.workers.dev/api/db/auth/register', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${regJson.token}`,
-            'CF-Connecting-IP': '198.51.100.77',
-          },
-          body: '{}',
+          headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.41' },
+          body: JSON.stringify({
+            username: 'friend_receiver',
+            password: 'StrongPassword#2026',
+            displayName: 'Friend Receiver',
+            acceptTerms: true,
+            acceptPrivacy: true,
+          }),
         }),
         env,
         ctx,
       );
-      expect(fullSpin.status).toBe(409);
+      expect(friendReg.status).toBe(200);
+      const friendJson = (await friendReg.json()) as { token: string };
+
+      const redeemRes = await cfWorker.fetch(
+        new Request('https://duckchess.chesstutor.workers.dev/api/voice/unlock', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'https://duckchess.chesstutor.workers.dev',
+            Authorization: `Bearer ${friendJson.token}`,
+            'CF-Connecting-IP': '203.0.113.41',
+          },
+          body: JSON.stringify({ code: giftToShare.code }),
+        }),
+        env,
+        ctx,
+      );
+      expect(redeemRes.status).toBe(200);
+      const redeemBody = (await redeemRes.json()) as { ok: boolean; voiceId: string; status: string };
+      expect(redeemBody.ok).toBe(true);
+      expect(redeemBody.voiceId).toBe(giftToShare.voiceId);
+      expect(redeemBody.status).toBe('redeemed');
+
+      // 6. User A checks GET /api/db/gems/status -> `giftToShare.code` is now marked `codeRedeemed: true`!
+      const statusRes = await cfWorker.fetch(
+        new Request('https://duckchess.chesstutor.workers.dev/api/db/gems/status', {
+          headers: {
+            Authorization: `Bearer ${regJson.token}`,
+            'CF-Connecting-IP': '198.51.100.77',
+          },
+        }),
+        env,
+        ctx,
+      );
+      expect(statusRes.status).toBe(200);
+      const statusJson = (await statusRes.json()) as {
+        status: { chestHistory: Array<{ giftCode: string | null; codeRedeemed: boolean }> };
+      };
+      const matchedHist = statusJson.status.chestHistory.find(
+        (h) => h.giftCode === giftToShare.code,
+      );
+      expect(matchedHist?.codeRedeemed).toBe(true);
+
+      // 7. Third User C tries to redeem the SAME 1-time gift code -> rejected with HTTP 403!
+      const strangerReg = await cfWorker.fetch(
+        new Request('https://duckchess.chesstutor.workers.dev/api/db/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '192.0.2.55' },
+          body: JSON.stringify({
+            username: 'stranger_reuser',
+            password: 'StrongPassword#2026',
+            displayName: 'Stranger Reuser',
+            acceptTerms: true,
+            acceptPrivacy: true,
+          }),
+        }),
+        env,
+        ctx,
+      );
+      expect(strangerReg.status).toBe(200);
+      const strangerJson = (await strangerReg.json()) as { token: string };
+
+      const reuseRes = await cfWorker.fetch(
+        new Request('https://duckchess.chesstutor.workers.dev/api/voice/unlock', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'https://duckchess.chesstutor.workers.dev',
+            Authorization: `Bearer ${strangerJson.token}`,
+            'CF-Connecting-IP': '192.0.2.55',
+          },
+          body: JSON.stringify({ code: giftToShare.code }),
+        }),
+        env,
+        ctx,
+      );
+      expect(reuseRes.status).toBe(403);
     } finally {
       securityGuard.__resetMemoryRateLimits();
       rawSqlite.close();

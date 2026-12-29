@@ -1458,12 +1458,12 @@ export const SparringView: React.FC<SparringViewProps> = ({
     return (
       <span
         data-testid={`sparring-clock-${side}`}
-        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-0.5 font-display text-xs font-black tracking-wide tabular-nums transition ${
+        className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-0.5 font-mono text-xs font-black transition ${
           isLow
-            ? 'animate-pulse border-[#FA412D] bg-[#FA412D]/25 text-[#FFB4AB] shadow-[0_0_12px_rgba(250,65,45,0.3)]'
+            ? 'animate-pulse border-[#FA412D] bg-[#FA412D]/25 text-[#FFB4AB]'
             : isActiveTurn
-              ? 'border-[#81B64C] bg-[#1F2637] text-white shadow-[0_0_12px_rgba(129,182,76,0.3)]'
-              : 'border-slate-400/[0.16] bg-[#0E121B] text-slate-300'
+              ? 'border-[#81B64C] bg-[#262421] text-white shadow-[0_0_10px_rgba(129,182,76,0.28)]'
+              : 'border-[#3B3936] bg-[#1D1C19] text-[#9E9C97]'
         }`}
       >
         <GameIcon name="stopwatch" className="h-3 w-3" />
@@ -1477,11 +1477,11 @@ export const SparringView: React.FC<SparringViewProps> = ({
       {/* Left: Full-Viewport EvalBar + PlayerBars + Chessboard */}
       <div className="flex flex-col items-center">
         {/* Top Player Bar */}
-        <div className="mb-1.5 flex w-full items-center justify-between gap-2 pl-8 text-xs font-bold text-slate-100">
+        <div className="mb-1.5 flex w-full items-center justify-between gap-2 pl-8 text-xs font-bold text-[#EBEBEB]">
           <div className="flex min-w-0 items-center gap-2">
             {topSide !== playerColor && (activeLuffyGearSpec || activeGmPreset) ? (
               <div
-                className="h-7 w-7 shrink-0 overflow-hidden rounded-lg border bg-[#1F2637]"
+                className="h-7 w-7 shrink-0 overflow-hidden rounded border bg-[#262421]"
                 style={{
                   borderColor: (activeLuffyGearSpec ?? activeGmPreset)!.accentHex,
                 }}
@@ -1493,18 +1493,18 @@ export const SparringView: React.FC<SparringViewProps> = ({
                 />
               </div>
             ) : (
-              <div className="h-7 w-7 shrink-0 rounded-lg border border-slate-400/[0.16] bg-[#1F2637] p-1 shadow-sm">
+              <div className="h-7 w-7 shrink-0 rounded border border-[#3B3936] bg-[#262421] p-1">
                 <ChessPieceSvg color={topSide} type="k" className="h-full w-full" />
               </div>
             )}
-            <span className="truncate font-display text-[13px] font-bold tracking-wide text-white">
+            <span className="truncate">
               {topSide === playerColor
                 ? user?.displayName ?? 'Bạn'
                 : activeBotDisplayLabelVi}
             </span>
             {topSide !== playerColor && (
               <span
-                className="hidden sm:inline-flex rounded-md px-1.5 py-0.5 font-display text-[10px] font-extrabold tracking-wide"
+                className="hidden sm:inline-flex rounded px-1.5 py-0.5 text-[10px] font-extrabold"
                 style={{
                   backgroundColor: `${(activeLuffyGearSpec ?? activeGmPreset ?? activePersonalitySpec).accentHex}24`,
                   color: (activeLuffyGearSpec ?? activeGmPreset ?? activePersonalitySpec).accentHex,
@@ -1519,7 +1519,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
             )}
             <CapturedMaterialStrip fen={fen} side={topSide} className="hidden sm:inline-flex" />
             {botThinking && topSide !== playerColor && (
-              <span className="rounded-md border border-[#81B64C]/35 bg-[#81B64C]/18 px-2 py-0.5 text-[10px] font-semibold text-[#a8df70]">
+              <span className="rounded bg-[#81B64C]/20 px-2 py-0.5 text-[10px] text-[#9fd367]">
                 Đang nghĩ...
               </span>
             )}
@@ -1529,7 +1529,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
             {detectedOpening && (
               <span
                 data-testid="live-eco-opening-badge"
-                className="hidden md:inline-flex max-w-[230px] items-center gap-1 truncate rounded-lg border border-slate-400/[0.16] bg-[#0E121B] px-2.5 py-0.5 text-[10px] font-bold text-slate-300"
+                className="hidden md:inline-flex max-w-[230px] items-center gap-1 truncate rounded-md border border-[#3B3936] bg-[#21201D] px-2 py-0.5 text-[10px] font-bold text-[#D4D2CE]"
                 title={`${detectedOpening.ecoCode} · ${detectedOpening.nameVi}`}
               >
                 <GameIcon name="open-book" className="h-3 w-3 shrink-0 text-[#F5C563]" />
@@ -1541,7 +1541,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
             <button
               type="button"
               onClick={() => setBoardFlip((f) => !f)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-400/[0.16] bg-[#1F2637] px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition hover:bg-[#283147] hover:text-white"
+              className="inline-flex items-center gap-1 rounded bg-[#262421] px-2 py-1 text-[11px] text-[#A7A6A2] hover:bg-[#3C3A37] hover:text-white"
               title="Lật bàn cờ"
             >
               <ArrowUpDown className="h-3.5 w-3.5" />
@@ -1587,11 +1587,11 @@ export const SparringView: React.FC<SparringViewProps> = ({
         </div>
 
         {/* Bottom Player Bar */}
-        <div className="mt-1.5 flex w-full items-center justify-between gap-2 pl-8 text-xs font-bold text-slate-100">
+        <div className="mt-1.5 flex w-full items-center justify-between gap-2 pl-8 text-xs font-bold text-[#EBEBEB]">
           <div className="flex min-w-0 items-center gap-2">
             {bottomSide !== playerColor && (activeLuffyGearSpec || activeGmPreset) ? (
               <div
-                className="h-7 w-7 shrink-0 overflow-hidden rounded-lg border bg-[#1F2637]"
+                className="h-7 w-7 shrink-0 overflow-hidden rounded border bg-[#262421]"
                 style={{
                   borderColor: (activeLuffyGearSpec ?? activeGmPreset)!.accentHex,
                 }}
@@ -1603,11 +1603,11 @@ export const SparringView: React.FC<SparringViewProps> = ({
                 />
               </div>
             ) : (
-              <div className="h-7 w-7 shrink-0 rounded-lg border border-slate-400/[0.16] bg-[#1F2637] p-1 shadow-sm">
+              <div className="h-7 w-7 shrink-0 rounded border border-[#3B3936] bg-[#262421] p-1">
                 <ChessPieceSvg color={bottomSide} type="k" className="h-full w-full" />
               </div>
             )}
-            <span className="truncate font-display text-[13px] font-bold tracking-wide text-white">
+            <span className="truncate">
               {bottomSide === playerColor
                 ? user?.displayName ?? 'Bạn'
                 : activeBotDisplayLabelVi}
@@ -1617,7 +1617,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
 
           <div className="flex shrink-0 items-center gap-2">
             {renderClockPill(bottomSide)}
-            <span className="rounded-md border border-slate-400/[0.14] bg-[#0E121B] px-2 py-0.5 font-mono text-[11px] tabular-nums text-slate-400">
+            <span className="font-mono text-[11px] text-[#8E8C88]">
               {moveHistorySan.length} nửa nước
             </span>
           </div>
@@ -1676,9 +1676,9 @@ export const SparringView: React.FC<SparringViewProps> = ({
           onExitRaidToNormal={handleExitLuffyRaidToNormal}
         />
       ) : (
-      <div className="flex shrink-0 flex-col rounded-2xl border border-slate-400/[0.15] bg-[#171C28]/95 shadow-[0_18px_44px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-sm chess-panel-height chess-side-panel lg:my-8 overflow-visible">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-2xl border-b border-white/[0.07] bg-gradient-to-r from-[#1D2436] via-[#181E2D] to-[#141925] px-4 py-3">
-          <div className="flex items-center gap-2 font-display text-sm font-extrabold tracking-wide text-white">
+      <div className="flex shrink-0 flex-col rounded-xl border border-[#3B3936] bg-[#262421] shadow-2xl chess-panel-height chess-side-panel lg:my-8 overflow-visible">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border-b border-[#1E1D1A] bg-[#21201D] px-4 py-3">
+          <div className="flex items-center gap-2 text-sm font-extrabold text-white">
             <GameIcon name="robot-antennas" className="h-4 w-4 text-[#81B64C]" />
             Đấu Với Bot Gia Sư
           </div>
@@ -1691,10 +1691,10 @@ export const SparringView: React.FC<SparringViewProps> = ({
                 ? 'Khiên Gia Sư tự động tắt khi đấu có đồng hồ tính giờ thực chiến'
                 : 'Bật/tắt cảnh báo cho phép rút lại nước sai lầm'
             }
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition disabled:opacity-50 ${
+            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-bold transition disabled:opacity-50 ${
               blunderShield && !isTimedMatch
-                ? 'border-[#81B64C]/45 bg-[#81B64C]/20 text-[#b4e67e] shadow-[0_0_12px_rgba(129,182,76,0.16)]'
-                : 'border-slate-400/[0.16] bg-[#1F2637] text-slate-300 hover:bg-[#283147]'
+                ? 'bg-[#81B64C]/25 text-[#a6dc70]'
+                : 'bg-[#3C3A37] text-[#A7A6A2]'
             }`}
           >
             <GameIcon name="magic-shield" className="h-3.5 w-3.5" />
@@ -1703,7 +1703,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
         </div>
 
         {/* Speaking Human Coach */}
-        <div className="relative z-30 border-b border-white/[0.07] bg-[#141925]/70 px-3.5 py-3 overflow-visible">
+        <div className="relative z-30 border-b border-[#1E1D1A] bg-[#262421] px-3.5 py-3 overflow-visible">
           <HumanCoachHeader
             messageVi={coachMsg}
             turnLabel={
@@ -1719,7 +1719,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
 
         <div className="flex flex-1 flex-col gap-2.5 p-3.5 min-h-0 overflow-hidden">
           {customScenarioLabel && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-[#0E121B] px-3 py-1.5 text-[11px] shadow-inner">
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-[#F5C563]/45 bg-[#F5C563]/10 px-3 py-1.5 text-[11px]">
               <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-bold text-[#FFE29A]">
                 <GameIcon name="bullseye" className="h-3.5 w-3.5 shrink-0 text-[#F5C563]" />
                 <span className="truncate">Thế cờ: {customScenarioLabel}</span>
@@ -1733,7 +1733,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
                     scenarioLabelVi: null,
                   })
                 }
-                className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-slate-400/[0.16] bg-[#1F2637] px-2 py-0.5 font-bold text-slate-200 transition hover:bg-[#283147] hover:text-white"
+                className="inline-flex shrink-0 items-center gap-0.5 font-bold text-[#D4D2CE] hover:text-white"
                 title="Quay về bàn cờ tiêu chuẩn đầu ván"
               >
                 <X className="h-3.5 w-3.5" />
@@ -1744,10 +1744,10 @@ export const SparringView: React.FC<SparringViewProps> = ({
 
           {/* 4 Bot Personalities Selector — Single Horizontal 4-Icon Row (Green · Red · Blue · Purple) */}
           <div className="shrink-0">
-            <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+            <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider text-[#8E8C88]">
               <span>Phong cách đối thủ AI</span>
               <span
-                className="truncate font-display transition-colors duration-150"
+                className="truncate transition-colors duration-150"
                 style={{ color: previewPersonalitySpec.accentHex }}
               >
                 {previewPersonalitySpec.nameVi} • {previewPersonalitySpec.badgeVi}
@@ -1783,12 +1783,12 @@ export const SparringView: React.FC<SparringViewProps> = ({
                     }}
                     className="group relative flex h-12 items-center justify-center rounded-xl border transition-all duration-150"
                     style={{
-                      borderColor: lit ? spec.accentHex : 'rgba(148, 163, 184, 0.16)',
+                      borderColor: lit ? spec.accentHex : '#34322F',
                       backgroundColor: hovered
                         ? `${spec.accentHex}24`
                         : active
-                          ? `${spec.accentHex}18`
-                          : '#0E121B',
+                          ? `${spec.accentHex}17`
+                          : '#201F1C',
                       boxShadow: hovered
                         ? `0 0 18px ${spec.accentHex}4D, inset 0 0 10px ${spec.accentHex}26`
                         : active
@@ -1799,10 +1799,10 @@ export const SparringView: React.FC<SparringViewProps> = ({
                     <span
                       aria-hidden="true"
                       className={`h-7 w-7 transition-all duration-150 ${
-                        hovered ? 'scale-110' : active ? 'scale-105' : 'opacity-80'
+                        hovered ? 'scale-110' : active ? 'scale-105' : 'opacity-70'
                       }`}
                       style={{
-                        backgroundColor: lit ? spec.accentHex : '#94A3B8',
+                        backgroundColor: lit ? spec.accentHex : '#9E9B95',
                         WebkitMaskImage: `url(${spec.iconSrc})`,
                         maskImage: `url(${spec.iconSrc})`,
                         WebkitMaskRepeat: 'no-repeat',
@@ -1822,17 +1822,17 @@ export const SparringView: React.FC<SparringViewProps> = ({
 
           {/* GM Legends Portrait Row — 4 Real Grandmaster Headshot Cards */}
           <div className="shrink-0">
-            <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+            <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider text-[#8E8C88]">
               <span>Khiêu chiến Đại Kiện Tướng</span>
               {previewGmPreset ? (
                 <span
-                  className="truncate font-display tabular-nums transition-colors duration-150"
+                  className="truncate transition-colors duration-150"
                   style={{ color: previewGmPreset.accentHex }}
                 >
                   {previewGmPreset.nameVi} • {previewGmPreset.elo}
                 </span>
               ) : (
-                <span className="truncate text-slate-400">Chọn chân dung để thách đấu</span>
+                <span className="truncate text-[#6E6C68]">Chọn chân dung để thách đấu</span>
               )}
             </div>
             <div className="grid grid-cols-4 gap-2">
@@ -1870,12 +1870,12 @@ export const SparringView: React.FC<SparringViewProps> = ({
                     }}
                     className="group relative flex h-14 items-center justify-center rounded-xl border transition-all duration-150"
                     style={{
-                      borderColor: lit ? gm.accentHex : 'rgba(148, 163, 184, 0.16)',
+                      borderColor: lit ? gm.accentHex : '#34322F',
                       backgroundColor: hovered
                         ? `${gm.accentHex}24`
                         : active
                           ? `${gm.accentHex}18`
-                          : '#0E121B',
+                          : '#201F1C',
                       boxShadow: hovered
                         ? `0 0 18px ${gm.accentHex}4D, inset 0 0 10px ${gm.accentHex}26`
                         : active
@@ -1892,7 +1892,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
                             : 'opacity-85 group-hover:opacity-100'
                       }`}
                       style={{
-                        borderColor: lit ? gm.accentHex : 'rgba(148, 163, 184, 0.24)',
+                        borderColor: lit ? gm.accentHex : '#3E3C38',
                       }}
                     >
                       <img
@@ -1904,10 +1904,10 @@ export const SparringView: React.FC<SparringViewProps> = ({
                       />
                     </div>
                     <span
-                      className="pointer-events-none absolute bottom-0.5 right-1 rounded px-1 py-[0.5px] font-display text-[9px] font-black leading-tight tabular-nums shadow"
+                      className="pointer-events-none absolute bottom-0.5 right-1 rounded px-1 py-[0.5px] font-mono text-[9px] font-black leading-tight shadow"
                       style={{
-                        backgroundColor: lit ? gm.accentHex : '#0D1017E6',
-                        color: lit ? '#0D1017' : '#E2E8F0',
+                        backgroundColor: lit ? gm.accentHex : '#161513E6',
+                        color: lit ? '#141311' : '#CFCBC4',
                       }}
                     >
                       {gm.elo}
@@ -1932,12 +1932,12 @@ export const SparringView: React.FC<SparringViewProps> = ({
           {/* Elo + Time Control (Bot always plays at fast pacing) */}
           <div className="grid grid-cols-2 gap-2 shrink-0">
             <div>
-              <div className="mb-1 flex items-center justify-between gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-300">
+              <div className="mb-1 flex items-center justify-between gap-1 text-[10px] font-bold text-[#8E8C88]">
                 <label htmlFor="sparring-elo-select">Trình độ</label>
                 {activeGmPreset && (
                   <span
                     data-testid="sparring-gm-elo-indicator"
-                    className="truncate font-display font-extrabold normal-case tabular-nums"
+                    className="truncate font-extrabold"
                     style={{ color: activeGmPreset.accentHex }}
                   >
                     {activeGmPreset.nameVi} ({activeGmPreset.elo} Elo)
@@ -1953,7 +1953,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
                   setSelectedGmId(null);
                   setBotElo(Number(e.target.value));
                 }}
-                className="w-full rounded-xl border border-slate-400/[0.16] bg-[#0E121B] px-2.5 py-1.5 font-display text-[11px] font-bold tabular-nums text-slate-100 transition focus:border-[#81B64C] focus:outline-none focus:ring-2 focus:ring-[#81B64C]/25 disabled:opacity-50"
+                className="w-full rounded-lg border border-[#3B3936] bg-[#302E2B] px-2.5 py-1.5 text-[11px] font-bold text-white focus:border-[#81B64C] focus:outline-none"
               >
                 {activeGmPreset && (
                   <option value={activeGmPreset.elo}>
@@ -1971,9 +1971,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-300">
-                Đồng hồ
-              </label>
+              <label className="mb-1 block text-[10px] font-bold text-[#8E8C88]">Đồng hồ</label>
               <select
                 data-testid="sparring-time-select"
                 value={isLuffyRaidActive ? 'blitz_5_0' : timeControl}
@@ -1988,7 +1986,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
                     nextTimeControl: nextTc,
                   });
                 }}
-                className="w-full rounded-xl border border-slate-400/[0.16] bg-[#0E121B] px-2.5 py-1.5 font-display text-[11px] font-bold tabular-nums text-slate-100 transition focus:border-[#81B64C] focus:outline-none focus:ring-2 focus:ring-[#81B64C]/25 disabled:opacity-50"
+                className="w-full rounded-lg border border-[#3B3936] bg-[#302E2B] px-2.5 py-1.5 text-[11px] font-bold text-white focus:border-[#81B64C] focus:outline-none"
               >
                 {(Object.keys(SPARRING_TIME_CONTROLS) as SparringTimeControlId[]).map((k) => (
                   <option key={k} value={k}>
@@ -2007,7 +2005,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
                 data-testid="sparring-undo-btn"
                 disabled={undoCount === 0 || botThinking}
                 onClick={handleUndoLastTurn}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-400/[0.16] bg-[#1F2637] px-2.5 py-1.5 text-[11px] font-bold text-slate-200 transition hover:border-[#81B64C]/60 hover:bg-[#283147] hover:text-white disabled:opacity-40"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#3B3936] bg-[#2F2D2A] px-2.5 py-1.5 text-[11px] font-bold text-[#E5E4E2] transition hover:border-[#81B64C] hover:text-white disabled:opacity-40"
               >
                 <Undo2 className="h-3.5 w-3.5 text-[#81B64C]" />
                 Đi lại 1 lượt
@@ -2017,7 +2015,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
                 data-testid="sparring-hint-btn"
                 disabled={hintLoading || botThinking || chessState.turn() !== playerColor}
                 onClick={() => void handleRequestHint()}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-400/[0.16] bg-[#1F2637] px-2.5 py-1.5 text-[11px] font-bold text-[#FFE29A] transition hover:border-[#F5C563]/60 hover:bg-[#283147] hover:text-white disabled:opacity-40"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#3B3936] bg-[#2F2D2A] px-2.5 py-1.5 text-[11px] font-bold text-[#FFE29A] transition hover:border-[#F5C563] hover:text-white disabled:opacity-40"
               >
                 <GameIcon name="light-bulb" className="h-3.5 w-3.5 text-[#F5C563]" />
                 {hintLoading ? 'Đang tính...' : 'Gợi ý nước đi'}
@@ -2026,24 +2024,24 @@ export const SparringView: React.FC<SparringViewProps> = ({
           )}
 
           {activePremove && (
-            <div className="shrink-0 flex items-center justify-between rounded-xl border border-[#EB4436]/55 bg-[#EB4436]/15 px-3 py-1.5 text-xs font-bold text-[#ffb4ad]">
+            <div className="shrink-0 flex items-center justify-between rounded-lg border border-[#EB4436]/55 bg-[#EB4436]/15 px-3 py-1.5 text-xs font-bold text-[#ffb4ad]">
               <span className="inline-flex items-center gap-1.5">
                 <GameIcon name="power-lightning" className="h-3.5 w-3.5 text-[#F5C563]" />
                 <span>
                   Đặt trước: <span className="font-mono text-white">{activePremove.from} → {activePremove.to}</span>
                 </span>
               </span>
-              <span className="text-[10px] text-[#ffb4ad]/85">Chuột phải / Esc hủy</span>
+              <span className="text-[10px] text-[#ffb4ad]/80">Chuột phải / Esc hủy</span>
             </div>
           )}
 
           {pendingBlunderWarning && (
-            <div className="shrink-0 rounded-xl border border-[#E58F2A]/60 bg-[#E58F2A]/14 p-3">
-              <div className="inline-flex items-center gap-1.5 font-display text-xs font-extrabold text-[#F5C563]">
+            <div className="shrink-0 rounded-lg border border-[#E58F2A]/60 bg-[#E58F2A]/15 p-3">
+              <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#F5C563]">
                 <GameIcon name="magic-shield" className="h-4 w-4 text-[#F5C563]" />
                 <span>Khiên Gia Sư phát hiện nước đi nguy hiểm!</span>
               </div>
-              <p className="mt-1 text-xs text-slate-200">
+              <p className="mt-1 text-xs text-[#EBEBEB]">
                 Rút lại nước vừa đi? Gợi ý tốt hơn:{' '}
                 <span className="font-mono font-bold text-[#81B64C]">
                   {pendingBlunderWarning.bestSan}
@@ -2087,21 +2085,21 @@ export const SparringView: React.FC<SparringViewProps> = ({
           )}
 
           {/* 2-Column PGN Move Sheet */}
-          <div className="flex-1 min-h-[110px] overflow-y-auto rounded-xl border border-slate-400/[0.16] bg-[#0E121B] p-2 shadow-inner">
+          <div className="flex-1 min-h-[110px] overflow-y-auto rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
             {movePairs.length === 0 ? (
-              <div className="flex h-full items-center justify-center px-4 text-center text-xs text-slate-400">
+              <div className="flex h-full items-center justify-center text-xs text-[#787570] text-center px-4">
                 Chưa có nước đi nào — kéo quân trên bàn cờ để bắt đầu và nghe Gia sư bình luận trực tiếp!
               </div>
             ) : (
-              <div className="space-y-0.5 font-mono text-xs tabular-nums">
+              <div className="space-y-0.5 font-mono text-xs">
                 {movePairs.map((p) => (
                   <div
                     key={p.num}
-                    className="grid grid-cols-12 items-center rounded-lg px-2.5 py-1 odd:bg-white/[0.03]"
+                    className="grid grid-cols-12 items-center rounded px-2 py-1 odd:bg-[#262421]"
                   >
-                    <span className="col-span-2 text-slate-400">{p.num}.</span>
+                    <span className="col-span-2 text-[#787570]">{p.num}.</span>
                     <span className="col-span-5 font-bold text-white">{p.white}</span>
-                    <span className="col-span-5 font-bold text-slate-300">{p.black ?? ''}</span>
+                    <span className="col-span-5 font-bold text-[#C2BFBA]">{p.black ?? ''}</span>
                   </div>
                 ))}
               </div>
@@ -2130,10 +2128,8 @@ export const SparringView: React.FC<SparringViewProps> = ({
           )}
 
           {gameOverText && (
-            <div className="shrink-0 space-y-2 rounded-xl border border-[#81B64C]/55 bg-[#81B64C]/14 p-3 text-center">
-              <div className="font-display text-sm font-extrabold tracking-wide text-white">
-                {gameOverText}
-              </div>
+            <div className="shrink-0 space-y-2 rounded-lg border border-[#81B64C]/60 bg-[#81B64C]/15 p-3 text-center">
+              <div className="text-sm font-extrabold text-white">{gameOverText}</div>
               {lastCompletedPgn && (
                 <div className="flex gap-2">
                   {onReviewCompletedMatch && (
@@ -2171,7 +2167,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
         </div>
 
         {/* Footer Controls */}
-        <div className="flex gap-2 rounded-b-2xl border-t border-white/[0.07] bg-[#121621]/95 p-3.5">
+        <div className="flex gap-2 rounded-b-xl border-t border-[#1E1D1A] bg-[#21201D] p-3.5">
           {!gameOverText && !pendingBlunderWarning && moveHistorySan.length >= 2 && (
             <button
               type="button"

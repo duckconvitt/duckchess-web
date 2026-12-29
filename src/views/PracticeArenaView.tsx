@@ -55,8 +55,8 @@ export const PracticeArenaView: React.FC<PracticeArenaViewProps> = ({
   return (
     <div className="space-y-3">
       {/* Compact Top Sub-Navigation Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-400/[0.15] bg-[#171C28]/95 px-3.5 py-2.5 shadow-[0_18px_44px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-sm">
-        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-400/[0.16] bg-[#0E121B] p-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#3B3936] bg-[#262421] px-3.5 py-2.5 shadow-md">
+        <div className="flex flex-wrap items-center gap-1.5">
           {tabs.map((tab) => {
             const active = activePillar === tab.id;
             return (
@@ -65,21 +65,15 @@ export const PracticeArenaView: React.FC<PracticeArenaViewProps> = ({
                 type="button"
                 data-testid={`practice-pillar-${tab.id}`}
                 onClick={() => setActivePillar(tab.id)}
-                className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-extrabold transition duration-150 ${
+                className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition ${
                   active
-                    ? 'border-[#81B64C]/70 bg-gradient-to-b from-[#81B64C]/22 to-[#81B64C]/10 text-white shadow-[0_0_16px_rgba(129,182,76,0.18),inset_0_1px_0_rgba(255,255,255,0.08)]'
-                    : 'border-transparent bg-transparent text-slate-300 hover:border-slate-400/[0.16] hover:bg-[#1F2637] hover:text-white'
+                    ? 'border-[#81B64C] bg-[#2F3528] text-white shadow-sm'
+                    : 'border-[#34322F] bg-[#21201D] text-[#A7A6A2] hover:border-[#4A4743] hover:text-white'
                 }`}
               >
                 {tab.icon}
-                <span className="font-display tracking-wide">{tab.labelVi}</span>
-                <span
-                  className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
-                    active
-                      ? 'border-[#81B64C]/35 bg-[#0D1017]/90 text-slate-100'
-                      : 'border-slate-400/[0.16] bg-[#171C28] text-slate-300'
-                  }`}
-                >
+                <span>{tab.labelVi}</span>
+                <span className="inline-flex items-center gap-1 rounded bg-[#181715] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#D4D2CE]">
                   {tab.badge}
                 </span>
               </button>
@@ -87,7 +81,7 @@ export const PracticeArenaView: React.FC<PracticeArenaViewProps> = ({
           })}
         </div>
 
-        <div className="hidden xl:inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-300">
+        <div className="hidden xl:inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#A7A6A2]">
           <GameIcon name="trophy-cup" className="h-4 w-4 text-[#F5C563]" />
           <span>Rèn phản xạ chiến thuật, thuộc khai cuộc & chinh phục tàn cuộc chuẩn</span>
         </div>

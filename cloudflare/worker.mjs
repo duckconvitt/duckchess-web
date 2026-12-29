@@ -13,6 +13,7 @@ import { handleEdgeTtsRequest } from './edgeTts.mjs';
 import { handleExtensionApiRequest } from './extBillingService.mjs';
 import { syncGoogleFormVoiceRewards } from './googleFormRewardSync.mjs';
 import {
+  computeInviteCodeCandidateInfo,
   extractSubmittedVoiceKey,
   getVerifiedInternalCodeInfo,
   INTERNAL_VOICE_PACKS,
@@ -557,9 +558,9 @@ async function handleD1ApiRequest(request, env, url, clientIp) {
     }
 
     if (method === 'POST' && pathname === '/api/db/gems/open-voice-chest') {
-      enforceMemoryRateLimit(`gem_chest_ip:${clientIp}`, 10, 60_000);
+      enforceMemoryRateLimit(`gem_chest_ip:${clientIp}`, 25, 60_000);
       const { user: authUser } = await requireAuthenticatedUser(request, db);
-      enforceMemoryRateLimit(`gem_chest_u:${authUser.id}`, 8, 60_000);
+      enforceMemoryRateLimit(`gem_chest_u:${authUser.id}`, 20, 60_000);
       const out = await db.openVoiceChest(authUser.id, env);
       const grantSecret = resolveVoiceGrantSecret(env);
       let grant = null;
@@ -848,7 +849,16 @@ export default {
         const body = await readRequestJson(request, 4096);
         const submitted = body?.code || '';
 
-        const codeInfo = await getVerifiedInternalCodeInfo(submitted, voiceSecrets);
+        let codeInfo = await getVerifiedInternalCodeInfo(submitted, voiceSecrets);
+        if (!codeInfo) {
+          const candidate = await computeInviteCodeCandidateInfo(submitted);
+          if (
+            candidate &&
+            (await db.isValidChestGiftCodeHash(candidate.codeHash, candidate.voiceId))
+          ) {
+            codeInfo = { voiceId: candidate.voiceId, codeHash: candidate.codeHash };
+          }
+        }
         if (!codeInfo) {
           return jsonResponse(
             { ok: false, error: 'Mã nội bộ không chính xác hoặc không tồn tại.' },

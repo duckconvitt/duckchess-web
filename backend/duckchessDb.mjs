@@ -30,10 +30,13 @@ import {
   diffYmdDays,
   evaluateCurriculumCompletion,
   extractPublicCodeFromSepayPayload,
+  generateRandomAlnum16,
   getVietnamDateYmd,
   LUFFY_WIN_REWARD_GEMS,
+  mapVoiceChestHistoryRow,
   pickRandomVoiceFromChest,
   VOICE_CHEST_COST_GEMS,
+  VOICE_INVITE_CODE_SALTS,
 } from '../cloudflare/sepayHelper.mjs';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
@@ -148,11 +151,14 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     CREATE TABLE IF NOT EXISTS gem_wallets (user_id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0), total_earned INTEGER NOT NULL DEFAULT 0, total_donated_vnd INTEGER NOT NULL DEFAULT 0, last_checkin_date_vn TEXT, checkin_streak INTEGER NOT NULL DEFAULT 0, total_checkins INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS gem_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, delta_gems INTEGER NOT NULL, balance_after INTEGER NOT NULL, note_vi TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sepay_webhook_logs (sepay_tx_id TEXT PRIMARY KEY, gateway TEXT, transaction_date TEXT, account_number TEXT, transfer_type TEXT NOT NULL, transfer_amount INTEGER NOT NULL, reference_code TEXT, content TEXT, matched_user_id TEXT, matched_public_code TEXT, gems_awarded INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS voice_chest_history (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, voice_id TEXT NOT NULL, outcome_type TEXT NOT NULL, gift_code TEXT, code_hash TEXT UNIQUE, spent_gems INTEGER NOT NULL DEFAULT 10, created_at TEXT NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE);
     CREATE INDEX IF NOT EXISTS idx_matches_user_played ON matches(user_id, played_at DESC);
     CREATE INDEX IF NOT EXISTS idx_friendships_req ON friendships(requester_id);
     CREATE INDEX IF NOT EXISTS idx_friendships_addr ON friendships(addressee_id);
     CREATE INDEX IF NOT EXISTS idx_voice_redemptions_user ON voice_code_redemptions(user_id);
     CREATE INDEX IF NOT EXISTS idx_voice_pack_redemptions_user ON voice_pack_redemptions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_voice_chest_history_user ON voice_chest_history(user_id, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_voice_chest_history_hash ON voice_chest_history(code_hash);
   `);
   const insertUserStmt = db.prepare('INSERT INTO users (id, username, public_code, password_hash, display_name, bio, provider, avatar_color, elo_rating, tier, xp, streak, is_pro, license_key, onboarding_completed, learner_track, profile_json, terms_accepted_at, privacy_accepted_at, consent_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
 
@@ -1236,6 +1242,17 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       )
       .all(uid, `milestone:campaign_full:${uid}`, `milestone:luffy_win:${uid}`);
     const claimedKeys = new Set(claimedRows.map((r) => String(r.idempotency_key)));
+    const chestRows = db
+      .prepare(
+        `SELECT h.id, h.voice_id, h.outcome_type, h.gift_code, h.spent_gems, h.created_at,
+                r.user_id AS redeemed_user_id, r.redeemed_at
+           FROM voice_chest_history h
+           LEFT JOIN voice_pack_redemptions r ON r.code_hash = h.code_hash
+          WHERE h.user_id = ?
+          ORDER BY h.id DESC
+          LIMIT 30`,
+      )
+      .all(uid);
 
     const todayVn = getVietnamDateYmd(nowMs);
     const lastCheckin = walletRow?.last_checkin_date_vn ? String(walletRow.last_checkin_date_vn) : null;
@@ -1276,6 +1293,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
         noteVi: String(t.note_vi || ''),
         createdAt: String(t.created_at),
       })),
+      chestHistory: chestRows.map(mapVoiceChestHistoryRow),
       donate: buildSepayDonateClientConfig(envLike, userRow.public_code),
     };
   }
@@ -1386,6 +1404,33 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     throw err;
   }
 
+  function mintNodeVoiceGiftCodeSync(voiceId) {
+    const vid = String(voiceId || '').trim();
+    const salt = VOICE_INVITE_CODE_SALTS[vid];
+    if (!salt) {
+      throw new Error('Gói giọng đọc không hợp lệ để tạo mã quà tặng.');
+    }
+    const suffix16 = generateRandomAlnum16();
+    const giftCode = `duckchess-${vid}-${suffix16}`;
+    const codeHash = crypto
+      .createHash('sha256')
+      .update(`${salt}${giftCode}`)
+      .digest('hex');
+    return { voiceId: vid, giftCode, codeHash };
+  }
+
+  function isValidChestGiftCodeHash(codeHash, voiceId) {
+    const hash = String(codeHash || '').trim().toLowerCase();
+    const vid = String(voiceId || '').trim();
+    if (hash.length !== 64 || !vid) return false;
+    const row = db
+      .prepare(
+        "SELECT 1 AS ok FROM voice_chest_history WHERE code_hash = ? AND voice_id = ? AND outcome_type = 'duplicate_code' LIMIT 1",
+      )
+      .get(hash, vid);
+    return Boolean(row);
+  }
+
   function openVoiceChest(
     userId,
     envLike = process.env,
@@ -1397,17 +1442,6 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     if (!userRow) {
       const err = new Error('Không tìm thấy tài khoản người dùng.');
       err.statusCode = 404;
-      throw err;
-    }
-
-    const existingUnlocks = getVoiceUnlocksForUser(uid);
-    const ownedIds = existingUnlocks.map((u) => u.voiceId);
-    const winner = pickRandomVoiceFromChest(ownedIds, randomFloatFn);
-    if (!winner) {
-      const err = new Error(
-        'Bạn đã sưu tầm đủ trọn bộ 5/5 giọng đọc đặc biệt! Hệ thống giữ nguyên số Gem của bạn.',
-      );
-      err.statusCode = 409;
       throw err;
     }
 
@@ -1430,29 +1464,50 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       throw err;
     }
 
-    const codeHash = `gem_chest_${uid}_${winner.voiceId}`.slice(0, 64);
-    const unlockIns = db
-      .prepare(
-        'INSERT OR IGNORE INTO voice_pack_redemptions (code_hash, voice_id, user_id, redeemed_at) VALUES (?, ?, ?, ?)',
-      )
-      .run(codeHash, winner.voiceId, uid, nowIso);
+    const existingUnlocks = getVoiceUnlocksForUser(uid);
+    const ownedSet = new Set(existingUnlocks.map((u) => u.voiceId));
+    const winner = pickRandomVoiceFromChest([...ownedSet], randomFloatFn);
 
-    if (Number(unlockIns?.changes ?? 0) !== 1) {
-      db.prepare('UPDATE gem_wallets SET balance = balance + ?, updated_at = ? WHERE user_id = ?').run(
-        VOICE_CHEST_COST_GEMS,
-        nowIso,
-        uid,
-      );
-      const err = new Error(
-        'Phiên mở rương bị trùng thao tác đồng thời — hệ thống đã hoàn lại nguyên vẹn 10 Gems của bạn.',
-      );
-      err.statusCode = 409;
-      throw err;
+    let outcomeType = 'unlocked';
+    let giftCode = null;
+    let historyCodeHash = null;
+
+    if (!ownedSet.has(winner.voiceId)) {
+      const directHash = `gem_chest_${uid}_${winner.voiceId}`.slice(0, 64);
+      const unlockIns = db
+        .prepare(
+          'INSERT OR IGNORE INTO voice_pack_redemptions (code_hash, voice_id, user_id, redeemed_at) VALUES (?, ?, ?, ?)',
+        )
+        .run(directHash, winner.voiceId, uid, nowIso);
+
+      if (Number(unlockIns?.changes ?? 0) !== 1) {
+        const minted = mintNodeVoiceGiftCodeSync(winner.voiceId);
+        outcomeType = 'duplicate_code';
+        giftCode = minted.giftCode;
+        historyCodeHash = minted.codeHash;
+      }
+    } else {
+      const minted = mintNodeVoiceGiftCodeSync(winner.voiceId);
+      outcomeType = 'duplicate_code';
+      giftCode = minted.giftCode;
+      historyCodeHash = minted.codeHash;
     }
+
+    const histIns = db
+      .prepare(
+        'INSERT INTO voice_chest_history (user_id, voice_id, outcome_type, gift_code, code_hash, spent_gems, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(uid, winner.voiceId, outcomeType, giftCode, historyCodeHash, VOICE_CHEST_COST_GEMS, nowIso);
+    const chestHistoryId = Number(histIns?.lastInsertRowid || 0);
 
     const wAfter = db.prepare('SELECT balance FROM gem_wallets WHERE user_id = ? LIMIT 1').get(uid);
     const balanceAfter = Number(wAfter?.balance || 0);
     const idemKey = `chest_open:${uid}:${winner.voiceId}:${nowMs}_${crypto.randomBytes(4).toString('hex')}`;
+    const txNoteVi =
+      outcomeType === 'duplicate_code'
+        ? `Mở Rương Giọng Đọc (-${VOICE_CHEST_COST_GEMS} Gems) → Trùng ${winner.nameVi} (Nhận Mã Code)`
+        : `Mở Rương Giọng Đọc (-${VOICE_CHEST_COST_GEMS} Gems) → Mở khóa ${winner.nameVi}`;
+
     db.prepare(
       'INSERT INTO gem_transactions (user_id, idempotency_key, kind, delta_gems, balance_after, note_vi, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
     ).run(
@@ -1461,7 +1516,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       'voice_chest_open',
       -VOICE_CHEST_COST_GEMS,
       balanceAfter,
-      `Mở Rương Giọng Đọc (-${VOICE_CHEST_COST_GEMS} Gems) → Trúng ${winner.nameVi}`,
+      txNoteVi,
       nowIso,
     );
 
@@ -1475,9 +1530,15 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       rarityLabelVi: winner.rarityLabelVi,
       colorHex: winner.colorHex,
       spentGems: VOICE_CHEST_COST_GEMS,
+      outcomeType,
+      giftCode,
+      chestHistoryId,
       unlockedVoices: updatedUnlocks.map((u) => u.voiceId),
       status,
-      messageVi: `Chúc mừng! Bạn đã mở trúng giọng đọc ${winner.nameVi} (${winner.rarityLabelVi})!`,
+      messageVi:
+        outcomeType === 'duplicate_code'
+          ? `Bạn quay trúng ${winner.nameVi} (đã sở hữu) — hệ thống đã trao cho bạn 1 Mã Code ${winner.nameVi} dùng 1 lần để tặng bạn bè!`
+          : `Chúc mừng! Bạn đã mở trúng giọng đọc ${winner.nameVi} (${winner.rarityLabelVi})!`,
     };
   }
 
@@ -1576,7 +1637,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     respondFriendRequest, getFriendshipOverview, recordMatch, listMatches,
     getVoiceUnlocksForUser, getVoiceUnlockForUser, redeemVoiceInviteCode, grantVoiceFromFormSubmission,
     getLuffyBossStatus, startLuffyBossChallenge, completeLuffyBossChallenge,
-    getGemWalletStatus, claimDailyGemCheckin, claimGemMilestone, openVoiceChest, processSepayWebhook,
+    getGemWalletStatus, claimDailyGemCheckin, claimGemMilestone, isValidChestGiftCodeHash, openVoiceChest, processSepayWebhook,
   };
 }
 

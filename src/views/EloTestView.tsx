@@ -110,8 +110,8 @@ const PillarPentagonRadar: React.FC<{ scores: EloPillarScores }> = ({ scores }) 
           <polygon
             key={ring}
             points={pts}
-            fill={ring === 1 ? 'rgba(14, 18, 27, 0.72)' : 'none'}
-            stroke="rgba(148, 163, 184, 0.22)"
+            fill={ring === 1 ? 'rgba(33, 32, 29, 0.55)' : 'none'}
+            stroke="#3C3A37"
             strokeWidth={ring === 1 ? 1.4 : 1}
             strokeDasharray={ring < 1 ? '3 3' : undefined}
           />
@@ -128,7 +128,7 @@ const PillarPentagonRadar: React.FC<{ scores: EloPillarScores }> = ({ scores }) 
             y1={cy}
             x2={outer.x}
             y2={outer.y}
-            stroke="rgba(148, 163, 184, 0.2)"
+            stroke="#3C3A37"
             strokeWidth={1}
           />
         );
@@ -151,7 +151,7 @@ const PillarPentagonRadar: React.FC<{ scores: EloPillarScores }> = ({ scores }) 
           cy={pt.y}
           r={4.6}
           fill={ELO_PILLAR_META[pt.pillar].colorHex}
-          stroke="#0E121B"
+          stroke="#181715"
           strokeWidth={1.6}
         />
       ))}
@@ -170,7 +170,7 @@ const PillarPentagonRadar: React.FC<{ scores: EloPillarScores }> = ({ scores }) 
             <text
               textAnchor={anchor}
               y={-2}
-              fill="#E2E8F0"
+              fill="#EBEBEB"
               fontSize="11"
               fontWeight="700"
             >
@@ -776,10 +776,10 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
   // =========================================================================
   if (phase === 'anchor') {
     return (
-      <div className="flex w-full items-center justify-center px-2 py-4 sm:px-4 sm:py-6 text-slate-100">
+      <div className="flex w-full items-center justify-center px-2 py-4 sm:px-4 sm:py-6 text-[#EBEBEB]">
         <div className="w-full max-w-4xl">
           {/* Prominent Top Bar: Back ("Tôi chưa muốn làm ngay bây giờ") + Skip to 400 Elo */}
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-400/[0.15] bg-[#171C28]/95 p-3 shadow-[0_18px_44px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-sm">
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#3B3936] bg-[#21201D] p-3 shadow-lg">
             <button
               type="button"
               onClick={handleDeferNow}
@@ -800,14 +800,14 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
           </div>
 
           <div className="mb-7 text-center">
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-slate-400/[0.16] bg-[#1F2637] px-3.5 py-1 text-xs font-bold text-[#F5C563] shadow-sm">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-[#3B3936] bg-[#262421] px-3.5 py-1 text-xs font-bold text-[#F5C563]">
               <GameIcon name="compass" className="h-3.5 w-3.5 text-[#81B64C]" />
               Định vị Elo Thích ứng · 10 thử thách đa chiều
             </div>
-            <h1 className="mt-3 font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+            <h1 className="mt-3 text-2xl font-extrabold text-white sm:text-3xl">
               Bước 1/2: Chọn mức quen thuộc hiện tại của bạn
             </h1>
-            <p className="mx-auto mt-2.5 max-w-2xl text-sm leading-relaxed text-slate-300">
+            <p className="mx-auto mt-2.5 max-w-2xl text-sm leading-relaxed text-[#A7A6A2]">
               Hệ thống thích ứng sẽ dựa vào mốc này để chọn câu mở đầu vừa sức, sau đó tự tăng/giảm
               độ khó theo từng nước đi thực tế của bạn.
             </p>
@@ -819,7 +819,7 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
                 key={opt.id}
                 type="button"
                 onClick={() => handleStartWithAnchor(opt.id)}
-                className="group flex flex-col justify-between rounded-2xl border border-slate-400/[0.15] bg-[#171C28]/95 p-5 text-left shadow-[0_18px_44px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-sm transition duration-150 hover:-translate-y-0.5 hover:bg-[#1F2637]"
+                className="group flex flex-col justify-between rounded-xl border-2 border-[#3B3936] bg-[#262421] p-5 text-left shadow-xl transition hover:-translate-y-0.5 hover:bg-[#2B2926]"
                 style={{
                   borderColor: undefined,
                 }}
@@ -827,12 +827,12 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
                   e.currentTarget.style.borderColor = opt.accentHex;
                 }}
                 onMouseLeave={(e) => {
-                  e.currentTarget.style.borderColor = '';
+                  e.currentTarget.style.borderColor = '#3B3936';
                 }}
               >
                 <div>
                   <div className="flex items-center justify-between gap-3">
-                    <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-slate-400/[0.16] bg-[#0E121B] shadow-inner">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[#3B3936] bg-[#302E2B]">
                       <ChessPieceSvg
                         color="w"
                         type={ANCHOR_PIECE_MAP[opt.id]}
@@ -840,7 +840,7 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
                       />
                     </div>
                     <span
-                      className="rounded-lg px-2.5 py-1 font-display text-xs font-extrabold tabular-nums"
+                      className="rounded-md px-2.5 py-1 font-mono text-xs font-extrabold"
                       style={{
                         backgroundColor: `${opt.accentHex}22`,
                         color: opt.accentHex,
@@ -850,14 +850,12 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
                     </span>
                   </div>
 
-                  <h2 className="mt-3.5 font-display text-lg font-extrabold tracking-wide text-white">
-                    {opt.titleVi}
-                  </h2>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-300">{opt.descVi}</p>
+                  <h2 className="mt-3.5 text-lg font-extrabold text-white">{opt.titleVi}</h2>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[#A7A6A2]">{opt.descVi}</p>
                 </div>
 
                 <div
-                  className="mt-4 inline-flex items-center gap-1.5 font-display text-xs font-extrabold tabular-nums transition-transform group-hover:translate-x-1"
+                  className="mt-4 inline-flex items-center gap-1.5 text-xs font-extrabold transition-transform group-hover:translate-x-1"
                   style={{ color: opt.accentHex }}
                 >
                   Bắt đầu từ mốc ~{opt.mu0} Elo
@@ -867,7 +865,7 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
             ))}
           </div>
 
-          <div className="mt-6 text-center text-xs text-slate-400">
+          <div className="mt-6 text-center text-xs text-[#A7A6A2]">
             Bạn cũng có thể bấm <strong className="text-[#c9f09f]">&quot;Học từ đầu (400 Elo · Học từ Ải 1)&quot;</strong> ở góc trên nếu chưa biết cách đi các quân cờ.
           </div>
         </div>
@@ -896,8 +894,8 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
     const weakest = finalResult.weakestPillar ?? 'endgame';
 
     return (
-      <div className="flex w-full items-center justify-center px-2 py-4 sm:px-4 sm:py-6 text-slate-100">
-        <div className="w-full max-w-4xl rounded-2xl border border-slate-400/[0.15] bg-[#171C28]/95 p-6 shadow-[0_18px_44px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-sm sm:p-8">
+      <div className="flex w-full items-center justify-center px-2 py-4 sm:px-4 sm:py-6 text-[#EBEBEB]">
+        <div className="w-full max-w-4xl rounded-2xl border border-[#3B3936] bg-[#262421] p-6 shadow-2xl sm:p-8">
           <div className="mb-2 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <img
@@ -905,7 +903,7 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
                 alt="DuckChess"
                 className="h-8 w-8 object-contain"
               />
-              <span className="font-display text-xs font-extrabold tracking-wide text-white">
+              <span className="text-xs font-extrabold text-white">
                 DuckChess · Định vị trình độ hoàn tất ({user?.displayName ?? 'Kỳ thủ'})
               </span>
             </div>
@@ -913,32 +911,32 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
 
           {/* Hero Elo & Confidence Badge */}
           <div className="text-center">
-            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/25 bg-[#E58F2A]/20 text-[#F5C563]">
+            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#E58F2A]/20 text-[#F5C563]">
               <GameIcon name="laurel-crown" className="h-8 w-8 text-[#F5C563]" />
             </div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#81B64C]/35 bg-[#81B64C]/18 px-3.5 py-1 text-xs font-bold text-[#9fd367]">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#81B64C]/20 px-3.5 py-1 text-xs font-bold text-[#9fd367]">
               Báo Cáo Chẩn Đoán Năng Lực Cờ Vua Đa Chiều
             </span>
             <div className="mt-3 flex flex-wrap items-baseline justify-center gap-2">
-              <h2 className="font-display text-4xl font-black tracking-tight tabular-nums text-white sm:text-5xl">
+              <h2 className="text-4xl font-black text-white sm:text-5xl">
                 {finalResult.estimatedElo} <span className="text-[#F5C563]">Elo</span>
               </h2>
-              <span className="rounded-xl border border-slate-400/[0.16] bg-[#0E121B] px-2.5 py-1 font-display text-sm font-bold tabular-nums text-slate-300">
+              <span className="rounded-lg border border-[#3B3936] bg-[#21201D] px-2.5 py-1 font-mono text-sm font-bold text-[#A7A6A2]">
                 ±{rd}
               </span>
             </div>
-            <p className="mt-1.5 font-display text-xs font-bold tabular-nums text-[#38BDF8]">
+            <p className="mt-1.5 text-xs font-bold text-[#56B4E9]">
               Khoảng thực lực: {ciLow} – {ciHigh} Elo · {confLabel}
             </p>
-            <p className="mt-1 text-sm font-extrabold text-slate-200">
-              Hạng định vị: <span className="font-display text-[#F5C563]">{finalResult.tierLabelVi}</span>
+            <p className="mt-1 text-sm font-extrabold text-[#EBEBEB]">
+              Hạng định vị: <span className="text-[#F5C563]">{finalResult.tierLabelVi}</span>
             </p>
           </div>
 
           {/* 5-Pillar SVG Pentagon Radar Chart + 5 Color-Coded Skill Progress Bars */}
-          <div className="mt-6 grid items-center gap-5 rounded-2xl border border-slate-400/[0.16] bg-[#0E121B] p-5 shadow-inner md:grid-cols-12">
+          <div className="mt-6 grid items-center gap-5 rounded-xl border border-[#3B3936] bg-[#21201D] p-5 md:grid-cols-12">
             <div className="md:col-span-5">
-              <div className="mb-1 text-center font-display text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              <div className="mb-1 text-center text-[11px] font-bold uppercase tracking-wider text-[#8E8C88]">
                 Bản đồ 5 trụ cột tư duy
               </div>
               <PillarPentagonRadar scores={pillarScores} />
@@ -954,7 +952,7 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
                 return (
                   <div key={pillar} className="space-y-1">
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-2 font-bold text-slate-200">
+                      <div className="flex items-center gap-2 font-bold text-[#EBEBEB]">
                         <span
                           className="h-2.5 w-2.5 rounded-full"
                           style={{ backgroundColor: meta.colorHex }}
@@ -971,11 +969,9 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
                           </span>
                         )}
                       </div>
-                      <span className="font-display font-extrabold tabular-nums text-white">
-                        {val}/100
-                      </span>
+                      <span className="font-mono font-extrabold text-white">{val}/100</span>
                     </div>
-                    <div className="h-2.5 overflow-hidden rounded-full border border-white/[0.06] bg-[#171C28]">
+                    <div className="h-2.5 overflow-hidden rounded-full bg-[#302E2B]">
                       <div
                         className="h-full rounded-full transition-all duration-500"
                         style={{
@@ -992,44 +988,44 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
 
           {/* 2 Insight Cards: Strength & Blind Spot */}
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
-            <div className="rounded-2xl border border-[#81B64C]/35 bg-[#81B64C]/[0.08] p-4">
+            <div className="rounded-xl border border-[#81B64C]/40 bg-[#81B64C]/10 p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-display text-xs font-extrabold text-[#9fd367]">
+                <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#9fd367]">
                   <GameIcon name="biceps" className="h-4 w-4 text-[#81B64C]" />
                   <span>Điểm mạnh nổi bật</span>
                 </span>
-                <span className="rounded-lg border border-slate-400/[0.16] bg-[#0E121B] px-2 py-0.5 text-[11px] font-bold text-slate-200">
+                <span className="rounded bg-[#21201D] px-2 py-0.5 text-[11px] font-bold text-[#EBEBEB]">
                   {ELO_PILLAR_META[strongest].shortVi}
                 </span>
               </div>
-              <p className="mt-2 text-xs leading-relaxed text-slate-200">
+              <p className="mt-2 text-xs leading-relaxed text-[#E5E4E2]">
                 {finalResult.strengthNoteVi ?? ELO_PILLAR_META[strongest].strengthTextVi}
               </p>
             </div>
 
-            <div className="rounded-2xl border border-amber-400/35 bg-amber-500/[0.08] p-4">
+            <div className="rounded-xl border border-[#E58F2A]/40 bg-[#E58F2A]/10 p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-display text-xs font-extrabold text-[#F5C563]">
+                <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#F5C563]">
                   <GameIcon name="target-arrows" className="h-4 w-4 text-[#F5C563]" />
                   <span>Điểm cần bồi đắp</span>
                 </span>
-                <span className="rounded-lg border border-slate-400/[0.16] bg-[#0E121B] px-2 py-0.5 text-[11px] font-bold text-slate-200">
+                <span className="rounded bg-[#21201D] px-2 py-0.5 text-[11px] font-bold text-[#EBEBEB]">
                   {ELO_PILLAR_META[weakest].shortVi}
                 </span>
               </div>
-              <p className="mt-2 text-xs leading-relaxed text-slate-200">
+              <p className="mt-2 text-xs leading-relaxed text-[#E5E4E2]">
                 {finalResult.blindSpotNoteVi ?? ELO_PILLAR_META[weakest].blindSpotTextVi}
               </p>
             </div>
           </div>
 
           {/* Summary & 3-Step Recommended Action Plan */}
-          <div className="mt-5 rounded-2xl border border-slate-400/[0.16] bg-[#0E121B] p-4 shadow-inner">
-            <p className="text-xs leading-relaxed text-slate-300">{finalResult.summaryVi}</p>
+          <div className="mt-5 rounded-xl border border-[#3B3936] bg-[#21201D] p-4">
+            <p className="text-xs leading-relaxed text-[#C9C8C4]">{finalResult.summaryVi}</p>
 
             {finalResult.actionPlanVi && finalResult.actionPlanVi.length > 0 && (
-              <div className="mt-4 border-t border-white/[0.07] pt-3.5">
-                <div className="mb-2.5 flex items-center gap-1.5 font-display text-xs font-extrabold uppercase tracking-wider text-[#81B64C]">
+              <div className="mt-4 border-t border-[#302E2B] pt-3.5">
+                <div className="mb-2.5 flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#81B64C]">
                   <GameIcon name="bullseye" className="h-3.5 w-3.5" />
                   Kế hoạch 3 bước đề xuất cho bạn
                 </div>
@@ -1037,9 +1033,9 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
                   {finalResult.actionPlanVi.map((stepText, idx) => (
                     <div
                       key={idx}
-                      className="flex items-start gap-2.5 rounded-xl border border-slate-400/[0.14] bg-[#171C28] px-3 py-2 text-xs leading-relaxed text-slate-200"
+                      className="flex items-start gap-2.5 rounded-lg bg-[#262421] px-3 py-2 text-xs leading-relaxed text-[#EBEBEB]"
                     >
-                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#81B64C]/25 font-display text-[11px] font-extrabold tabular-nums text-[#9fd367]">
+                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#81B64C]/25 font-mono text-[11px] font-extrabold text-[#9fd367]">
                         {idx + 1}
                       </span>
                       <span>{stepText}</span>
@@ -1126,9 +1122,9 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
             : activeBasePromptVi;
 
   return (
-    <div className="w-full space-y-3 text-slate-100">
+    <div className="w-full space-y-3 text-[#EBEBEB]">
       {/* Prominent Escape & Start-From-Beginning Bar (persists while doing the 10 questions) */}
-      <div className="mx-auto flex w-full max-w-[1860px] flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-400/[0.15] bg-[#171C28]/95 px-3.5 py-2.5 shadow-[0_14px_34px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-sm">
+      <div className="mx-auto flex w-full max-w-[1860px] flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#3B3936] bg-[#21201D] px-3.5 py-2.5 shadow-md">
         <button
           type="button"
           onClick={handleDeferNow}
@@ -1139,7 +1135,7 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span className="hidden text-[11px] font-semibold text-slate-300 sm:inline">
+          <span className="hidden text-[11px] font-semibold text-[#A7A6A2] sm:inline">
             Tiến độ đang làm được giữ tạm trong phiên này nếu bạn lùi ra
           </span>
           <button
@@ -1156,10 +1152,10 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
       <div className="flex w-full max-w-[1860px] mx-auto flex-col items-center justify-center gap-5 lg:flex-row lg:items-stretch stage-layout-bars">
         {/* Left: Full-Viewport Eval Bar + Board */}
         <div className="flex flex-col items-center">
-          <div className="mb-2 flex w-full flex-wrap items-center justify-between gap-2 pl-8 text-xs font-bold text-slate-300">
+          <div className="mb-2 flex w-full flex-wrap items-center justify-between gap-2 pl-8 text-xs font-bold text-[#A7A6A2]">
             <div className="flex items-center gap-2">
               <span
-                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-0.5 font-display text-[11px] font-extrabold tracking-wide"
+                className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] font-extrabold"
                 style={{
                   backgroundColor: `${pillarMeta.colorHex}22`,
                   color: pillarMeta.colorHex,
@@ -1168,13 +1164,13 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
                 {pillarMeta.labelVi}
               </span>
               {isMultiStepQuestion && (
-                <span className="rounded-lg border border-violet-400/25 bg-[#8B5CF6]/20 px-2 py-0.5 font-display text-[11px] font-extrabold text-[#DDD6FE]">
+                <span className="rounded-md bg-[#A78BFA]/20 px-2 py-0.5 text-[11px] font-extrabold text-[#C4B5FD]">
                   Tính 2 nước · Bước {subStep}/2
                 </span>
               )}
             </div>
 
-            <span className="rounded-lg border border-slate-400/[0.16] bg-[#0E121B] px-2.5 py-0.5 font-display text-[11px] font-extrabold tabular-nums text-[#F5C563] shadow-inner">
+            <span className="rounded-md border border-[#3B3936] bg-[#262421] px-2.5 py-0.5 font-mono text-[11px] font-extrabold text-[#F5C563]">
               Ước lượng: ~{catState.mu} ± {Math.round(catState.rd)} Elo
             </span>
           </div>
@@ -1217,22 +1213,22 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
         </div>
 
         {/* Right: Matched-Height Chess.com Side Panel */}
-        <div className="flex shrink-0 flex-col justify-between rounded-2xl border border-slate-400/[0.15] bg-[#171C28]/95 shadow-[0_18px_44px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-sm chess-panel-height chess-side-panel lg:mt-6 overflow-visible">
+        <div className="flex shrink-0 flex-col justify-between rounded-xl border border-[#3B3936] bg-[#262421] shadow-2xl chess-panel-height chess-side-panel lg:mt-6 overflow-visible">
           <div>
             {/* Panel Header — No Title Spoiler Before Step Completion! */}
-            <div className="space-y-2.5 rounded-t-2xl border-b border-white/[0.07] bg-gradient-to-r from-[#1D2436] via-[#181E2D] to-[#141925] px-4 py-3.5">
+            <div className="space-y-2.5 rounded-t-xl border-b border-[#1E1D1A] bg-[#21201D] px-4 py-3.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="font-display text-[11px] font-bold uppercase tracking-wider text-[#81B64C]">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#81B64C]">
                   Bước 2/2 · Định Vị Elo Thích Ứng
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="rounded-md border border-slate-400/[0.16] bg-[#0E121B] px-2 py-0.5 font-display text-[11px] font-bold tabular-nums text-slate-300">
+                  <span className="font-mono text-[11px] font-bold text-[#A7A6A2]">
                     ~{currentQuestion.difficultyElo} Elo
                   </span>
                 </div>
               </div>
 
-              <div className="font-display text-sm font-extrabold tracking-wide text-white tabular-nums">
+              <div className="text-sm font-extrabold text-white">
                 Câu {questionNumber} / {ELO_TEST_TOTAL_QUESTIONS} ·{' '}
                 {stepFeedback ? (
                   <span className="text-[#F5C563]">{currentQuestion.titleVi}</span>
@@ -1245,7 +1241,7 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
               <div className="grid grid-cols-10 gap-1 pt-0.5">
                 {Array.from({ length: ELO_TEST_TOTAL_QUESTIONS }).map((_, idx) => {
                   const rec = records[idx];
-                  let color = 'bg-[#0E121B] ring-1 ring-inset ring-slate-400/[0.18]';
+                  let color = 'bg-[#3C3A37]';
                   if (rec) {
                     color = !rec.isCorrect
                       ? 'bg-[#FA412D]'
@@ -1331,7 +1327,7 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
           </div>
 
           {/* Panel Footer Controls */}
-          <div className="space-y-2 rounded-b-2xl border-t border-white/[0.07] bg-[#121621]/95 p-4">
+          <div className="space-y-2 rounded-b-xl border-t border-[#1E1D1A] bg-[#21201D] p-4">
             {!stepFeedback ? (
               <>
                 <div className="flex flex-wrap gap-2.5">
@@ -1362,7 +1358,7 @@ export const EloTestView: React.FC<EloTestViewProps> = ({
                     Bỏ qua câu này
                   </button>
                 </div>
-                <p className="text-center text-[11px] text-slate-400">
+                <p className="text-center text-[11px] text-[#8E8C88]">
                   Gợi ý 1: Hỗ trợ nhẹ · Gợi ý 2: Xem mũi tên học bài, không cộng Elo
                 </p>
               </>

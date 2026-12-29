@@ -10,6 +10,7 @@
  */
 
 import { parseCookieHeader, VOICE_GRANT_COOKIE_PREFIX } from './securityGuard.mjs';
+import { generateRandomAlnum16 } from './sepayHelper.mjs';
 
 export const VOICE_GRANT_DEFAULT_TTL_SEC = 4 * 3600; // 4 hours
 export const VOICE_GRANT_MAX_TTL_SEC = 24 * 3600;    // 24 hours max
@@ -171,6 +172,26 @@ export function detectInviteCodeVoiceId(rawCode) {
   if (INTERNAL_VOICE_PACKS.rem.codeRe.test(normalized)) return 'rem';
   if (INTERNAL_VOICE_PACKS.luffy.codeRe.test(normalized)) return 'luffy';
   return null;
+}
+
+export async function computeInviteCodeCandidateInfo(rawCode) {
+  const normalized = normalizeInviteCode(rawCode);
+  const voiceId = detectInviteCodeVoiceId(normalized);
+  if (!voiceId) return null;
+  const pack = INTERNAL_VOICE_PACKS[voiceId];
+  const codeHash = await digestHex('SHA-256', `${pack.salt}${normalized}`);
+  return { voiceId, normalizedCode: normalized, codeHash };
+}
+
+export async function generateDynamicVoiceGiftCode(voiceId) {
+  const pack = INTERNAL_VOICE_PACKS[String(voiceId || '').trim()];
+  if (!pack) {
+    throw new Error('Gói giọng đọc không hợp lệ để tạo mã quà tặng.');
+  }
+  const suffix16 = generateRandomAlnum16();
+  const giftCode = `duckchess-${pack.id}-${suffix16}`;
+  const codeHash = await digestHex('SHA-256', `${pack.salt}${giftCode}`);
+  return { voiceId: pack.id, giftCode, codeHash };
 }
 
 export async function getVerifiedInternalCodeInfo(rawCode, secretsByVoice) {

@@ -566,6 +566,24 @@ export interface VoiceChestPoolItem {
   dropChancePct?: number;
 }
 
+export type VoiceChestOutcomeType = 'unlocked' | 'duplicate_code';
+
+export interface VoiceChestHistoryItem {
+  id: number;
+  voiceId: SpecialVoiceId;
+  voiceNameVi: string;
+  rarity: VoiceChestRarity;
+  rarityLabelVi: string;
+  colorHex: string;
+  thumbSrc: string;
+  outcomeType: VoiceChestOutcomeType;
+  giftCode: string | null;
+  codeRedeemed: boolean;
+  codeRedeemedAt: string | null;
+  spentGems: number;
+  createdAt: string;
+}
+
 export interface VoiceChestOpenResult {
   wonVoiceId: SpecialVoiceId;
   wonVoiceNameVi: string;
@@ -573,6 +591,9 @@ export interface VoiceChestOpenResult {
   rarityLabelVi: string;
   colorHex: string;
   spentGems: number;
+  outcomeType: VoiceChestOutcomeType;
+  giftCode: string | null;
+  chestHistoryId: number;
   grant?: string | null;
   unlockedVoices: SpecialVoiceId[];
   status: GemWalletStatus;
@@ -624,5 +645,6 @@ export interface GemWalletStatus {
     };
   };
   recentTransactions: GemTransactionItem[];
+  chestHistory?: VoiceChestHistoryItem[];
   donate: SepayDonateClientConfig;
 }

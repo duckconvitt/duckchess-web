@@ -480,7 +480,7 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
     }
 
     if (method === 'POST' && pathname === '/api/db/gems/open-voice-chest') {
-      enforceMemoryRateLimit(`node_gem_chest:${clientIp}`, 10, 60_000);
+      enforceMemoryRateLimit(`node_gem_chest:${clientIp}`, 25, 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
       const out = db.openVoiceChest(authUser.id, process.env);
       const grantSecret = process.env.VOICE_GRANT_HMAC_SECRET?.trim() || '';

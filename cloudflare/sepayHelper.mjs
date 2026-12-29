@@ -71,24 +71,47 @@ function cryptoRandomFloat() {
   return arr[0] / 0x100000000;
 }
 
+const GIFT_CODE_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789'; // 36 chars (252 = 36 * 7 unbiased threshold)
+
+export const VOICE_INVITE_CODE_SALTS = {
+  mahiru: 'duckchess-mahiru-internal-v1:',
+  dopamine: 'duckchess-dopamine-internal-v1:',
+  aatrox: 'duckchess-aatrox-internal-v1:',
+  rem: 'duckchess-rem-internal-v1:',
+  luffy: 'duckchess-luffy-internal-v1:',
+};
+
+export function generateRandomAlnum16() {
+  let out = '';
+  const buf = new Uint8Array(32);
+  while (out.length < 16) {
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length && out.length < 16; i += 1) {
+      if (buf[i] < 252) {
+        out += GIFT_CODE_ALPHABET[buf[i] % 36];
+      }
+    }
+  }
+  return out;
+}
+
 /**
- * Computes transparent knockout drop probabilities across all 5 special voices
- * (owned voices have 0% repeat chance — 100% guaranteed unowned voice on every chest!).
+ * Computes transparent fixed drop probabilities across all 5 special voices.
+ * Every spin rolls across all 5 voices at their true base weights:
+ * - Unowned voice -> unlocks directly into the account
+ * - Already-owned voice -> mints a 1-time redeemable gift code for that voice
  */
 export function computeVoiceChestOdds(ownedVoiceIds = []) {
   const ownedSet = new Set(
     (Array.isArray(ownedVoiceIds) ? ownedVoiceIds : []).map((v) => String(v || '').trim()),
   );
-  const unownedTotalWeight = VOICE_CHEST_POOL.reduce(
-    (sum, item) => sum + (ownedSet.has(item.voiceId) ? 0 : item.weight),
-    0,
-  );
+  const totalWeight = VOICE_CHEST_POOL.reduce((sum, item) => sum + item.weight, 0);
   return VOICE_CHEST_POOL.map((item) => {
     const owned = ownedSet.has(item.voiceId);
     const dropChancePct =
-      owned || unownedTotalWeight <= 0
+      totalWeight <= 0
         ? 0
-        : Math.round(((item.weight / unownedTotalWeight) * 100) * 10) / 10;
+        : Math.round(((item.weight / totalWeight) * 100) * 10) / 10;
     return {
       ...item,
       owned,
@@ -98,24 +121,49 @@ export function computeVoiceChestOdds(ownedVoiceIds = []) {
 }
 
 /**
- * Cryptographically picks a random unowned voice from `VOICE_CHEST_POOL`.
- * Returns `null` if the user already owns all 5 voices.
+ * Cryptographically picks a random voice from all 5 items in `VOICE_CHEST_POOL`
+ * using their fixed base weights (duplicates remain eligible and mint a 1-time gift code).
  */
-export function pickRandomVoiceFromChest(ownedVoiceIds = [], randomFloatFn = cryptoRandomFloat) {
-  const ownedSet = new Set(
-    (Array.isArray(ownedVoiceIds) ? ownedVoiceIds : []).map((v) => String(v || '').trim()),
-  );
-  const candidates = VOICE_CHEST_POOL.filter((item) => !ownedSet.has(item.voiceId));
-  if (candidates.length === 0) return null;
+export function pickRandomVoiceFromChest(
+  ownedVoiceIdsOrFn = [],
+  maybeRandomFloatFn = undefined,
+) {
+  const randomFloatFn =
+    typeof ownedVoiceIdsOrFn === 'function'
+      ? ownedVoiceIdsOrFn
+      : typeof maybeRandomFloatFn === 'function'
+        ? maybeRandomFloatFn
+        : cryptoRandomFloat;
 
-  const totalWeight = candidates.reduce((sum, item) => sum + item.weight, 0);
+  const totalWeight = VOICE_CHEST_POOL.reduce((sum, item) => sum + item.weight, 0);
   const rand = Math.max(0, Math.min(0.999999999, Number(randomFloatFn()) || 0));
   let cursor = rand * totalWeight;
-  for (const item of candidates) {
+  for (const item of VOICE_CHEST_POOL) {
     cursor -= item.weight;
     if (cursor <= 0) return item;
   }
-  return candidates[candidates.length - 1];
+  return VOICE_CHEST_POOL[VOICE_CHEST_POOL.length - 1];
+}
+
+export function mapVoiceChestHistoryRow(row) {
+  const vid = String(row?.voice_id || '');
+  const meta = VOICE_CHEST_POOL.find((p) => p.voiceId === vid) || VOICE_CHEST_POOL[0];
+  const outcomeType = row?.outcome_type === 'duplicate_code' ? 'duplicate_code' : 'unlocked';
+  return {
+    id: Number(row?.id || 0),
+    voiceId: meta.voiceId,
+    voiceNameVi: meta.nameVi,
+    rarity: meta.rarity,
+    rarityLabelVi: meta.rarityLabelVi,
+    colorHex: meta.colorHex,
+    thumbSrc: meta.thumbSrc,
+    outcomeType,
+    giftCode: outcomeType === 'duplicate_code' && row?.gift_code ? String(row.gift_code) : null,
+    codeRedeemed: Boolean(row?.redeemed_user_id),
+    codeRedeemedAt: row?.redeemed_at ? String(row.redeemed_at) : null,
+    spentGems: Number(row?.spent_gems || VOICE_CHEST_COST_GEMS),
+    createdAt: String(row?.created_at || ''),
+  };
 }
 
 const OFFICIAL_LESSON_RE = /^s([0-7])-l([1-7])$/;

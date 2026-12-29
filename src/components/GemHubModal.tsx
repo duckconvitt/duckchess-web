@@ -69,7 +69,7 @@ export const GemBalancePill: React.FC<{
           type="button"
           data-testid={compact ? 'mobile-voice-chest-trigger' : 'top-right-voice-chest-btn'}
           onClick={onOpenChest}
-          title="Mở Rương Kho Báu Giọng Đọc (10 Gems • Cam kết 100% không trùng)"
+          title="Mở Rương Kho Báu Giọng Đọc (10 Gems • Quay trùng nhận Mã Code tặng bạn bè)"
           className={`group relative inline-flex items-center rounded-full border border-[#F59E0B]/45 bg-gradient-to-r from-[#281E17]/95 via-[#211A2B]/95 to-[#181523]/95 text-[#FDE68A] shadow-[0_6px_18px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-md transition duration-150 hover:border-[#FBBF24] hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] ${
             compact ? 'px-2 py-0.5 gap-1' : 'px-2.5 py-1 gap-1.5'
           }`}
@@ -533,6 +533,7 @@ export const GemHubModal: React.FC<{
             <VoiceChestRoulette
               balance={balance}
               ownedVoices={ownedVoices}
+              chestHistory={status?.chestHistory ?? []}
               activeVoiceGender={activeVoiceGender}
               voiceVolume={voiceVolume}
               onOpenVoiceChest={onOpenVoiceChest}
