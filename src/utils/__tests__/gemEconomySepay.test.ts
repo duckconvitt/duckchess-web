@@ -3,18 +3,25 @@ import { describe, expect, it } from 'vitest';
 import { createDuckChessDatabase } from '../../../backend/duckchessDb.mjs';
 // @ts-expect-error Shared ESM SePay helper
 import { buildSepayTransferMemo, computeDonateGemsFromVnd, extractPublicCodeFromSepayPayload, verifySepayWebhookAuthHeader } from '../../../cloudflare/sepayHelper.mjs';
+import { extractPublicCodeCandidateFromTransfer } from '../../../cloudflare/extBillingService.mjs';
 
 const SCHOLARS_MATE_PGN = '1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0';
 
 describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webhook', () => {
   it('validates SePay transfer memo, publicCode extraction, proportional VND->Gem math, and constant-time API key auth', () => {
-    expect(buildSepayTransferMemo('DC-839201')).toBe('DUCKCHESS DC839201');
-    expect(extractPublicCodeFromSepayPayload({ content: 'IBFT DUCKCHESS DC839201 chuyen tien' })).toBe(
+    expect(buildSepayTransferMemo('DC-839201')).toBe('DCGEM839201');
+    expect(extractPublicCodeFromSepayPayload({ content: 'IBFT DCGEM839201 chuyen tien' })).toBe(
       'DC-839201',
     );
-    expect(extractPublicCodeFromSepayPayload({ content: 'ung ho dc-104928 cam on' })).toBe(
-      'DC-104928',
-    );
+    expect(
+      extractPublicCodeFromSepayPayload({ description: 'MBVCB.99812.DCGEM 104928.CT tu 0123' }),
+    ).toBe('DC-104928');
+    // Ensure Extension VIP memos (`DUCK839201` / `DC-839201`) NEVER collide with Gem webhook,
+    // AND Gem memos (`DCGEM839201`) NEVER collide with Extension VIP webhook!
+    expect(extractPublicCodeFromSepayPayload({ content: 'DUCK839201 mua vip extension' })).toBeNull();
+    expect(extractPublicCodeFromSepayPayload({ content: 'thanh toan DC-839201 vip' })).toBeNull();
+    expect(extractPublicCodeCandidateFromTransfer('IBFT DCGEM839201 chuyen tien')).toBeNull();
+    expect(extractPublicCodeCandidateFromTransfer('MBVCB.12345.DCGEM 839201.CT')).toBeNull();
 
     expect(computeDonateGemsFromVnd(5_000)).toBe(0);
     expect(computeDonateGemsFromVnd(9_999)).toBe(0);
@@ -168,14 +175,15 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
       expect(replay.duplicate).toBe(true);
       expect(db.getGemWalletStatus(guestUser.id, {}, day2Ms).balance).toBe(22);
 
-      // 6d. Proportional 50,000 VND transfer -> +50 Gems (balance: 22 -> 72)
+      // 6d. Proportional 50,000 VND transfer (even when concatenated in description) -> +50 Gems (balance: 22 -> 72)
       const ok50k = db.processSepayWebhook(
         {
           id: 90003,
           gateway: 'Vietcombank',
           transferType: 'in',
           transferAmount: 50000,
-          content: `ung ho ${guestUser.publicCode}`,
+          content: '',
+          description: `NAPAS247${buildSepayTransferMemo(guestUser.publicCode)}`,
         },
         day2Ms,
       );

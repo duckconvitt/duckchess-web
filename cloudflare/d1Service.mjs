@@ -2541,9 +2541,12 @@ export function createCloudflareD1Service(d1) {
     const transferAmount = Math.max(0, Math.floor(Number(payload?.transferAmount) || 0));
     const gateway = sanitizePlainText(payload?.gateway, 48);
     const transactionDate = sanitizePlainText(payload?.transactionDate, 48);
-    const accountNumber = sanitizePlainText(payload?.accountNumber, 48);
+    const accountNumber = sanitizePlainText(payload?.subAccount || payload?.accountNumber, 48);
     const referenceCode = sanitizePlainText(payload?.referenceCode, 64);
-    const content = sanitizePlainText(payload?.content, 240);
+    const content = sanitizePlainText(
+      [payload?.code, payload?.content, payload?.description].filter(Boolean).join(' '),
+      240,
+    );
     const nowIso = new Date(nowMs).toISOString();
 
     if (transferType !== 'in') {

@@ -77,21 +77,26 @@ export function computeDonateGemsFromVnd(amountVnd) {
 }
 
 /**
- * Formats bank-safe alphanumeric transfer memo without hyphens so every VN banking app preserves it:
- * e.g. `DC-839201` -> `DUCKCHESS DC839201`
+ * Formats bank-safe alphanumeric Gem transfer memo without spaces/hyphens so every VN banking app
+ * preserves it intact AND so it stays 100% disjoint from Extension VIP (`DUCK123456` / `DC-123456`):
+ * e.g. `DC-839201` -> `DCGEM839201`
  */
 export function buildSepayTransferMemo(publicCode) {
   const raw = String(publicCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const codeNoHyphen = raw.startsWith('DC') ? raw : `DC${raw}`;
-  return `DUCKCHESS ${codeNoHyphen}`;
+  const suffix = raw.startsWith('DC') ? raw.slice(2) : raw;
+  return `DCGEM${suffix}`;
 }
 
 /**
- * Extracts normalized `DC-XXXXXX` public code from SePay webhook `code` and/or `content`.
+ * Extracts normalized `DC-XXXXXX` public code strictly from Gem-prefixed SePay webhook payloads
+ * (`code`, `content`, `description`), preventing cross-crediting with Extension VIP webhooks.
  */
 export function extractPublicCodeFromSepayPayload(payload) {
-  const combined = `${String(payload?.code || '')} ${String(payload?.content || '')}`;
-  const match = /\bDC[\s_-]*([0-9A-Z]{6})\b/i.exec(combined);
+  const combined = [payload?.code, payload?.content, payload?.description]
+    .filter(Boolean)
+    .map((v) => String(v))
+    .join(' ');
+  const match = /DCGEM[\s._-]*(?:DC[\s._-]*)?([0-9A-Z]{6})(?![0-9A-Z])/i.exec(combined);
   if (!match) return null;
   return `DC-${match[1].toUpperCase()}`;
 }

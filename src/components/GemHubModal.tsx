@@ -925,7 +925,7 @@ export const GemHubModal: React.FC<{
                   <p className="mt-1 text-[11px] leading-relaxed text-[#A8A2B8]">
                     Mã định danh nhận Gem tự động của bạn đã sẵn sàng:{' '}
                     <span className="font-mono font-bold text-[#FDE68A]">
-                      {donateCfg?.transferMemo || `DUCKCHESS ${(user.publicCode || '').replace('-', '')}`}
+                      {donateCfg?.transferMemo || `DCGEM${(user.publicCode || '').toUpperCase().replace(/^DC-?/, '')}`}
                     </span>
                     . Trong lúc chờ mở cổng QR, bạn có thể nhận Gem miễn phí mỗi ngày ở mục{' '}
                     <b>Điểm Danh & Thưởng</b>!
