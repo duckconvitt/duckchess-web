@@ -214,11 +214,12 @@ async function handleD1ApiRequest(request, env, url, clientIp) {
 
     // 1. POST /api/db/auth/register
     if (method === 'POST' && pathname === '/api/db/auth/register') {
-      enforceMemoryRateLimit(`auth_create:${clientIp}`, 5, 10 * 60_000);
+      enforceMemoryRateLimit(`auth_create:${clientIp}`, 10, 10 * 60_000);
       const ipHash = await hashClientIdentifier(clientIp);
-      await db.checkDistributedRateLimit(`auth_create:${ipHash}`, 8, 60 * 60_000);
       const body = await readRequestJson(request, 8192);
-      const { token, user } = await db.registerAccount(body);
+      const { token, user } = await db.enforceDailyPasswordAccountQuota(ipHash, () =>
+        db.registerAccount(body),
+      );
       return jsonResponse(
         { ok: true, token, user },
         200,
@@ -323,7 +324,12 @@ async function handleD1ApiRequest(request, env, url, clientIp) {
       await db.checkDistributedRateLimit(`auth_pwd:${ipHash}`, 8, 30 * 60_000);
       await db.checkDistributedRateLimit(`auth_pwd_u:${authUser.id}`, 6, 30 * 60_000);
       const body = await readRequestJson(request, 4096);
-      const result = await db.changePassword(authUser.id, body);
+      const isPasswordUpgrade = authUser.provider !== 'password';
+      const result = isPasswordUpgrade
+        ? await db.enforceDailyPasswordAccountQuota(ipHash, () =>
+            db.changePassword(authUser.id, body),
+          )
+        : await db.changePassword(authUser.id, body);
       return jsonResponse(
         {
           ok: true,

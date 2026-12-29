@@ -496,6 +496,47 @@ export function createCloudflareD1Service(d1) {
     }
   }
 
+  /**
+   * Enforces at most 1 successful standalone password account creation per 24h per normalized IP/subnet:
+   * 1. Caps registration attempts at 10 per 10 minutes (`auth_reg_attempt:<ipHash>`) against brute-force spam.
+   * 2. Atomically reserves the 24h creation slot (`auth_create_day:<ipHash>`, max 1) BEFORE running `createFn`
+   *    so concurrent requests cannot race.
+   * 3. Rolls back the reserved 24h hit (`hits - 1`) if `createFn` fails validation (e.g. duplicate username or
+   *    short password) so legitimate users are NEVER falsely locked out for 24h on a typo.
+   */
+  async function enforceDailyPasswordAccountQuota(ipHash, createFn) {
+    await checkDistributedRateLimit(`auth_reg_attempt:${ipHash}`, 10, 10 * 60_000);
+    const dayBucketKey = `auth_create_day:${ipHash}`;
+    try {
+      await checkDistributedRateLimit(dayBucketKey, 1, 24 * 60 * 60_000);
+    } catch (rlErr) {
+      const err = new Error(
+        'Thiết bị/mạng này đã tạo tài khoản mới trong 24 giờ qua. Vui lòng đăng nhập tài khoản đã tạo hoặc bấm "Tiếp tục bằng Google".',
+      );
+      err.statusCode = 429;
+      if (rlErr?.retryAfterSec) err.retryAfterSec = rlErr.retryAfterSec;
+      throw err;
+    }
+
+    try {
+      return await createFn();
+    } catch (createErr) {
+      try {
+        await d1
+          .prepare(
+            `UPDATE rate_limit_buckets
+             SET hits = CASE WHEN hits > 0 THEN hits - 1 ELSE 0 END
+             WHERE bucket_key = ?`,
+          )
+          .bind(dayBucketKey)
+          .run();
+      } catch {
+        // Ignore rollback write failure; surface original validation error
+      }
+      throw createErr;
+    }
+  }
+
   async function createSession(userId) {
     const token = randomHex(32);
     const nowIso = new Date().toISOString();
@@ -1780,6 +1821,7 @@ export function createCloudflareD1Service(d1) {
     recordMatch,
     listMatches,
     checkDistributedRateLimit,
+    enforceDailyPasswordAccountQuota,
     purgeTestAndSpamAccountsBatch,
     getVoiceUnlocksForUser,
     getVoiceUnlockForUser,

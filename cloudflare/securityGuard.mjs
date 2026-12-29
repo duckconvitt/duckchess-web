@@ -110,11 +110,123 @@ export function extractClientIp(headersGetFn, fallbackIp = '127.0.0.1', options 
   return String(fallbackIp || '127.0.0.1').trim().slice(0, 64) || '127.0.0.1';
 }
 
+function parseIpv4Octets(str) {
+  const parts = String(str || '').split('.');
+  if (parts.length !== 4) return null;
+  const nums = [];
+  for (let i = 0; i < 4; i += 1) {
+    if (!/^\d{1,3}$/.test(parts[i])) return null;
+    const n = Number(parts[i]);
+    if (!Number.isInteger(n) || n < 0 || n > 255) return null;
+    nums.push(n);
+  }
+  return nums;
+}
+
 /**
- * Privacy-preserving salted SHA-256 hash of client IP (never stores raw IP in D1).
+ * Normalizes client identifiers before hashing:
+ * - Strips IPv6 brackets `[...]` and zone index `%...`
+ * - Unwraps IPv4-mapped IPv6 (`::ffff:a.b.c.d` or `0:0:0:0:0:ffff:xxxx:yyyy`) to canonical IPv4 `a.b.c.d`
+ * - Expands compressed IPv6 `::` to 8 full 16-bit hextets and truncates to `/64` network prefix (`h0:h1:h2:h3::/64`)
+ *   so rotating 64-bit interface IDs within the same ISP `/64` subnet cannot bypass IP rate/quota limits
+ * - Leaves non-IP identifiers (e.g. account usernames) normalized in lowercase.
+ */
+export function normalizeClientIdentifierForHash(rawValue) {
+  const raw = String(rawValue || 'anon').trim().toLowerCase();
+  if (!raw) return 'anon';
+
+  let candidate = raw;
+  if (candidate.startsWith('[') && candidate.includes(']')) {
+    candidate = candidate.slice(1, candidate.indexOf(']'));
+  }
+  const zoneIdx = candidate.indexOf('%');
+  if (zoneIdx > 0 && candidate.includes(':')) {
+    candidate = candidate.slice(0, zoneIdx);
+  }
+
+  const v4Direct = parseIpv4Octets(candidate);
+  if (v4Direct) {
+    return `${v4Direct[0]}.${v4Direct[1]}.${v4Direct[2]}.${v4Direct[3]}`;
+  }
+
+  if (!candidate.includes(':')) {
+    return raw;
+  }
+
+  let working = candidate;
+  const lastColon = working.lastIndexOf(':');
+  if (lastColon !== -1 && working.indexOf('.', lastColon) !== -1) {
+    const tailV4 = parseIpv4Octets(working.slice(lastColon + 1));
+    if (!tailV4) return raw;
+    const hi = ((tailV4[0] << 8) | tailV4[1]).toString(16);
+    const lo = ((tailV4[2] << 8) | tailV4[3]).toString(16);
+    working = `${working.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+
+  const doubleColonParts = working.split('::');
+  if (doubleColonParts.length > 2) return raw;
+
+  const leftGroups = doubleColonParts[0] ? doubleColonParts[0].split(':') : [];
+  const rightGroups =
+    doubleColonParts.length === 2 && doubleColonParts[1] ? doubleColonParts[1].split(':') : [];
+
+  if (doubleColonParts.length === 1 && leftGroups.length !== 8) return raw;
+  if (doubleColonParts.length === 2 && leftGroups.length + rightGroups.length > 7) return raw;
+
+  const missingCount = doubleColonParts.length === 2 ? 8 - (leftGroups.length + rightGroups.length) : 0;
+  const fullGroups = [...leftGroups, ...Array(missingCount).fill('0'), ...rightGroups];
+  if (fullGroups.length !== 8) return raw;
+
+  const hextets = [];
+  for (let i = 0; i < 8; i += 1) {
+    const g = fullGroups[i];
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return raw;
+    hextets.push(parseInt(g, 16));
+  }
+
+  // IPv4-mapped IPv6 `::ffff:a.b.c.d` -> canonical dotted IPv4
+  if (
+    hextets[0] === 0 &&
+    hextets[1] === 0 &&
+    hextets[2] === 0 &&
+    hextets[3] === 0 &&
+    hextets[4] === 0 &&
+    hextets[5] === 0xffff
+  ) {
+    const b0 = (hextets[6] >> 8) & 0xff;
+    const b1 = hextets[6] & 0xff;
+    const b2 = (hextets[7] >> 8) & 0xff;
+    const b3 = hextets[7] & 0xff;
+    return `${b0}.${b1}.${b2}.${b3}`;
+  }
+
+  // Loopback `::1` stays distinct from `::` unspecified
+  if (
+    hextets[0] === 0 &&
+    hextets[1] === 0 &&
+    hextets[2] === 0 &&
+    hextets[3] === 0 &&
+    hextets[4] === 0 &&
+    hextets[5] === 0 &&
+    hextets[6] === 0 &&
+    hextets[7] === 1
+  ) {
+    return '::1';
+  }
+
+  const p0 = hextets[0].toString(16).padStart(4, '0');
+  const p1 = hextets[1].toString(16).padStart(4, '0');
+  const p2 = hextets[2].toString(16).padStart(4, '0');
+  const p3 = hextets[3].toString(16).padStart(4, '0');
+  return `${p0}:${p1}:${p2}:${p3}::/64`;
+}
+
+/**
+ * Privacy-preserving salted SHA-256 hash of normalized client IP (/32 IPv4 or /64 IPv6 subnet).
  */
 export async function hashClientIdentifier(rawValue) {
-  const input = `duckchess-rl-v1:${String(rawValue || 'anon').trim().toLowerCase()}`;
+  const normalized = normalizeClientIdentifierForHash(rawValue);
+  const input = `duckchess-rl-v1:${normalized}`;
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
   const bytes = new Uint8Array(digest);
   let hex = '';

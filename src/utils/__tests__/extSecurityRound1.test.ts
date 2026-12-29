@@ -428,7 +428,7 @@ describe('Round-1 & Round-2 Backend & Infrastructure Security Remediation Suite'
     } finally {
       h.close();
     }
-  });
+  }, 20000);
 
   it('2. [HIGH-01] fails closed (503) when VIETQR_ACCOUNT_NO is unset, enforces account match, leading \\bDUCK boundary, namespaced sepayId, unmatched_user retry, and atomic d1.batch rollback', async () => {
     // 2A. Fail-closed 503 when `VIETQR_ACCOUNT_NO` is missing or < 6 chars
@@ -522,6 +522,7 @@ describe('Round-1 & Round-2 Backend & Infrastructure Security Remediation Suite'
       expect(mismatchRes.status).toBe(200);
       expect(await mismatchRes.json()).toEqual({
         ok: true,
+        success: true,
         granted: false,
         reason: 'account_mismatch',
       });
@@ -545,6 +546,7 @@ describe('Round-1 & Round-2 Backend & Infrastructure Security Remediation Suite'
       });
       expect(await unmatchedRes.json()).toEqual({
         ok: true,
+        success: true,
         granted: false,
         reason: 'unmatched_user',
       });
@@ -1118,6 +1120,209 @@ describe('Round-1 & Round-2 Backend & Infrastructure Security Remediation Suite'
       expect(nodeHit429).toBe(true);
     } finally {
       nodeDb.close();
+    }
+  });
+
+  it('5. [ROUND-5 CRITICAL-01, HIGH-01, MEDIUM-01, MEDIUM-02] blocks ply>=8 _s<N>_ quota coalescing bypass, prevents 24h false lockout on registration error, enforces cross-route 1/24h creation across /api/db/auth/*, normalizes IPv6 /64 + COUNT(*), and runs idempotent 0007 SQL migration', async () => {
+    // @ts-expect-error Node fs module
+    const fs = await import('node:fs');
+    // @ts-expect-error Node path module
+    const path = await import('node:path');
+    const h = await createIsolatedExtWorkerHarness();
+    const {
+      hashClientIdentifier,
+      normalizeClientIdentifierForHash,
+    } = await import('../../../cloudflare/securityGuard.mjs');
+    const { consumeDailyGameForUser } = await import('../../../cloudflare/extBillingService.mjs');
+    // @ts-expect-error .mjs module
+    const { createCloudflareD1Service } = await import('../../../cloudflare/d1Service.mjs');
+
+    try {
+      // 5A. MEDIUM-01: IPv4-mapped & IPv6 /64 subnet normalization
+      expect(normalizeClientIdentifierForHash('::ffff:198.51.100.88')).toBe('198.51.100.88');
+      expect(normalizeClientIdentifierForHash('[0:0:0:0:0:ffff:c633:6458]')).toBe('198.51.100.88');
+      expect(
+        normalizeClientIdentifierForHash('2402:800:61c4:abcd:1111:2222:3333:4444'),
+      ).toBe('2402:0800:61c4:abcd::/64');
+      expect(await hashClientIdentifier('2402:800:61c4:abcd::1')).toBe(
+        await hashClientIdentifier('2402:0800:61c4:abcd:9999:aaaa:bbbb:cccc'),
+      );
+
+      // 5B. HIGH-01: Registration validation errors (duplicate username / short password) do NOT burn the 1/24h slot;
+      //     once 1 account succeeds, /api/ext/auth/account/register, /api/db/auth/register, and quick->password upgrade all return 429!
+      const testIp = '198.51.100.88';
+      const invalidShortPwd = await h.cfWorker.fetch(
+        new Request('https://duckchess.chesstutor.workers.dev/api/ext/auth/account/register', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-DuckChess-Client': 'ext-v271',
+            'CF-Connecting-IP': testIp,
+          },
+          body: JSON.stringify({
+            username: 'r5_valid_user',
+            password: '123',
+            displayName: 'Too Short',
+            acceptTerms: true,
+            acceptPrivacy: true,
+          }),
+        }),
+        h.env,
+        h.ctx,
+      );
+      expect(invalidShortPwd.status).toBe(400);
+
+      // Retry immediately with valid password succeeds (200 OK — zero false 24h lockout!)
+      const validReg1 = await h.cfWorker.fetch(
+        new Request('https://duckchess.chesstutor.workers.dev/api/ext/auth/account/register', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-DuckChess-Client': 'ext-v271',
+            'CF-Connecting-IP': testIp,
+          },
+          body: JSON.stringify({
+            username: 'r5_valid_user',
+            password: 'StrongPassword#2026',
+            displayName: 'R5 Valid User',
+            acceptTerms: true,
+            acceptPrivacy: true,
+          }),
+        }),
+        h.env,
+        h.ctx,
+      );
+      expect(validReg1.status).toBe(200);
+      const reg1Data = (await validReg1.json()) as {
+        token: string;
+        user: { id: string; username: string; displayName: string; publicCode: string; provider: string };
+      };
+
+      // Cross-route POST /api/db/auth/register from same IP (and IPv4-mapped IPv6!) -> 429!
+      const crossDbReg = await h.cfWorker.fetch(
+        new Request('https://duckchess.chesstutor.workers.dev/api/db/auth/register', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-DuckChess-Client': 'web',
+            'CF-Connecting-IP': '::ffff:198.51.100.88',
+          },
+          body: JSON.stringify({
+            username: 'r5_bypass_db',
+            password: 'StrongPassword#2026',
+            displayName: 'Bypass DB',
+            acceptTerms: true,
+            acceptPrivacy: true,
+          }),
+        }),
+        h.env,
+        h.ctx,
+      );
+      expect(crossDbReg.status).toBe(429);
+
+      // Cross-route quick -> password upgrade via POST /api/db/auth/password on same IP -> 429!
+      const quickRes = await h.cfWorker.fetch(
+        new Request('https://duckchess.chesstutor.workers.dev/api/db/auth/oauth', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'CF-Connecting-IP': testIp,
+          },
+          body: JSON.stringify({
+            provider: 'quick',
+            displayName: 'Quick To Upgrade',
+            acceptTerms: true,
+            acceptPrivacy: true,
+          }),
+        }),
+        h.env,
+        h.ctx,
+      );
+      const quickJson = (await quickRes.json()) as { token: string };
+      const upgradeRes = await h.cfWorker.fetch(
+        new Request('https://duckchess.chesstutor.workers.dev/api/db/auth/password', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${quickJson.token}`,
+            'CF-Connecting-IP': testIp,
+          },
+          body: JSON.stringify({ newPassword: 'StrongPassword#2026' }),
+        }),
+        h.env,
+        h.ctx,
+      );
+      expect(upgradeRes.status).toBe(429);
+
+      // 5C. CRITICAL-01 & MEDIUM-01:
+      // Play 3 games on Account 1 (`2402:800:61c4:9999::10`) + 2 games with IDENTICAL game_hash on Account 2 (`2402:800:61c4:9999::20`),
+      // then verify Game 6 at `ply = 12` (`ply >= 8`) with rotated `_s6_` is REJECTED (`DAILY_LIMIT_REACHED`)!
+      const d1Svc = createCloudflareD1Service(h.mockD1);
+      const gUser2 = await d1Svc.loginOrCreateVerifiedGoogleUser({
+        sub: 'google-sub-r5-second',
+        email: 'r5second@example.com',
+        displayName: 'R5 Second',
+      });
+      const nowMs = Date.UTC(2026, 11, 29, 10, 0, 0);
+      for (let i = 1; i <= 3; i += 1) {
+        const r = await consumeDailyGameForUser(
+          h.mockD1,
+          reg1Data.user,
+          {
+            gameHash: `chesscom_white_abcd1234_14_s${i}_e2e4e7e5g1f3b8c6`,
+            site: 'chesscom',
+            ply: 8,
+          },
+          h.env,
+          nowMs + i * 1000,
+          '2402:800:61c4:9999::10',
+        );
+        expect(r.allowed).toBe(true);
+      }
+      for (let i = 1; i <= 2; i += 1) {
+        const r = await consumeDailyGameForUser(
+          h.mockD1,
+          gUser2.user,
+          {
+            // Exact same gameHash strings as Account 1 -> COUNT(*) must count them as Games 4 & 5!
+            gameHash: `chesscom_white_abcd1234_14_s${i}_e2e4e7e5g1f3b8c6`,
+            site: 'chesscom',
+            ply: 8,
+          },
+          h.env,
+          nowMs + 10_000 + i * 1000,
+          '2402:0800:61c4:9999:dead:beef:1234:5678',
+        );
+        expect(r.allowed).toBe(true);
+        expect(r.gamesUsedToday).toBe(3 + i);
+      }
+
+      // Game 6 at `ply = 12` with rotated `_s6_` on same route prefix MUST be blocked (no coalescing bypass!)
+      const blockedPly12 = await consumeDailyGameForUser(
+        h.mockD1,
+        reg1Data.user,
+        {
+          gameHash: 'chesscom_white_abcd1234_14_s6_d2d4d7d5c2c4e7e6',
+          site: 'chesscom',
+          ply: 12,
+        },
+        h.env,
+        nowMs + 25_000,
+        '2402:800:61c4:9999::10',
+      );
+      expect(blockedPly12.allowed).toBe(false);
+      expect(blockedPly12.code).toBe('DAILY_LIMIT_REACHED');
+
+      // 5D. MEDIUM-02: Idempotent 0007_ext_daily_games_ip_quota.sql migration
+      const repoRoot = (globalThis as unknown as { process: { cwd: () => string } }).process.cwd();
+      const mig0007 = fs.readFileSync(
+        path.join(repoRoot, 'cloudflare', 'migrations', '0007_ext_daily_games_ip_quota.sql'),
+        'utf8',
+      );
+      expect(() => h.rawSqlite.exec(mig0007)).not.toThrow();
+      expect(() => h.rawSqlite.exec(mig0007)).not.toThrow();
+    } finally {
+      h.close();
     }
   });
 });

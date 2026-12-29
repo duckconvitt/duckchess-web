@@ -516,7 +516,7 @@ export async function getQuotaStatusForUser(
     stmts.push(
       d1
         .prepare(
-          'SELECT COUNT(DISTINCT game_hash) AS cnt FROM ext_daily_games WHERE ip_hash = ? AND date_vn = ?',
+          'SELECT COUNT(*) AS cnt FROM ext_daily_games WHERE ip_hash = ? AND date_vn = ?',
         )
         .bind(ipHash, dateVn),
     );
@@ -680,58 +680,7 @@ export async function consumeDailyGameForUser(
     };
   }
 
-  // Server-side Premove / Mid-Game Anchor Oscillation Guard (protects v2.6.2/v2.6.3 clients immediately):
-  // If a mid-game request (`ply >= 8`) arrives with a rotated `_s<N>_` hash on the exact same
-  // `<site>_<color>_<pathKey>_s` route prefix while an active match on that route was updated recently
-  // and `ply >= Math.max(8, activeRow.last_ply - 4)`, coalesce it into that active match instead of double-charging!
-  if (ply >= 8) {
-    const routePrefixMatch = /^([a-z]+_(?:white|black)_[0-9a-f]+_\d+_s)\d+_/.exec(gameHash);
-    if (routePrefixMatch) {
-      const routeLikePattern = `${routePrefixMatch[1]}%`;
-      const recentSameRoute = await d1
-        .prepare(
-          `SELECT game_hash, created_at_ms, updated_at_ms, last_ply
-           FROM ext_daily_games
-           WHERE user_id = ? AND date_vn = ? AND game_hash LIKE ?
-           ORDER BY COALESCE(NULLIF(updated_at_ms, 0), created_at_ms) DESC
-           LIMIT 1`,
-        )
-        .bind(user.id, dateVn, routeLikePattern)
-        .first();
-
-      if (recentSameRoute && recentSameRoute.game_hash) {
-        const createdAtMs = Number(recentSameRoute.created_at_ms || 0);
-        const lastActiveMs = Math.max(createdAtMs, Number(recentSameRoute.updated_at_ms || 0));
-        const prevPly = Number(recentSameRoute.last_ply || CONSUME_MIN_PLY);
-        if (
-          nowMs - lastActiveMs <= GAME_HASH_IDLE_TTL_MS &&
-          nowMs - createdAtMs <= GAME_HASH_MAX_LIFETIME_MS &&
-          ply >= Math.max(8, prevPly - 4)
-        ) {
-          await d1
-            .prepare(
-              `UPDATE ext_daily_games
-               SET last_ply = CASE WHEN ? > last_ply THEN ? ELSE last_ply END,
-                   updated_at_ms = ?
-               WHERE user_id = ? AND date_vn = ? AND game_hash = ?`,
-            )
-            .bind(ply, ply, nowMs, user.id, dateVn, recentSameRoute.game_hash)
-            .run();
-
-          return {
-            ok: true,
-            allowed: true,
-            code: 'ALLOWED',
-            alreadyCounted: true,
-            coalescedActiveGame: true,
-            ...preStatus,
-          };
-        }
-      }
-    }
-  }
-
-  // Atomic conditional insert: never exceeds FREE_DAILY_GAME_LIMIT per user OR per IP/device even under concurrent requests
+  // Atomic conditional insert: never exceeds FREE_DAILY_GAME_LIMIT per user OR per IP/subnet even under concurrent requests
   await d1
     .prepare(
       `INSERT OR IGNORE INTO ext_daily_games (
@@ -739,7 +688,7 @@ export async function consumeDailyGameForUser(
        )
        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
        WHERE (SELECT COUNT(*) FROM ext_daily_games WHERE user_id = ? AND date_vn = ?) < ?
-         AND (? = '' OR (SELECT COUNT(DISTINCT game_hash) FROM ext_daily_games WHERE ip_hash = ? AND date_vn = ?) < ?)`,
+         AND (? = '' OR (SELECT COUNT(*) FROM ext_daily_games WHERE ip_hash = ? AND date_vn = ?) < ?)`,
     )
     .bind(
       user.id,
@@ -1480,23 +1429,15 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
 
     // 7. DuckChess Account Register from Extension Popup (`POST /api/ext/auth/account/register`)
     if (method === 'POST' && pathname === '/api/ext/auth/account/register') {
-      enforceMemoryRateLimit(`ext_reg:${clientIp}`, 5, 10 * 60_000);
+      enforceMemoryRateLimit(`ext_reg:${clientIp}`, 10, 10 * 60_000);
       if (!request.headers.get('x-duckchess-client')) {
         return extJsonResponse(request, { ok: false, error: 'Missing client header.' }, 403);
       }
       const ipHash = await hashClientIdentifier(clientIp);
-      try {
-        await db.checkDistributedRateLimit(`auth_create_day:${ipHash}`, 1, 24 * 60 * 60_000);
-      } catch (rlErr) {
-        const err = new Error(
-          'Thiết bị này đã tạo tài khoản mới trong 24 giờ qua. Vui lòng đăng nhập tài khoản đã tạo hoặc bấm "Tiếp tục bằng Google".',
-        );
-        err.statusCode = 429;
-        if (rlErr?.retryAfterSec) err.retryAfterSec = rlErr.retryAfterSec;
-        throw err;
-      }
       const body = await readExtJson(request, 8192);
-      const { token, user } = await db.registerAccount(body);
+      const { token, user } = await db.enforceDailyPasswordAccountQuota(ipHash, () =>
+        db.registerAccount(body),
+      );
       if (body.handoffId) {
         await storeAuthHandoff(d1, body.handoffId, token, user.id, clientIp);
       }
