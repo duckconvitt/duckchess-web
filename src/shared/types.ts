@@ -4,7 +4,7 @@ export type AppTab = 'learn' | 'sparring' | 'practice' | 'doctor' | 'profile' | 
 
 export type BoardThemeId = 'chesscom' | 'lichess' | 'ice' | 'walnut' | 'ocean' | 'contrast';
 
-export type VoiceGender = 'female' | 'male' | 'mahiru' | 'dopamine' | 'aatrox';
+export type VoiceGender = 'female' | 'male' | 'mahiru' | 'dopamine' | 'aatrox' | 'rem';
 
 export type EloTier = 'beginner' | 'novice' | 'intermediate' | 'club' | 'advanced';
 

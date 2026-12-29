@@ -14,6 +14,7 @@ backend/voices
 public/_mahiru_pack
 public/_dopamine_pack
 public/_aatrox_pack
+public/_rem_pack
 public/_*_pack
 *.log
 src/tests

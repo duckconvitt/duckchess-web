@@ -600,6 +600,7 @@ describe('White-Hat Security Hardening Suite (Account Takeover, IDOR, Enumeratio
     expect(dockerIgnoreText).toContain('public/_mahiru_pack');
     expect(dockerIgnoreText).toContain('public/_dopamine_pack');
     expect(dockerIgnoreText).toContain('public/_aatrox_pack');
+    expect(dockerIgnoreText).toContain('public/_rem_pack');
 
     const headersFileText = fs.readFileSync(path.resolve(cwd, 'public', '_headers'), 'utf8');
     expect(headersFileText).toContain("Content-Security-Policy:");
@@ -614,6 +615,8 @@ describe('White-Hat Security Hardening Suite (Account Takeover, IDOR, Enumeratio
       '/_dopamine_pack/coaches/dopamine.png',
       '/%5fdopamine_pack/coaches/dopamine.png',
       '/_aatrox_pack/coaches/aatrox.png',
+      '/_rem_pack/coaches/rem.png',
+      '/%5frem_pack/audio/pack_meta.json',
       '/assets/../_mahiru_pack/audio/pack_meta.json',
     ];
 

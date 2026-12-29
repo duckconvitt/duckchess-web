@@ -40,6 +40,7 @@ function loadLocalVoiceSecretsMap() {
     mahiru: process.env.MAHIRU_CODE_HASHES?.trim() || '',
     dopamine: process.env.DOPAMINE_CODE_HASHES?.trim() || '',
     aatrox: process.env.AATROX_CODE_HASHES?.trim() || '',
+    rem: process.env.REM_CODE_HASHES?.trim() || '',
     grantSecret: process.env.VOICE_GRANT_HMAC_SECRET?.trim() || '',
     googleFormCsvUrl: process.env.GOOGLE_FORM_CSV_URL?.trim() || '',
   };
@@ -58,6 +59,11 @@ function loadLocalVoiceSecretsMap() {
         } else if (!out.aatrox && trimmed.startsWith('AATROX_CODE_HASHES=')) {
           out.aatrox = trimmed
             .slice('AATROX_CODE_HASHES='.length)
+            .trim()
+            .replace(/^["']|["']$/g, '');
+        } else if (!out.rem && trimmed.startsWith('REM_CODE_HASHES=')) {
+          out.rem = trimmed
+            .slice('REM_CODE_HASHES='.length)
             .trim()
             .replace(/^["']|["']$/g, '');
         } else if (!out.grantSecret && trimmed.startsWith('VOICE_GRANT_HMAC_SECRET=')) {

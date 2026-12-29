@@ -14,9 +14,11 @@ data/*.db
 public/_mahiru_pack/
 public/_dopamine_pack/
 public/_aatrox_pack/
+public/_rem_pack/
 public/assets/coaches/mahiru*
 public/assets/coaches/dopamine*
 public/assets/coaches/aatrox*
+public/assets/coaches/rem*
 backend/voices/
 tsconfig.tsbuildinfo
 *.log

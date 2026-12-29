@@ -686,13 +686,22 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
   function redeemVoiceInviteCode(userId, codeHash, voiceId = 'mahiru') {
     const uid = String(userId || '').trim();
     const hash = String(codeHash || '').trim().toLowerCase();
-    const vid = voiceId === 'aatrox' ? 'aatrox' : voiceId === 'dopamine' ? 'dopamine' : 'mahiru';
+    const vid =
+      voiceId === 'rem'
+        ? 'rem'
+        : voiceId === 'aatrox'
+          ? 'aatrox'
+          : voiceId === 'dopamine'
+            ? 'dopamine'
+            : 'mahiru';
     const voiceLabelVi =
-      vid === 'aatrox'
-        ? 'Quỷ Kiếm Aatrox'
-        : vid === 'dopamine'
-          ? 'Full Thanh Đôpamine'
-          : 'Trợ Lý Mahiru';
+      vid === 'rem'
+        ? 'Hầu Gái Rem'
+        : vid === 'aatrox'
+          ? 'Quỷ Kiếm Aatrox'
+          : vid === 'dopamine'
+            ? 'Full Thanh Đôpamine'
+            : 'Trợ Lý Mahiru';
     if (!uid || hash.length !== 64) {
       const err = new Error('Thông tin tài khoản hoặc mã nội bộ không hợp lệ.');
       err.statusCode = 400;
@@ -765,7 +774,14 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     voiceId = 'mahiru',
   } = {}) {
     const hash = String(submissionHash || '').trim().toLowerCase();
-    const vid = voiceId === 'aatrox' ? 'aatrox' : voiceId === 'dopamine' ? 'dopamine' : 'mahiru';
+    const vid =
+      voiceId === 'rem'
+        ? 'rem'
+        : voiceId === 'aatrox'
+          ? 'aatrox'
+          : voiceId === 'dopamine'
+            ? 'dopamine'
+            : 'mahiru';
     if (hash.length !== 64) {
       return { granted: false, reason: 'invalid_hash' };
     }

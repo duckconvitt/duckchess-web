@@ -119,6 +119,7 @@ function buildVoiceSecretsMap(env) {
     mahiru: env?.MAHIRU_CODE_HASHES || '',
     dopamine: env?.DOPAMINE_CODE_HASHES || '',
     aatrox: env?.AATROX_CODE_HASHES || '',
+    rem: env?.REM_CODE_HASHES || '',
   };
 }
 
@@ -820,6 +821,7 @@ export default {
         mahiruReady: true,
         dopamineReady: true,
         aatroxReady: true,
+        remReady: true,
         device: 'Cloudflare Global Edge (24/7 Mobile & Web)',
         modelName: 'F5-TTS Vietnamese Pack',
         referenceClips: 4,

@@ -1,4 +1,4 @@
-export type InternalVoiceId = 'mahiru' | 'dopamine' | 'aatrox';
+export type InternalVoiceId = 'mahiru' | 'dopamine' | 'aatrox' | 'rem';
 
 export const VOICE_GRANT_DEFAULT_TTL_SEC: number;
 export const VOICE_GRANT_MAX_TTL_SEC: number;

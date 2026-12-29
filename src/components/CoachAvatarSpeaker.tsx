@@ -131,6 +131,41 @@ const AatroxCoachPortrait: React.FC<{
   );
 };
 
+const RemCoachPortrait: React.FC<{
+  mood: NonNullable<CoachAvatarSpeakerProps['mood']>;
+  isSpeaking?: boolean;
+  accessCode: string | null;
+}> = ({ mood, isSpeaking = false, accessCode }) => {
+  const bgGradient =
+    mood === 'warning'
+      ? 'from-[#3B2645] via-[#231D30] to-[#15131C]'
+      : mood === 'celebrate'
+        ? 'from-[#1D4064] via-[#182B44] to-[#121822]'
+        : mood === 'thinking'
+          ? 'from-[#1A3554] via-[#17263A] to-[#11161F]'
+          : 'from-[#1C3B5E] via-[#17283D] to-[#121720]';
+
+  return (
+    <div
+      className={`relative h-full w-full bg-gradient-to-b ${bgGradient} flex items-end justify-center overflow-hidden`}
+    >
+      {mood === 'celebrate' && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute right-1.5 top-1 h-1.5 w-1.5 rounded-full bg-[#60A5FA] shadow-[0_0_6px_#60A5FA]"
+        />
+      )}
+      <img
+        src={getProtectedCoachAssetUrl('rem-avatar.png', accessCode)}
+        alt="Hầu Gái Rem Coach"
+        className={`h-[96%] w-[96%] object-contain object-bottom select-none drop-shadow-[0_3px_6px_rgba(0,0,0,0.65)] transition-transform duration-200 ${
+          isSpeaking ? 'scale-[1.05]' : 'scale-100'
+        }`}
+      />
+    </div>
+  );
+};
+
 const FemaleCoachPortrait: React.FC<{ mood: NonNullable<CoachAvatarSpeakerProps['mood']> }> = ({
   mood,
 }) => {
@@ -301,6 +336,7 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
     isMahiruUnlocked,
     isDopamineUnlocked,
     isAatroxUnlocked,
+    isRemUnlocked,
     setVoiceVolume,
     toggleVoiceMute,
     setVoiceGender,
@@ -388,7 +424,10 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
   const handleSelectGender = (nextGender: VoiceGender) => {
     setVoiceGender(nextGender);
     const isCustom =
-      nextGender === 'mahiru' || nextGender === 'dopamine' || nextGender === 'aatrox';
+      nextGender === 'mahiru' ||
+      nextGender === 'dopamine' ||
+      nextGender === 'aatrox' ||
+      nextGender === 'rem';
     const recommendedRate =
       isCustom && voiceRate > 1.05
         ? 1.0
@@ -454,7 +493,13 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
         }`}
       >
         <div className="h-full w-full overflow-hidden rounded-[10px]">
-          {voiceGender === 'aatrox' ? (
+          {voiceGender === 'rem' ? (
+            <RemCoachPortrait
+              mood={mood}
+              isSpeaking={showSpeakingPulse}
+              accessCode={voiceGrants.rem}
+            />
+          ) : voiceGender === 'aatrox' ? (
             <AatroxCoachPortrait
               mood={mood}
               isSpeaking={showSpeakingPulse}
@@ -501,15 +546,17 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
               effectivelyMuted
                 ? 'Đang tắt tiếng (bấm để bật, rê chuột để chỉnh âm lượng & giọng)'
                 : `Âm lượng ${effectivePct}% • Giọng ${
-                    voiceGender === 'aatrox'
-                      ? 'Quỷ Kiếm Aatrox'
-                      : voiceGender === 'dopamine'
-                        ? 'Full Thanh Đôpamine'
-                        : voiceGender === 'mahiru'
-                          ? 'Mahiru AI'
-                          : voiceGender === 'male'
-                            ? 'Nam'
-                            : 'Nữ'
+                    voiceGender === 'rem'
+                      ? 'Hầu Gái Rem'
+                      : voiceGender === 'aatrox'
+                        ? 'Quỷ Kiếm Aatrox'
+                        : voiceGender === 'dopamine'
+                          ? 'Full Thanh Đôpamine'
+                          : voiceGender === 'mahiru'
+                            ? 'Mahiru AI'
+                            : voiceGender === 'male'
+                              ? 'Nam'
+                              : 'Nữ'
                   } ${voiceRate.toFixed(1)}x`
             }
             onClick={handleToggleMute}
@@ -590,6 +637,23 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
 
         {/* 3. Segmented Voice Toggle (Custom voices only shown after Internal Code unlock!) */}
         <div className="flex items-center rounded-lg bg-[#2C2A27] p-0.5 text-[10.5px] font-extrabold">
+          {isRemUnlocked && (
+            <button
+              type="button"
+              data-testid="voice-gender-rem"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleSelectGender('rem');
+              }}
+              className={`rounded-md px-1.5 py-0.5 transition ${
+                voiceGender === 'rem'
+                  ? 'bg-[#3B82F6] text-white shadow-sm'
+                  : 'text-[#B5B3AE] hover:text-white'
+              }`}
+            >
+              Rem
+            </button>
+          )}
           {isAatroxUnlocked && (
             <button
               type="button"

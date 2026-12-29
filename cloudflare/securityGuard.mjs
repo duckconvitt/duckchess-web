@@ -23,7 +23,7 @@ export const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const SESSION_MAX_AGE_SEC = 30 * 24 * 60 * 60;
 export const MAX_SESSIONS_PER_USER = 5;
 
-const VALID_VOICE_GENDERS = new Set(['female', 'male', 'mahiru', 'dopamine', 'aatrox']);
+const VALID_VOICE_GENDERS = new Set(['female', 'male', 'mahiru', 'dopamine', 'aatrox', 'rem']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const OFFICIAL_LESSON_RE = /^s([0-7])-l([1-7])$/;
 const OFFICIAL_STAGE_RE = /^stage-([0-7])$/;
@@ -331,7 +331,7 @@ export function buildVoiceGrantSetCookieHeader(voiceId, grantToken, isSecure = t
 }
 
 export function buildClearAllVoiceGrantCookies(isSecure = true) {
-  return ['mahiru', 'dopamine', 'aatrox'].map((vid) =>
+  return ['mahiru', 'dopamine', 'aatrox', 'rem'].map((vid) =>
     buildVoiceGrantSetCookieHeader(vid, null, isSecure, 0),
   );
 }

@@ -69,6 +69,7 @@ export function App() {
     isMahiruUnlocked,
     isDopamineUnlocked,
     isAatroxUnlocked,
+    isRemUnlocked,
     reviewRewardToast,
     dismissReviewRewardToast,
     logout,
@@ -291,6 +292,11 @@ export function App() {
                 {isAatroxUnlocked && voiceGender === 'aatrox' && (
                   <div className="truncate text-[10px] font-semibold text-[#F87171]">
                     Quỷ Kiếm Aatrox
+                  </div>
+                )}
+                {isRemUnlocked && voiceGender === 'rem' && (
+                  <div className="truncate text-[10px] font-semibold text-[#60A5FA]">
+                    Hầu Gái Rem
                   </div>
                 )}
               </div>

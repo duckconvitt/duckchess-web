@@ -26,6 +26,7 @@ interface LivePreferences {
     mahiru: string | null;
     dopamine: string | null;
     aatrox: string | null;
+    rem: string | null;
   };
 }
 
@@ -75,6 +76,7 @@ const livePrefs: LivePreferences = {
     mahiru: null,
     dopamine: null,
     aatrox: null,
+    rem: null,
   },
 };
 
@@ -84,7 +86,9 @@ export type ProtectedCoachAssetFile =
   | 'dopamine.png'
   | 'dopamine-avatar.png'
   | 'aatrox.png'
-  | 'aatrox-avatar.png';
+  | 'aatrox-avatar.png'
+  | 'rem.png'
+  | 'rem-avatar.png';
 
 /**
  * Protected coach portrait endpoint — authenticated strictly via Same-Origin HttpOnly session
@@ -362,7 +366,7 @@ function buildTtsUrl(
 }
 
 function isCustomPackVoice(gender: VoiceGender): boolean {
-  return gender === 'mahiru' || gender === 'dopamine' || gender === 'aatrox';
+  return gender === 'mahiru' || gender === 'dopamine' || gender === 'aatrox' || gender === 'rem';
 }
 
 function selectVietnameseBrowserVoice(gender: VoiceGender): SpeechSynthesisVoice | null {
@@ -498,7 +502,7 @@ export const stopSpeaking = stopSpeech;
 export function syncSpeechPreferences(
   prefs: Partial<Pick<SpeakOptions, 'gender' | 'rate' | 'volume' | 'muted'>> & {
     internalVoiceCode?: string | null;
-    voiceGrants?: Partial<Record<'mahiru' | 'dopamine' | 'aatrox', string | null>>;
+    voiceGrants?: Partial<Record<'mahiru' | 'dopamine' | 'aatrox' | 'rem', string | null>>;
   },
 ): void {
   if (prefs.internalVoiceCode !== undefined) {
@@ -514,13 +518,17 @@ export function syncSpeechPreferences(
     if (prefs.voiceGrants.aatrox !== undefined) {
       livePrefs.voiceGrants.aatrox = prefs.voiceGrants.aatrox;
     }
+    if (prefs.voiceGrants.rem !== undefined) {
+      livePrefs.voiceGrants.rem = prefs.voiceGrants.rem;
+    }
   }
   if (
     prefs.gender === 'male' ||
     prefs.gender === 'female' ||
     prefs.gender === 'mahiru' ||
     prefs.gender === 'dopamine' ||
-    prefs.gender === 'aatrox'
+    prefs.gender === 'aatrox' ||
+    prefs.gender === 'rem'
   ) {
     livePrefs.gender = prefs.gender;
   }

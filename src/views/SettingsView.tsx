@@ -86,6 +86,7 @@ export const SettingsView: React.FC = () => {
     isMahiruUnlocked,
     isDopamineUnlocked,
     isAatroxUnlocked,
+    isRemUnlocked,
     unlockInternalVoice,
     refreshVoiceStatus,
   } = useApp();
@@ -120,7 +121,10 @@ export const SettingsView: React.FC = () => {
   const effectivelyMuted = voiceMuted || voiceVolume <= 0.001;
   const volumePct = effectivelyMuted ? 0 : Math.round(voiceVolume * 100);
   const isCustomVoiceSelected =
-    voiceGender === 'mahiru' || voiceGender === 'dopamine' || voiceGender === 'aatrox';
+    voiceGender === 'mahiru' ||
+    voiceGender === 'dopamine' ||
+    voiceGender === 'aatrox' ||
+    voiceGender === 'rem';
 
   const handleChooseVoice = (
     nextVoice: VoiceGender,
@@ -129,7 +133,10 @@ export const SettingsView: React.FC = () => {
   ) => {
     setVoiceGender(nextVoice);
     const nextIsCustom =
-      nextVoice === 'mahiru' || nextVoice === 'dopamine' || nextVoice === 'aatrox';
+      nextVoice === 'mahiru' ||
+      nextVoice === 'dopamine' ||
+      nextVoice === 'aatrox' ||
+      nextVoice === 'rem';
     const nextRate =
       nextIsCustom && voiceRate > 1.05
         ? 1.0
@@ -198,11 +205,13 @@ export const SettingsView: React.FC = () => {
       if (res.ok) {
         setInviteCodeInput('');
         const targetVoice: VoiceGender =
-          res.voiceId === 'aatrox'
-            ? 'aatrox'
-            : res.voiceId === 'dopamine'
-              ? 'dopamine'
-              : 'mahiru';
+          res.voiceId === 'rem'
+            ? 'rem'
+            : res.voiceId === 'aatrox'
+              ? 'aatrox'
+              : res.voiceId === 'dopamine'
+                ? 'dopamine'
+                : 'mahiru';
         const vol = voiceVolume > 0.02 ? voiceVolume : 0.85;
         if (voiceMuted) toggleVoiceMute();
         speakVietnamese(
@@ -227,7 +236,10 @@ export const SettingsView: React.FC = () => {
     setActivePreviewId(null);
     setVoiceGender(nextGender);
     const nextIsCustom =
-      nextGender === 'mahiru' || nextGender === 'dopamine' || nextGender === 'aatrox';
+      nextGender === 'mahiru' ||
+      nextGender === 'dopamine' ||
+      nextGender === 'aatrox' ||
+      nextGender === 'rem';
     const nextRate =
       nextIsCustom && voiceRate > 1.05
         ? 1.0
@@ -240,18 +252,23 @@ export const SettingsView: React.FC = () => {
   };
 
   const unlockedInternalCount =
-    Number(isMahiruUnlocked) + Number(isDopamineUnlocked) + Number(isAatroxUnlocked);
+    Number(isMahiruUnlocked) +
+    Number(isDopamineUnlocked) +
+    Number(isAatroxUnlocked) +
+    Number(isRemUnlocked);
   const anyInternalUnlocked = unlockedInternalCount > 0;
   const currentVoiceLabel =
-    isAatroxUnlocked && voiceGender === 'aatrox'
-      ? 'Quỷ Kiếm Aatrox'
-      : isDopamineUnlocked && voiceGender === 'dopamine'
-        ? 'Full Thanh Đôpamine'
-        : isMahiruUnlocked && voiceGender === 'mahiru'
-          ? 'Trợ lý Mahiru'
-          : voiceGender === 'male'
-            ? 'Thầy Nam Minh'
-            : 'Cô Hoài My';
+    isRemUnlocked && voiceGender === 'rem'
+      ? 'Hầu Gái Rem'
+      : isAatroxUnlocked && voiceGender === 'aatrox'
+        ? 'Quỷ Kiếm Aatrox'
+        : isDopamineUnlocked && voiceGender === 'dopamine'
+          ? 'Full Thanh Đôpamine'
+          : isMahiruUnlocked && voiceGender === 'mahiru'
+            ? 'Trợ lý Mahiru'
+            : voiceGender === 'male'
+              ? 'Thầy Nam Minh'
+              : 'Cô Hoài My';
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-5 py-2 pb-10">
@@ -300,6 +317,104 @@ export const SettingsView: React.FC = () => {
               unlockedInternalCount >= 2 ? 'lg:grid-cols-2' : 'lg:grid-cols-1'
             }`}
           >
+            {isRemUnlocked && (
+              <div
+                data-testid="settings-voice-card-rem"
+                onClick={() =>
+                  handleChooseVoice(
+                    'rem',
+                    'Chào mừng bạn đến với học viện cờ vua DuckChess, hôm nay chúng ta sẽ cùng rèn luyện tư duy chiến thuật nhé.',
+                    'celebrate',
+                  )
+                }
+                className={`group relative cursor-pointer overflow-hidden rounded-2xl border-2 p-4 sm:p-5 transition-all ${
+                  voiceGender === 'rem'
+                    ? 'border-[#60A5FA] bg-gradient-to-br from-[#1A2A40] via-[#192231] to-[#151820] shadow-[0_0_28px_rgba(96,165,250,0.22)]'
+                    : 'border-[#36332F] bg-[#1E1C1A] hover:border-[#3E587D] hover:bg-[#1E232B]'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-5">
+                  <div className="relative flex h-44 w-36 shrink-0 items-end justify-center rounded-2xl bg-gradient-to-b from-[#233E63]/70 to-[#141820]/90 p-2 ring-1 ring-white/10">
+                    <img
+                      src={getProtectedCoachAssetUrl('rem.png', voiceGrants.rem)}
+                      alt="Hầu Gái Rem Voice"
+                      className={`h-full w-full object-contain select-none drop-shadow-[0_8px_16px_rgba(0,0,0,0.72)] transition-transform duration-300 ${
+                        voiceGender === 'rem' && isSpeaking
+                          ? 'scale-105'
+                          : 'group-hover:scale-[1.03]'
+                      }`}
+                    />
+                    {voiceGender === 'rem' && isSpeaking && (
+                      <div className="absolute bottom-2 right-2 flex h-5 items-end gap-[2px] rounded-md border border-[#60A5FA]/75 bg-[#151820]/90 px-1.5 py-1 shadow">
+                        <span className="h-2 w-[2.5px] animate-bounce rounded-full bg-[#60A5FA] [animation-duration:500ms]" />
+                        <span className="h-3 w-[2.5px] animate-bounce rounded-full bg-[#BAE6FD] [animation-delay:110ms] [animation-duration:440ms]" />
+                        <span className="h-2.5 w-[2.5px] animate-bounce rounded-full bg-[#60A5FA] [animation-delay:210ms] [animation-duration:560ms]" />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex-1 space-y-2.5 text-center sm:text-left">
+                    <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#60A5FA]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#BAE6FD] ring-1 ring-[#60A5FA]/40">
+                        <GameIcon name="sparkles" className="h-3 w-3" />
+                        Nội bộ riêng tư • 24/7
+                      </span>
+                      {voiceGender === 'rem' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#81B64C]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#A7DC74]">
+                          <CheckCircle2 className="h-3 w-3" />
+                          Đang chọn
+                        </span>
+                      )}
+                    </div>
+
+                    <h3 className="text-lg font-black text-white">Hầu Gái Rem</h3>
+                    <p className="text-xs leading-relaxed text-[#B9B6B0]">
+                      Giọng hầu gái dịu dàng, trong trẻo và tận tụy đồng hành cùng bạn qua từng nước
+                      cờ — hoạt động 24/7 trên cả điện thoại và máy tính.
+                    </p>
+
+                    <div className="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleChooseVoice(
+                            'rem',
+                            'Nước đi thiên tài! Bạn táo bạo thí Xe ở f2 để mở toang thế tấn công quyết định vào Vua đối phương.',
+                            'celebrate',
+                          );
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+                          voiceGender === 'rem'
+                            ? 'bg-[#3B82F6] text-white shadow hover:bg-[#60A5FA]'
+                            : 'bg-[#312E2A] text-white hover:bg-[#3E3A35]'
+                        }`}
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        {voiceGender === 'rem' ? 'Nghe thử giọng Rem' : 'Chọn & Nghe thử'}
+                      </button>
+
+                      {voiceGender === 'rem' && (
+                        <button
+                          type="button"
+                          data-testid="settings-default-voice-from-rem-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectGender('female');
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#3D3A35] bg-[#1C1A17] px-3 py-2 text-xs font-bold text-[#CFCBC4] transition hover:border-[#81B64C]/60 hover:text-white"
+                          title="Chuyển về giọng mặc định Cô Hoài My (gói giọng đã mở khóa vẫn được giữ nguyên)"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5 text-[#9FD367]" />
+                          Dùng giọng mặc định
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {isAatroxUnlocked && (
               <div
                 data-testid="settings-voice-card-aatrox"
@@ -686,7 +801,10 @@ export const SettingsView: React.FC = () => {
         </div>
 
         {/* Discreet Internal Invite Code Unlock Box (shown until all internal packs are unlocked) */}
-        {(!isMahiruUnlocked || !isDopamineUnlocked || !isAatroxUnlocked) && (
+        {(!isMahiruUnlocked ||
+          !isDopamineUnlocked ||
+          !isAatroxUnlocked ||
+          !isRemUnlocked) && (
           <form
             onSubmit={handleSubmitInviteCode}
             className="rounded-xl border border-[#32302C] bg-[#1B1A18] p-3.5"
