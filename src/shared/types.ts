@@ -541,7 +541,43 @@ export type GemTransactionKind =
   | 'daily_checkin'
   | 'campaign_full'
   | 'luffy_win'
-  | 'sepay_donate';
+  | 'sepay_donate'
+  | 'voice_chest_open';
+
+export type SpecialVoiceId = 'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy';
+
+export type VoiceChestRarity =
+  | 'milspec'
+  | 'restricted'
+  | 'classified'
+  | 'covert'
+  | 'gold';
+
+export interface VoiceChestPoolItem {
+  voiceId: SpecialVoiceId;
+  nameVi: string;
+  rarity: VoiceChestRarity;
+  rarityLabelVi: string;
+  colorHex: string;
+  weight: number;
+  thumbSrc: string;
+  taglineVi: string;
+  owned?: boolean;
+  dropChancePct?: number;
+}
+
+export interface VoiceChestOpenResult {
+  wonVoiceId: SpecialVoiceId;
+  wonVoiceNameVi: string;
+  rarity: VoiceChestRarity;
+  rarityLabelVi: string;
+  colorHex: string;
+  spentGems: number;
+  grant?: string | null;
+  unlockedVoices: SpecialVoiceId[];
+  status: GemWalletStatus;
+  messageVi: string;
+}
 
 export interface GemTransactionItem {
   id: number;

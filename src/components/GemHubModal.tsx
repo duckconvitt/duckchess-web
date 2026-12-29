@@ -16,10 +16,16 @@ import {
   Trophy,
   X,
 } from 'lucide-react';
-import type { GemWalletStatus, UserProfile } from '@/shared/types';
+import type {
+  GemWalletStatus,
+  SpecialVoiceId,
+  UserProfile,
+  VoiceChestOpenResult,
+} from '@/shared/types';
 import { playMoveSound } from '@/utils/chessSounds';
+import { VoiceChestRoulette } from '@/components/VoiceChestRoulette';
 
-export type GemHubTabId = 'rewards' | 'donate';
+export type GemHubTabId = 'chest' | 'rewards' | 'donate';
 
 export const GemCrystalIcon: React.FC<{ className?: string }> = ({ className = 'h-5 w-5' }) => (
   <img
@@ -35,69 +41,116 @@ export const GemCrystalIcon: React.FC<{ className?: string }> = ({ className = '
  * - Clicking `[Gem Icon] [Count]` opens Daily Check-in & Milestones (`rewards` tab)
  * - Clicking `[+]` opens SePay Donate (`donate` tab)
  */
+/**
+ * Top-Right Game Currency HUD Bar: `[🧰 Rương] [💎 Số lượng +]`
+ * - Clicking `[🧰 Rương]` opens the 10-Gem CS2 Voice Chest Roulette (`chest` tab)
+ * - Clicking `[💎 Số lượng]` opens Daily Check-in & Milestones (`rewards` tab)
+ * - Clicking `[+]` opens SePay Donate (`donate` tab)
+ */
 export const GemBalancePill: React.FC<{
   balance: number;
   canCheckInToday: boolean;
   compact?: boolean;
+  onOpenChest?: () => void;
   onOpenRewards: () => void;
   onOpenDonate: () => void;
-}> = ({ balance, canCheckInToday, compact = false, onOpenRewards, onOpenDonate }) => {
+}> = ({
+  balance,
+  canCheckInToday,
+  compact = false,
+  onOpenChest,
+  onOpenRewards,
+  onOpenDonate,
+}) => {
   return (
-    <div
-      data-testid={compact ? 'mobile-gem-balance-pill' : 'top-right-gem-balance-pill'}
-      className={`inline-flex items-center rounded-full border border-[#5B3E82]/85 bg-gradient-to-r from-[#241A33]/95 via-[#1E1729]/95 to-[#181420]/95 shadow-[0_6px_18px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-md transition hover:border-[#A855F7]/85 ${
-        compact ? 'px-1.5 py-0.5 gap-1.5' : 'pl-2.5 pr-1.5 py-1 gap-2.5'
-      }`}
-    >
-      <button
-        type="button"
-        data-testid={compact ? 'mobile-gem-checkin-trigger' : 'gem-checkin-trigger'}
-        onClick={onOpenRewards}
-        title={
-          canCheckInToday
-            ? 'Hôm nay chưa điểm danh! Bấm để nhận +1 Gem miễn phí'
-            : 'Điểm danh hằng ngày & Thành tựu nhận Gem'
-        }
-        className="group relative inline-flex items-center gap-2 rounded-full py-0.5 text-left transition hover:brightness-110"
-      >
-        <span className="relative shrink-0">
-          <GemCrystalIcon className={compact ? 'h-5 w-5' : 'h-6 w-6'} />
-          {canCheckInToday && (
-            <span className="absolute -right-0.5 -top-0.5 flex h-2.5 w-2.5">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#F59E0B] opacity-85" />
-              <span className="relative inline-flex h-2.5 w-2.5 rounded-full border border-[#181715] bg-[#FCD34D]" />
-            </span>
-          )}
-        </span>
-
-        <span
-          data-testid={compact ? 'mobile-gem-balance-count' : 'gem-balance-count'}
-          className={`min-w-[1.25rem] text-center font-mono font-black tracking-tight text-white ${
-            compact ? 'text-xs' : 'text-[14px]'
+    <div className="inline-flex items-center gap-1.5 sm:gap-2">
+      {onOpenChest && (
+        <button
+          type="button"
+          data-testid={compact ? 'mobile-voice-chest-trigger' : 'top-right-voice-chest-btn'}
+          onClick={onOpenChest}
+          title="Mở Rương Kho Báu Giọng Đọc (10 Gems • Cam kết 100% không trùng)"
+          className={`group relative inline-flex items-center rounded-full border border-[#F59E0B]/45 bg-gradient-to-r from-[#281E17]/95 via-[#211A2B]/95 to-[#181523]/95 text-[#FDE68A] shadow-[0_6px_18px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-md transition duration-150 hover:border-[#FBBF24] hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] ${
+            compact ? 'px-2 py-0.5 gap-1' : 'px-2.5 py-1 gap-1.5'
           }`}
         >
-          {balance.toLocaleString('vi-VN')}
-        </span>
-
-        {!compact && canCheckInToday && (
-          <span className="rounded-full bg-[#F59E0B]/20 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#FDE68A] ring-1 ring-[#F59E0B]/45">
-            +1
+          <img
+            src="/assets/chest/voice-chest.png"
+            alt=""
+            aria-hidden="true"
+            className={`object-contain select-none transition-transform duration-150 group-hover:scale-110 ${
+              compact ? 'h-5 w-5' : 'h-6 w-6'
+            }`}
+          />
+          <span
+            className={`font-display font-bold tracking-wide text-[#FEF3C7] ${
+              compact ? 'text-[11px]' : 'text-xs'
+            }`}
+          >
+            Rương
           </span>
-        )}
-      </button>
+          {balance >= 10 && (
+            <span className="h-2 w-2 rounded-full bg-[#10B981] shadow-[0_0_8px_#10B981]" />
+          )}
+        </button>
+      )}
 
-      <button
-        type="button"
-        data-testid={compact ? 'mobile-gem-plus-donate-btn' : 'gem-plus-donate-btn'}
-        onClick={onOpenDonate}
-        aria-label="Ủng hộ nhận thêm Gem"
-        title="Ủng hộ qua SePay nhận thêm Gem (Tối thiểu 10.000đ = +10 Gems)"
-        className={`shrink-0 inline-flex items-center justify-center rounded-full bg-gradient-to-br from-[#A855F7] to-[#EC4899] text-white shadow-[0_2px_10px_rgba(168,85,247,0.5)] transition hover:scale-105 hover:brightness-110 active:scale-95 ${
-          compact ? 'h-5 w-5' : 'h-6 w-6'
+      <div
+        data-testid={compact ? 'mobile-gem-balance-pill' : 'top-right-gem-balance-pill'}
+        className={`inline-flex items-center rounded-full border border-[#6D4AFF]/50 bg-gradient-to-r from-[#1E1933]/95 via-[#181629]/95 to-[#141320]/95 shadow-[0_6px_18px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-md transition hover:border-[#A855F7]/85 ${
+          compact ? 'px-1.5 py-0.5 gap-1.5' : 'pl-2.5 pr-1.5 py-1 gap-2.5'
         }`}
       >
-        <Plus className={compact ? 'h-3 w-3 stroke-[3]' : 'h-3.5 w-3.5 stroke-[3]'} />
-      </button>
+        <button
+          type="button"
+          data-testid={compact ? 'mobile-gem-checkin-trigger' : 'gem-checkin-trigger'}
+          onClick={onOpenRewards}
+          title={
+            canCheckInToday
+              ? 'Hôm nay chưa điểm danh! Bấm để nhận +1 Gem miễn phí'
+              : 'Điểm danh hằng ngày & Thành tựu nhận Gem'
+          }
+          className="group relative inline-flex items-center gap-2 rounded-full py-0.5 text-left transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A855F7]"
+        >
+          <span className="relative shrink-0">
+            <GemCrystalIcon className={compact ? 'h-5 w-5' : 'h-6 w-6'} />
+            {canCheckInToday && (
+              <span className="absolute -right-0.5 -top-0.5 flex h-2.5 w-2.5">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#F59E0B] opacity-85" />
+                <span className="relative inline-flex h-2.5 w-2.5 rounded-full border border-[#121621] bg-[#FCD34D]" />
+              </span>
+            )}
+          </span>
+
+          <span
+            data-testid={compact ? 'mobile-gem-balance-count' : 'gem-balance-count'}
+            className={`min-w-[1.25rem] text-center font-mono font-black tabular-nums tracking-tight text-white ${
+              compact ? 'text-xs' : 'text-[14px]'
+            }`}
+          >
+            {balance.toLocaleString('vi-VN')}
+          </span>
+
+          {!compact && canCheckInToday && (
+            <span className="rounded-full bg-[#F59E0B]/20 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#FDE68A] ring-1 ring-[#F59E0B]/45">
+              +1
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          data-testid={compact ? 'mobile-gem-plus-donate-btn' : 'gem-plus-donate-btn'}
+          onClick={onOpenDonate}
+          aria-label="Ủng hộ nhận thêm Gem"
+          title="Ủng hộ qua SePay nhận thêm Gem (Tối thiểu 10.000đ = +10 Gems)"
+          className={`shrink-0 inline-flex items-center justify-center rounded-full bg-gradient-to-br from-[#8B5CF6] to-[#EC4899] text-white shadow-[0_2px_10px_rgba(139,92,246,0.5)] transition hover:scale-105 hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EC4899] active:scale-95 ${
+            compact ? 'h-5 w-5' : 'h-6 w-6'
+          }`}
+        >
+          <Plus className={compact ? 'h-3 w-3 stroke-[3]' : 'h-3.5 w-3.5 stroke-[3]'} />
+        </button>
+      </div>
     </div>
   );
 };
@@ -127,6 +180,9 @@ export const GemHubModal: React.FC<{
   initialTab: GemHubTabId;
   user: UserProfile;
   status: GemWalletStatus | null;
+  ownedVoices: Record<SpecialVoiceId, boolean>;
+  activeVoiceGender: string;
+  voiceVolume: number;
   onClose: () => void;
   onRefreshStatus: () => Promise<GemWalletStatus | null>;
   onClaimDailyCheckin: () => Promise<{
@@ -139,6 +195,8 @@ export const GemHubModal: React.FC<{
     addedGems: number;
     messageVi: string;
   }>;
+  onOpenVoiceChest: () => Promise<VoiceChestOpenResult>;
+  onCommitChestUnlock: (voiceId: SpecialVoiceId, autoEquip?: boolean) => void;
   onUpgradeGuestAccount: (params: {
     username: string;
     newPassword: string;
@@ -151,10 +209,15 @@ export const GemHubModal: React.FC<{
   initialTab,
   user,
   status,
+  ownedVoices,
+  activeVoiceGender,
+  voiceVolume,
   onClose,
   onRefreshStatus,
   onClaimDailyCheckin,
   onClaimMilestone,
+  onOpenVoiceChest,
+  onCommitChestUnlock,
   onUpgradeGuestAccount,
   onNavigateToLearn,
   onNavigateToBossLuffy,
@@ -343,27 +406,27 @@ export const GemHubModal: React.FC<{
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border-2 border-[#6B46C1]/70 bg-[#1B1821] text-[#EBEBEB] shadow-[0_24px_64px_rgba(0,0,0,0.78),0_0_40px_rgba(168,85,247,0.24)]"
+        className="relative flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-400/20 bg-[#141824] text-[#EEF2F6] shadow-[0_24px_64px_rgba(0,0,0,0.82),0_0_44px_rgba(139,92,246,0.22)]"
       >
         {/* Top Modal Header */}
-        <div className="shrink-0 border-b border-white/10 bg-gradient-to-r from-[#2A1D3D] via-[#221A2E] to-[#1A1622] px-5 py-3.5">
+        <div className="shrink-0 border-b border-white/[0.08] bg-gradient-to-r from-[#1E2238] via-[#191D2E] to-[#141724] px-5 py-3.5">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[#A855F7]/50 bg-[#15111C] p-1.5 shadow-inner">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[#8B5CF6]/45 bg-[#0D1018] p-1.5 shadow-inner">
                 <GemCrystalIcon className="h-9 w-9" />
               </div>
               <div className="min-w-0">
-                <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#D8B4FE]">
-                  Kho Ngọc Học Viện DuckChess
+                <div className="font-display text-[11px] font-bold uppercase tracking-wider text-[#C4B5FD]">
+                  Kho Ngọc & Rương Báu DuckChess
                 </div>
                 <div className="flex items-baseline gap-2">
                   <span
                     data-testid="gem-modal-balance"
-                    className="font-mono text-2xl font-black text-white"
+                    className="font-mono text-2xl font-black tabular-nums text-white"
                   >
                     {balance.toLocaleString('vi-VN')}
                   </span>
-                  <span className="text-xs font-bold text-[#C4B5FD]">Gems hiện có</span>
+                  <span className="text-xs font-bold text-slate-300">Gems hiện có</span>
                 </div>
               </div>
             </div>
@@ -372,14 +435,38 @@ export const GemHubModal: React.FC<{
               type="button"
               onClick={onClose}
               aria-label="Đóng cửa sổ Gem"
-              className="rounded-xl border border-white/10 bg-white/5 p-2 text-[#B8B4C2] transition hover:bg-white/10 hover:text-white"
+              className="rounded-xl border border-white/10 bg-white/5 p-2 text-slate-300 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
-          {/* 2-Tab Navigation */}
-          <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-[#131018] p-1">
+          {/* 3-Tab Navigation: Rương Voice (10 Gems) | Điểm Danh & Thưởng | Donate (+Gem) */}
+          <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-xl border border-white/[0.06] bg-[#0D1018] p-1">
+            <button
+              type="button"
+              data-testid="gem-tab-chest"
+              onClick={() => {
+                setTab('chest');
+                setFeedback(null);
+              }}
+              className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-2 text-[11.5px] font-extrabold transition ${
+                tab === 'chest'
+                  ? 'bg-gradient-to-r from-[#D97706] via-[#9333EA] to-[#7C3AED] text-white shadow'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <img
+                src="/assets/chest/voice-chest.png"
+                alt=""
+                aria-hidden="true"
+                className="h-4 w-4 shrink-0 object-contain"
+              />
+              <span className="truncate">Rương (10</span>
+              <GemCrystalIcon className="h-3.5 w-3.5 shrink-0" />
+              <span>)</span>
+            </button>
+
             <button
               type="button"
               data-testid="gem-tab-rewards"
@@ -387,16 +474,16 @@ export const GemHubModal: React.FC<{
                 setTab('rewards');
                 setFeedback(null);
               }}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-[11.5px] font-extrabold transition ${
                 tab === 'rewards'
                   ? 'bg-gradient-to-r from-[#7C3AED] to-[#9333EA] text-white shadow'
-                  : 'text-[#A8A2B8] hover:text-white'
+                  : 'text-slate-400 hover:text-white'
               }`}
             >
-              <CalendarCheck2 className="h-3.5 w-3.5" />
-              <span>Điểm Danh & Thưởng</span>
+              <CalendarCheck2 className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Điểm Danh</span>
               {!checkedInToday && (
-                <span className="h-2 w-2 rounded-full bg-[#FCD34D]" />
+                <span className="h-2 w-2 shrink-0 rounded-full bg-[#FCD34D]" />
               )}
             </button>
 
@@ -407,14 +494,14 @@ export const GemHubModal: React.FC<{
                 setTab('donate');
                 setFeedback(null);
               }}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-[11.5px] font-extrabold transition ${
                 tab === 'donate'
-                  ? 'bg-gradient-to-r from-[#A855F7] to-[#EC4899] text-white shadow'
-                  : 'text-[#A8A2B8] hover:text-white'
+                  ? 'bg-gradient-to-r from-[#8B5CF6] to-[#EC4899] text-white shadow'
+                  : 'text-slate-400 hover:text-white'
               }`}
             >
-              <HeartHandshake className="h-3.5 w-3.5" />
-              <span>Donate (+Gem)</span>
+              <HeartHandshake className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Donate (+Gem)</span>
             </button>
           </div>
         </div>
@@ -442,7 +529,20 @@ export const GemHubModal: React.FC<{
             </div>
           )}
 
-          {tab === 'rewards' ? (
+          {tab === 'chest' ? (
+            <VoiceChestRoulette
+              balance={balance}
+              ownedVoices={ownedVoices}
+              activeVoiceGender={activeVoiceGender}
+              voiceVolume={voiceVolume}
+              onOpenVoiceChest={onOpenVoiceChest}
+              onCommitUnlock={onCommitChestUnlock}
+              onRequestMoreGems={() => {
+                setFeedback(null);
+                setTab(!checkedInToday ? 'rewards' : 'donate');
+              }}
+            />
+          ) : tab === 'rewards' ? (
             <>
               {/* 1. Daily Check-in Card (+1 Gem / day) */}
               <div className="rounded-2xl border border-[#4C386E] bg-gradient-to-br from-[#251C34] to-[#191521] p-4">
@@ -652,18 +752,22 @@ export const GemHubModal: React.FC<{
               {/* 3. Recent Gem History */}
               {status && status.recentTransactions.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#A8A2B8]">
-                    Lịch Sử Nhận Gem Gần Đây
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                    Biến Động Ví Gem Gần Đây
                   </div>
-                  <div className="max-h-36 space-y-1 overflow-y-auto rounded-xl border border-white/10 bg-[#131018] p-2">
+                  <div className="max-h-36 space-y-1 overflow-y-auto rounded-xl border border-white/10 bg-[#0D1018] p-2">
                     {status.recentTransactions.map((tx) => (
                       <div
                         key={tx.id}
                         className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-[11px]"
                       >
-                        <span className="truncate font-medium text-[#D8D3E4]">{tx.noteVi}</span>
-                        <span className="shrink-0 font-mono font-black text-[#A7DC74]">
-                          +{tx.deltaGems} 💎
+                        <span className="truncate font-medium text-slate-200">{tx.noteVi}</span>
+                        <span
+                          className={`shrink-0 font-mono font-black tabular-nums ${
+                            tx.deltaGems >= 0 ? 'text-[#A7DC74]' : 'text-[#FCA5A5]'
+                          }`}
+                        >
+                          {tx.deltaGems >= 0 ? `+${tx.deltaGems}` : tx.deltaGems} Gem
                         </span>
                       </div>
                     ))}
@@ -815,8 +919,9 @@ export const GemHubModal: React.FC<{
                       VNĐ
                     </span>
                   </div>
-                  <div className="shrink-0 rounded-xl border border-[#A855F7]/40 bg-[#1B1427] px-3 py-2 font-mono text-xs font-black text-[#FDE68A]">
-                    = +{isCustomBelowMin ? 0 : previewDonateGems} 💎
+                  <div className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#A855F7]/40 bg-[#1B1427] px-3 py-2 font-mono text-xs font-black tabular-nums text-[#FDE68A]">
+                    <span>= +{isCustomBelowMin ? 0 : previewDonateGems}</span>
+                    <GemCrystalIcon className="h-3.5 w-3.5 shrink-0" />
                   </div>
                 </div>
                 {isCustomBelowMin && (

@@ -5,9 +5,20 @@ export default {
     extend: {
       fontFamily: {
         sans: ['"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'sans-serif'],
+        display: ['"Chakra Petch"', '"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
         mono: ['"JetBrains Mono"', 'monospace'],
       },
       colors: {
+        dc: {
+          canvas: '#0D1017',
+          rail: '#121621',
+          surface: '#171C28',
+          elevated: '#1F2637',
+          well: '#0E121B',
+          emerald: '#81B64C',
+          violet: '#8B5CF6',
+          gold: '#F59E0B',
+        },
         academy: {
           bg: '#091512',
           surface: '#10221d',

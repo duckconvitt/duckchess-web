@@ -10,6 +10,7 @@ import type {
   MatchHistoryRecord,
   MatchOutcome,
   UserProfile,
+  VoiceChestOpenResult,
 } from '@/shared/types';
 
 export interface RegisterPayload {
@@ -836,5 +837,31 @@ export async function apiClaimGemMilestone(
     addedGems: data.addedGems,
     messageVi: data.messageVi,
     status: data.status,
+  };
+}
+
+export async function apiOpenVoiceChest(): Promise<VoiceChestOpenResult> {
+  const activeProfile = readCurrentLocalUserProfile();
+  if (!hasActiveSessionAuth() && activeProfile && activeProfile.provider !== 'password') {
+    await apiSyncLocalAccountSession(activeProfile);
+  }
+  const data = await apiFetch<{ ok: true } & VoiceChestOpenResult>(
+    '/api/db/gems/open-voice-chest',
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+    },
+  );
+  return {
+    wonVoiceId: data.wonVoiceId,
+    wonVoiceNameVi: data.wonVoiceNameVi,
+    rarity: data.rarity,
+    rarityLabelVi: data.rarityLabelVi,
+    colorHex: data.colorHex,
+    spentGems: data.spentGems,
+    grant: data.grant ?? null,
+    unlockedVoices: data.unlockedVoices,
+    status: data.status,
+    messageVi: data.messageVi,
   };
 }

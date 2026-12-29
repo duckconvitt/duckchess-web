@@ -34,6 +34,8 @@ import {
   extractPublicCodeFromSepayPayload,
   getVietnamDateYmd,
   LUFFY_WIN_REWARD_GEMS,
+  pickRandomVoiceFromChest,
+  VOICE_CHEST_COST_GEMS,
 } from './sepayHelper.mjs';
 
 export const CONSENT_VERSION_VN = '2026.1-VN';
@@ -2514,6 +2516,116 @@ export function createCloudflareD1Service(d1) {
     throw err;
   }
 
+  async function openVoiceChest(
+    userId,
+    envLike = {},
+    nowMs = Date.now(),
+    randomFloatFn = undefined,
+  ) {
+    await ensureReady();
+    const uid = String(userId || '').trim();
+    const userRow = await d1.prepare('SELECT id FROM users WHERE id = ? LIMIT 1').bind(uid).first();
+    if (!userRow || isRevokedTestAccountId(userRow.id)) {
+      const err = new Error('Không tìm thấy tài khoản người dùng.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const existingUnlocks = await getVoiceUnlocksForUser(uid);
+    const ownedIds = existingUnlocks.map((u) => u.voiceId);
+    const winner = pickRandomVoiceFromChest(ownedIds, randomFloatFn);
+    if (!winner) {
+      const err = new Error(
+        'Bạn đã sưu tầm đủ trọn bộ 5/5 giọng đọc đặc biệt! Hệ thống giữ nguyên số Gem của bạn.',
+      );
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    await ensureUserGemWalletRow(uid, nowIso);
+
+    // Atomic balance deduction (`WHERE balance >= 10`) prevents double-spend under concurrent requests!
+    const deductRes = await d1
+      .prepare(
+        'UPDATE gem_wallets SET balance = balance - ?, updated_at = ? WHERE user_id = ? AND balance >= ?',
+      )
+      .bind(VOICE_CHEST_COST_GEMS, nowIso, uid, VOICE_CHEST_COST_GEMS)
+      .run();
+
+    if (Number(deductRes?.meta?.changes ?? 0) !== 1) {
+      const wRow = await d1
+        .prepare('SELECT balance FROM gem_wallets WHERE user_id = ? LIMIT 1')
+        .bind(uid)
+        .first();
+      const curBal = Number(wRow?.balance || 0);
+      const err = new Error(
+        `Số dư hiện tại của bạn là ${curBal} Gems — cần đủ ${VOICE_CHEST_COST_GEMS} Gems để mở Rương Giọng Đọc.`,
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const codeHash = `gem_chest_${uid}_${winner.voiceId}`.slice(0, 64);
+    const unlockIns = await d1
+      .prepare(
+        'INSERT OR IGNORE INTO voice_pack_redemptions (code_hash, voice_id, user_id, redeemed_at) VALUES (?, ?, ?, ?)',
+      )
+      .bind(codeHash, winner.voiceId, uid, nowIso)
+      .run();
+
+    if (Number(unlockIns?.meta?.changes ?? 0) !== 1) {
+      // Automatic safety rollback if a simultaneous request unlocked the exact same voice milliseconds earlier
+      await d1
+        .prepare('UPDATE gem_wallets SET balance = balance + ?, updated_at = ? WHERE user_id = ?')
+        .bind(VOICE_CHEST_COST_GEMS, nowIso, uid)
+        .run();
+      const err = new Error(
+        'Phiên mở rương bị trùng thao tác đồng thời — hệ thống đã hoàn lại nguyên vẹn 10 Gems của bạn.',
+      );
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const wAfter = await d1
+      .prepare('SELECT balance FROM gem_wallets WHERE user_id = ? LIMIT 1')
+      .bind(uid)
+      .first();
+    const balanceAfter = Number(wAfter?.balance || 0);
+    const idemKey = `chest_open:${uid}:${winner.voiceId}:${nowMs}_${randomHex(4)}`;
+    await d1
+      .prepare(
+        'INSERT INTO gem_transactions (user_id, idempotency_key, kind, delta_gems, balance_after, note_vi, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      )
+      .bind(
+        uid,
+        idemKey,
+        'voice_chest_open',
+        -VOICE_CHEST_COST_GEMS,
+        balanceAfter,
+        `Mở Rương Giọng Đọc (-${VOICE_CHEST_COST_GEMS} Gems) → Trúng ${winner.nameVi}`,
+        nowIso,
+      )
+      .run();
+
+    const [updatedUnlocks, status] = await Promise.all([
+      getVoiceUnlocksForUser(uid),
+      getGemWalletStatus(uid, envLike, nowMs),
+    ]);
+
+    return {
+      wonVoiceId: winner.voiceId,
+      wonVoiceNameVi: winner.nameVi,
+      rarity: winner.rarity,
+      rarityLabelVi: winner.rarityLabelVi,
+      colorHex: winner.colorHex,
+      spentGems: VOICE_CHEST_COST_GEMS,
+      unlockedVoices: updatedUnlocks.map((u) => u.voiceId),
+      status,
+      messageVi: `Chúc mừng! Bạn đã mở trúng giọng đọc ${winner.nameVi} (${winner.rarityLabelVi})!`,
+    };
+  }
+
   async function processSepayWebhook(payload = {}, nowMs = Date.now()) {
     await ensureReady();
     const rawTxId = payload?.id !== undefined && payload?.id !== null ? String(payload.id).trim() : '';
@@ -2672,6 +2784,7 @@ export function createCloudflareD1Service(d1) {
     getGemWalletStatus,
     claimDailyGemCheckin,
     claimGemMilestone,
+    openVoiceChest,
     processSepayWebhook,
   };
 }

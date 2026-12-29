@@ -3,38 +3,99 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    --dc-canvas: #0d1017;
+    --dc-rail: #121621;
+    --dc-surface: #171c28;
+    --dc-elevated: #1f2637;
+    --dc-well: #0e121b;
+    --dc-border: rgba(148, 163, 184, 0.14);
+    --dc-border-strong: rgba(148, 163, 184, 0.26);
+    --dc-emerald: #81b64c;
+    --dc-violet: #8b5cf6;
+    --dc-gold: #f59e0b;
+  }
+
+  html,
+  body {
+    overflow-x: clip;
+  }
+
   body {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    background-color: #302E2B;
-    color: #EBEBEB;
+    background-color: var(--dc-canvas);
+    background-image:
+      radial-gradient(circle at 18% 0%, rgba(129, 182, 76, 0.065), transparent 42%),
+      radial-gradient(circle at 88% 8%, rgba(139, 92, 246, 0.075), transparent 40%),
+      linear-gradient(rgba(148, 163, 184, 0.018) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(148, 163, 184, 0.018) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px;
+    background-attachment: fixed;
+    color: #eef2f6;
+  }
+
+  button,
+  [role='button'],
+  select,
+  summary {
+    cursor: pointer;
   }
 }
 
 @layer components {
+  .dc-card {
+    @apply rounded-2xl border border-slate-400/[0.14] bg-[#171C28]/95 backdrop-blur-sm;
+    box-shadow:
+      0 18px 44px rgba(0, 0, 0, 0.52),
+      inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+
+  .dc-card-header {
+    @apply border-b border-white/[0.07] bg-gradient-to-r from-[#1D2334] via-[#181E2C] to-[#141925];
+  }
+
+  .dc-well {
+    @apply rounded-xl border border-white/[0.08] bg-[#0E121B] shadow-inner;
+  }
+
+  .dc-input {
+    @apply rounded-xl border border-slate-400/20 bg-[#0E121B] text-[#F1F5F9] placeholder:text-slate-500 transition duration-150 focus:border-[#81B64C] focus:outline-none focus:ring-2 focus:ring-[#81B64C]/25;
+  }
+
   .btn-chess-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-[#81B64C] px-4 py-2.5 text-sm font-extrabold text-white transition active:translate-y-[2px];
-    box-shadow: 0 4px 0 #457536;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-[#8EC554] to-[#73A83E] px-4 py-2.5 text-sm font-extrabold text-white transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A7DC74] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0D1017] active:translate-y-[2px];
+    box-shadow:
+      0 4px 0 #426E2B,
+      0 6px 16px rgba(129, 182, 76, 0.24),
+      inset 0 1px 0 rgba(255, 255, 255, 0.22);
   }
   .btn-chess-primary:hover:not(:disabled) {
-    background-color: #95BB4A;
+    filter: brightness(1.06);
+    box-shadow:
+      0 4px 0 #426E2B,
+      0 8px 22px rgba(129, 182, 76, 0.36),
+      inset 0 1px 0 rgba(255, 255, 255, 0.28);
   }
   .btn-chess-primary:active:not(:disabled) {
-    box-shadow: 0 1px 0 #457536;
+    box-shadow: 0 1px 0 #426E2B;
   }
   .btn-chess-primary:disabled {
-    opacity: 0.5;
+    opacity: 0.48;
     cursor: not-allowed;
   }
 
   .btn-chess-secondary {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-[#3C3A37] px-4 py-2.5 text-sm font-bold text-[#E5E4E2] transition active:translate-y-[2px];
-    box-shadow: 0 3px 0 #1D1C1A;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-slate-400/[0.16] bg-[#21283A] px-4 py-2.5 text-sm font-bold text-[#E8EDF5] transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0D1017] active:translate-y-[2px];
+    box-shadow:
+      0 3px 0 #0B0E15,
+      inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
   .btn-chess-secondary:hover:not(:disabled) {
-    background-color: #4A4844;
+    background-color: #2A3349;
+    border-color: rgba(148, 163, 184, 0.28);
   }
   .btn-chess-secondary:active:not(:disabled) {
-    box-shadow: 0 1px 0 #1D1C1A;
+    box-shadow: 0 1px 0 #0B0E15;
   }
   .btn-chess-secondary:disabled {
     opacity: 0.45;
@@ -383,18 +444,29 @@
   will-change: transform, opacity;
 }
 
-/* Charcoal Chess.com scrollbar */
+/* Obsidian Pro Max scrollbar */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
 ::-webkit-scrollbar-track {
-  background: #21201D;
+  background: #0e121b;
 }
 ::-webkit-scrollbar-thumb {
-  background: #454340;
+  background: #2b354b;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #5B5854;
+  background: #3d4b69;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

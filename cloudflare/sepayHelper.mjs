@@ -10,6 +10,113 @@ export const DAILY_CHECKIN_REWARD_GEMS = 1;
 export const CAMPAIGN_FULL_REWARD_GEMS = 5;
 export const LUFFY_WIN_REWARD_GEMS = 5;
 export const TOTAL_CURRICULUM_TILES = 64; // 8 stages × (7 lessons + 1 boss)
+export const VOICE_CHEST_COST_GEMS = 10;
+
+export const VOICE_CHEST_POOL = [
+  {
+    voiceId: 'mahiru',
+    nameVi: 'Trợ Lý Mahiru',
+    rarity: 'milspec',
+    rarityLabelVi: 'Tinh Anh',
+    colorHex: '#38BDF8',
+    weight: 24,
+    thumbSrc: '/assets/chest/voices/mahiru.png',
+    taglineVi: 'Giọng trợ lý học đường dịu dàng, chuẩn mực và rõ chữ',
+  },
+  {
+    voiceId: 'dopamine',
+    nameVi: 'Full Thanh Đôpamine',
+    rarity: 'restricted',
+    rarityLabelVi: 'Cực Phẩm',
+    colorHex: '#A855F7',
+    weight: 22,
+    thumbSrc: '/assets/chest/voices/dopamine.png',
+    taglineVi: 'Giọng bình luận bùng nổ năng lượng trên từng pha phối hợp',
+  },
+  {
+    voiceId: 'rem',
+    nameVi: 'Hầu Gái Rem',
+    rarity: 'classified',
+    rarityLabelVi: 'Tuyệt Sắc',
+    colorHex: '#EC4899',
+    weight: 22,
+    thumbSrc: '/assets/chest/voices/rem.png',
+    taglineVi: 'Giọng hầu gái trong trẻo, ngọt ngào tận tụy cổ vũ bạn',
+  },
+  {
+    voiceId: 'aatrox',
+    nameVi: 'Quỷ Kiếm Aatrox',
+    rarity: 'covert',
+    rarityLabelVi: 'Thần Thoại',
+    colorHex: '#EF4444',
+    weight: 20,
+    thumbSrc: '/assets/chest/voices/aatrox.png',
+    taglineVi: 'Giọng chiến tướng trầm hùng, đanh thép và uy lực',
+  },
+  {
+    voiceId: 'luffy',
+    nameVi: 'Thuyền Trưởng Luffy',
+    rarity: 'gold',
+    rarityLabelVi: 'Hoàng Kim ★',
+    colorHex: '#F59E0B',
+    weight: 12,
+    thumbSrc: '/assets/chest/voices/luffy.png',
+    taglineVi: 'Giọng gia sư nhiệt huyết máu lửa kèm điệu cười Shishishi',
+  },
+];
+
+function cryptoRandomFloat() {
+  const arr = new Uint32Array(1);
+  crypto.getRandomValues(arr);
+  return arr[0] / 0x100000000;
+}
+
+/**
+ * Computes transparent knockout drop probabilities across all 5 special voices
+ * (owned voices have 0% repeat chance — 100% guaranteed unowned voice on every chest!).
+ */
+export function computeVoiceChestOdds(ownedVoiceIds = []) {
+  const ownedSet = new Set(
+    (Array.isArray(ownedVoiceIds) ? ownedVoiceIds : []).map((v) => String(v || '').trim()),
+  );
+  const unownedTotalWeight = VOICE_CHEST_POOL.reduce(
+    (sum, item) => sum + (ownedSet.has(item.voiceId) ? 0 : item.weight),
+    0,
+  );
+  return VOICE_CHEST_POOL.map((item) => {
+    const owned = ownedSet.has(item.voiceId);
+    const dropChancePct =
+      owned || unownedTotalWeight <= 0
+        ? 0
+        : Math.round(((item.weight / unownedTotalWeight) * 100) * 10) / 10;
+    return {
+      ...item,
+      owned,
+      dropChancePct,
+    };
+  });
+}
+
+/**
+ * Cryptographically picks a random unowned voice from `VOICE_CHEST_POOL`.
+ * Returns `null` if the user already owns all 5 voices.
+ */
+export function pickRandomVoiceFromChest(ownedVoiceIds = [], randomFloatFn = cryptoRandomFloat) {
+  const ownedSet = new Set(
+    (Array.isArray(ownedVoiceIds) ? ownedVoiceIds : []).map((v) => String(v || '').trim()),
+  );
+  const candidates = VOICE_CHEST_POOL.filter((item) => !ownedSet.has(item.voiceId));
+  if (candidates.length === 0) return null;
+
+  const totalWeight = candidates.reduce((sum, item) => sum + item.weight, 0);
+  const rand = Math.max(0, Math.min(0.999999999, Number(randomFloatFn()) || 0));
+  let cursor = rand * totalWeight;
+  for (const item of candidates) {
+    cursor -= item.weight;
+    if (cursor <= 0) return item;
+  }
+  return candidates[candidates.length - 1];
+}
 
 const OFFICIAL_LESSON_RE = /^s([0-7])-l([1-7])$/;
 const OFFICIAL_STAGE_RE = /^stage-([0-7])$/;

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error Node SQLite DB module used in Vitest integration tests
 import { createDuckChessDatabase } from '../../../backend/duckchessDb.mjs';
 // @ts-expect-error Shared ESM SePay helper
-import { buildSepayTransferMemo, computeDonateGemsFromVnd, extractPublicCodeFromSepayPayload, verifySepayWebhookAuthHeader } from '../../../cloudflare/sepayHelper.mjs';
+import { buildSepayTransferMemo, computeDonateGemsFromVnd, computeVoiceChestOdds, extractPublicCodeFromSepayPayload, pickRandomVoiceFromChest, verifySepayWebhookAuthHeader, VOICE_CHEST_COST_GEMS } from '../../../cloudflare/sepayHelper.mjs';
 import { extractPublicCodeCandidateFromTransfer } from '../../../cloudflare/extBillingService.mjs';
 
 const SCHOLARS_MATE_PGN = '1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0';
@@ -189,8 +189,193 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
       );
       expect(ok50k.gemsAwarded).toBe(50);
       expect(ok50k.balance).toBe(72);
+
+      // 7. 10-Gem Random Voice Chest (CS2 Knockout Roulette — 0% duplicate, atomic -10 Gems deduction)
+      // At this point `luffy` is already owned (from Boss win1 above), so 4 voices remain unowned!
+      const oddsBefore = computeVoiceChestOdds(['luffy']);
+      expect(oddsBefore.find((o: { voiceId: string }) => o.voiceId === 'luffy')?.dropChancePct).toBe(0);
+      expect(pickRandomVoiceFromChest(['mahiru', 'dopamine', 'rem', 'aatrox', 'luffy'])).toBeNull();
+
+      const seenWon = new Set<string>(['luffy']);
+      for (let spinIdx = 0; spinIdx < 4; spinIdx += 1) {
+        const res = db.openVoiceChest(guestUser.id, {}, day2Ms + (spinIdx + 1) * 1000, () => 0.42);
+        expect(res.spentGems).toBe(VOICE_CHEST_COST_GEMS);
+        expect(seenWon.has(res.wonVoiceId)).toBe(false);
+        seenWon.add(res.wonVoiceId);
+      }
+      // All 5 voices now owned! Balance should be 72 - 4*10 = 32 Gems
+      expect(seenWon.size).toBe(5);
+      expect(db.getGemWalletStatus(guestUser.id, {}, day2Ms).balance).toBe(32);
+
+      // 6th attempt when 5/5 voices are owned MUST throw 409 and preserve all 32 Gems!
+      expect(() => db.openVoiceChest(guestUser.id, {}, day2Ms + 9999)).toThrow(/5\/5/);
+      expect(db.getGemWalletStatus(guestUser.id, {}, day2Ms).balance).toBe(32);
     } finally {
       db.close();
+    }
+  });
+
+  it('executes POST /api/db/gems/open-voice-chest end-to-end on Cloudflare Worker + D1 (deducts 10 Gems, sets HttpOnly voice cookie, blocks duplicates)', async () => {
+    const [modName] = ['node:module'];
+    const { createRequire } = (await import(modName)) as {
+      createRequire: (u: string) => (id: string) => {
+        DatabaseSync: new (p: string) => {
+          close: () => void;
+          prepare: (sql: string) => {
+            get: (...args: unknown[]) => Record<string, unknown> | undefined;
+            all: (...args: unknown[]) => Array<Record<string, unknown>>;
+            run: (...args: unknown[]) => { changes: number };
+          };
+        };
+      };
+    };
+    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+    const rawSqlite = new DatabaseSync(':memory:');
+
+    const makeD1Stmt = (sql: string, boundArgs: unknown[] = []) => ({
+      bind: (...args: unknown[]) => makeD1Stmt(sql, args),
+      first: async () => rawSqlite.prepare(sql).get(...boundArgs) ?? null,
+      all: async () => ({ results: rawSqlite.prepare(sql).all(...boundArgs) }),
+      run: async () => {
+        const res = rawSqlite.prepare(sql).run(...boundArgs);
+        return { success: true, meta: { changes: Number(res.changes ?? 0) } };
+      },
+    });
+    const mockD1 = {
+      prepare: (sql: string) => makeD1Stmt(sql),
+      batch: async (stmts: Array<{ run: () => Promise<unknown> }>) => {
+        const out = [];
+        for (const s of stmts) out.push(await s.run());
+        return out;
+      },
+    };
+
+    // @ts-expect-error .mjs Cloudflare Worker entrypoint tested directly in Vitest
+    const cfWorkerMod = await import('../../../cloudflare/worker.mjs');
+    const securityGuard = await import('../../../cloudflare/securityGuard.mjs');
+    securityGuard.__resetMemoryRateLimits();
+
+    const cfWorker = cfWorkerMod.default;
+    const webhookSecret = 'sepay_test_secret_cf_chest_2026_ok';
+    const env = {
+      DB: mockD1,
+      SEPAY_WEBHOOK_API_KEY: webhookSecret,
+      VOICE_GRANT_HMAC_SECRET: 'cf_test_voice_grant_hmac_secret_2026_32bytes',
+    };
+    const ctx = { waitUntil: () => {} };
+
+    try {
+      // 1. Register user on Cloudflare D1
+      const regRes = await cfWorker.fetch(
+        new Request('https://duckchess.chesstutor.workers.dev/api/db/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.77' },
+          body: JSON.stringify({
+            username: 'cf_chest_spinner',
+            password: 'StrongPassword#2026',
+            displayName: 'CF Chest Spinner',
+            acceptTerms: true,
+            acceptPrivacy: true,
+          }),
+        }),
+        env,
+        ctx,
+      );
+      expect(regRes.status).toBe(200);
+      const regJson = (await regRes.json()) as {
+        token: string;
+        user: { id: string; publicCode: string };
+      };
+
+      // 2. Trying to open chest with 0 Gems returns HTTP 400
+      const emptySpin = await cfWorker.fetch(
+        new Request('https://duckchess.chesstutor.workers.dev/api/db/gems/open-voice-chest', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${regJson.token}`,
+            'CF-Connecting-IP': '198.51.100.77',
+          },
+          body: '{}',
+        }),
+        env,
+        ctx,
+      );
+      expect(emptySpin.status).toBe(400);
+
+      // 3. Credit 50 Gems via SePay Webhook (50,000 VND)
+      const whRes = await cfWorker.fetch(
+        new Request('https://duckchess.chesstutor.workers.dev/api/sepay/webhook', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Apikey ${webhookSecret}`,
+            'CF-Connecting-IP': '198.51.100.88',
+          },
+          body: JSON.stringify({
+            id: 777001,
+            gateway: 'MBBank',
+            transferType: 'in',
+            transferAmount: 50000,
+            content: buildSepayTransferMemo(regJson.user.publicCode),
+          }),
+        }),
+        env,
+        ctx,
+      );
+      expect(whRes.status).toBe(200);
+
+      // 4. Spin 5 times on Cloudflare Worker + D1 -> unlocks all 5 distinct voices, balance 50 -> 0!
+      const unlockedSet = new Set<string>();
+      for (let i = 0; i < 5; i += 1) {
+        const spinRes = await cfWorker.fetch(
+          new Request('https://duckchess.chesstutor.workers.dev/api/db/gems/open-voice-chest', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${regJson.token}`,
+              'CF-Connecting-IP': '198.51.100.77',
+            },
+            body: '{}',
+          }),
+          env,
+          ctx,
+        );
+        expect(spinRes.status).toBe(200);
+        const setCookie = spinRes.headers.get('Set-Cookie') || '';
+        expect(setCookie).toContain('HttpOnly');
+        const spinJson = (await spinRes.json()) as {
+          ok: boolean;
+          wonVoiceId: string;
+          spentGems: number;
+          status: { balance: number };
+        };
+        expect(spinJson.ok).toBe(true);
+        expect(spinJson.spentGems).toBe(10);
+        expect(unlockedSet.has(spinJson.wonVoiceId)).toBe(false);
+        unlockedSet.add(spinJson.wonVoiceId);
+        expect(spinJson.status.balance).toBe(50 - (i + 1) * 10);
+      }
+      expect(unlockedSet.size).toBe(5);
+
+      // 5. 6th spin when 5/5 owned returns 409 Conflict
+      const fullSpin = await cfWorker.fetch(
+        new Request('https://duckchess.chesstutor.workers.dev/api/db/gems/open-voice-chest', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${regJson.token}`,
+            'CF-Connecting-IP': '198.51.100.77',
+          },
+          body: '{}',
+        }),
+        env,
+        ctx,
+      );
+      expect(fullSpin.status).toBe(409);
+    } finally {
+      securityGuard.__resetMemoryRateLimits();
+      rawSqlite.close();
     }
   });
 });

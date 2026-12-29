@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Volume2 } from 'lucide-react';
 import { CoachAvatarSpeaker } from '@/components/CoachAvatarSpeaker';
+import type { VoiceGender } from '@/shared/types';
 import { useApp } from '@/state/AppContext';
 import { speakVietnamese } from '@/utils/speech';
 
@@ -14,6 +15,42 @@ export interface HumanCoachHeaderProps {
   onToggleVoice?: () => void;
 }
 
+const VOICE_TITLE_MAP: Record<VoiceGender, string> = {
+  female: 'Cô Hoài My • Gia Sư AI',
+  male: 'Thầy Nam Minh • Gia Sư AI',
+  mahiru: 'Trợ Lý Mahiru',
+  dopamine: 'Full Thanh Đôpamine',
+  aatrox: 'Quỷ Kiếm Aatrox',
+  rem: 'Hầu Gái Rem',
+  luffy: 'Thuyền Trưởng Luffy',
+};
+
+const MOOD_ACCENT: Record<
+  NonNullable<HumanCoachHeaderProps['mood']>,
+  { borderClass: string; tailHex: string; labelClass: string }
+> = {
+  happy: {
+    borderClass: 'border-[#81B64C]/35',
+    tailHex: '#1D2436',
+    labelClass: 'text-[#A7DC74]',
+  },
+  thinking: {
+    borderClass: 'border-[#38BDF8]/35',
+    tailHex: '#1D2436',
+    labelClass: 'text-[#7DD3FC]',
+  },
+  warning: {
+    borderClass: 'border-[#F87171]/40',
+    tailHex: '#1D2436',
+    labelClass: 'text-[#FCA5A5]',
+  },
+  celebrate: {
+    borderClass: 'border-[#F59E0B]/45',
+    tailHex: '#1D2436',
+    labelClass: 'text-[#FCD34D]',
+  },
+};
+
 export const HumanCoachHeader: React.FC<HumanCoachHeaderProps> = ({
   messageVi,
   turnLabel,
@@ -24,6 +61,7 @@ export const HumanCoachHeader: React.FC<HumanCoachHeaderProps> = ({
 }) => {
   const { voiceGender, voiceRate, voiceVolume, voiceMuted, toggleVoiceMute } = useApp();
   const [visibleChars, setVisibleChars] = useState(0);
+  const accent = MOOD_ACCENT[mood];
 
   const tokens = React.useMemo(() => {
     const out: Array<
@@ -110,7 +148,7 @@ export const HumanCoachHeader: React.FC<HumanCoachHeaderProps> = ({
               e.stopPropagation();
               onHoverSquare?.(tok.sq);
             }}
-            className="mx-0.5 inline-flex items-center rounded border border-[#81B64C] bg-[#E8F2D6] px-1 py-0 font-mono text-[11px] font-extrabold text-[#3A6522] hover:bg-[#d7eab8]"
+            className="mx-0.5 inline-flex items-center rounded-md border border-[#81B64C]/55 bg-[#81B64C]/20 px-1.5 py-0 font-mono text-[11px] font-extrabold text-[#C9F29B] transition hover:border-[#A7DC74] hover:bg-[#81B64C]/35"
           >
             {shown}
           </button>
@@ -135,42 +173,45 @@ export const HumanCoachHeader: React.FC<HumanCoachHeaderProps> = ({
 
       <div
         onClick={() => setVisibleChars(totalPlainChars)}
-        className="relative flex-1 cursor-pointer rounded-xl bg-white px-4 py-3 text-[#262421] shadow-lg"
+        className={`relative flex-1 cursor-pointer rounded-2xl border bg-gradient-to-br from-[#1E2538] via-[#192030] to-[#141A27] px-3.5 py-2.5 text-[#F1F5F9] shadow-[0_10px_26px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.06)] transition hover:brightness-105 ${accent.borderClass}`}
         title="Bấm để hiện toàn bộ lời thoại"
       >
         {/* Left speech tail */}
-        <div className="absolute -left-2 top-5 h-0 w-0 border-y-[7px] border-r-[8px] border-y-transparent border-r-white" />
+        <div
+          className="absolute -left-2 top-5 h-0 w-0 border-y-[7px] border-r-[8px] border-y-transparent"
+          style={{ borderRightColor: accent.tailHex }}
+        />
 
         <div className="mb-1 flex items-center justify-between gap-2">
           {turnLabel ? (
-            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#3B3936]">
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-[11.5px] font-extrabold text-slate-300">
               <span
-                className={`inline-block h-3.5 w-3.5 rounded-[3px] border ${
+                className={`inline-block h-3 w-3 shrink-0 rounded-[3px] border ${
                   turnColor === 'w'
-                    ? 'border-[#8E8C88] bg-white'
-                    : 'border-[#121110] bg-[#2B2927]'
+                    ? 'border-slate-300 bg-white shadow-[0_0_6px_rgba(255,255,255,0.35)]'
+                    : 'border-slate-500 bg-[#0B0E14]'
                 }`}
               />
-              {turnLabel}
+              <span className="truncate">{turnLabel}</span>
             </span>
           ) : (
-            <span className="text-xs font-extrabold text-[#457536]">
-              {voiceGender === 'mahiru' ? 'Trợ lý Cờ Vua Mahiru' : 'Huấn luyện viên Cờ Vua'}
+            <span className={`text-xs font-extrabold ${accent.labelClass}`}>
+              {VOICE_TITLE_MAP[voiceGender] ?? 'Huấn luyện viên Cờ Vua'}
             </span>
           )}
 
           <button
             type="button"
             onClick={handleReplay}
-            className="rounded-md bg-[#F0EFEA] p-1.5 text-[#4E4C47] transition hover:bg-[#E2E0D8] hover:text-[#262421]"
+            className="shrink-0 rounded-lg border border-white/10 bg-white/[0.06] p-1.5 text-slate-300 transition hover:border-[#81B64C]/50 hover:bg-[#81B64C]/20 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#81B64C]"
             title="Đọc lại lời thoại"
             aria-label="Đọc lại lời thoại"
           >
-            <Volume2 className="h-4 w-4" />
+            <Volume2 className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        <p className="min-h-[42px] text-[13.5px] lg:text-[14.5px] font-semibold leading-snug text-[#262421]">
+        <p className="min-h-[40px] text-[13px] lg:text-[13.5px] font-semibold leading-relaxed text-[#EEF2F6]">
           {renderRichTokens()}
           {visibleChars < totalPlainChars && (
             <span className="ml-0.5 inline-block h-3 w-0.5 animate-pulse bg-[#81B64C]" />

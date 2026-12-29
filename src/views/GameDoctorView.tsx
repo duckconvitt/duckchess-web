@@ -1303,37 +1303,37 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
       (barSide === 'b' && trimmedResult === '0-1');
 
     return (
-      <div className="flex w-full items-center justify-between gap-2 rounded-lg border border-[#3B3936]/80 bg-[#262421] px-3 py-1.5 shadow-sm">
+      <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-400/[0.15] bg-[#171C28]/95 px-3 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.05)]">
         <div className="flex min-w-0 items-center gap-2">
           <span
-            className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-extrabold tracking-tight ${
+            className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-extrabold tracking-tight ${
               barSide === 'w'
-                ? 'border-[#D6D4CE] bg-[#F4F3EF] text-[#262421]'
-                : 'border-[#52504C] bg-[#141311] text-[#F3F2EE]'
+                ? 'border-slate-300 bg-slate-100 text-slate-900'
+                : 'border-slate-500/50 bg-[#0E121B] text-slate-100'
             }`}
           >
             <span
               className={`h-2 w-2 rounded-[2px] ${
                 barSide === 'w'
-                  ? 'border border-[#8E8C88] bg-white'
-                  : 'border border-[#787570] bg-[#302E2B]'
+                  ? 'border border-slate-400 bg-white'
+                  : 'border border-slate-500 bg-[#1F2637]'
               }`}
             />
             {barSide === 'w' ? 'Trắng' : 'Đen'}
           </span>
 
-          <span className="truncate text-xs sm:text-[13px] font-extrabold text-white">
+          <span className="truncate font-display text-xs sm:text-[13px] font-extrabold text-white">
             {displayName}
           </span>
 
           {elo && (
-            <span className="shrink-0 font-mono text-[11px] font-bold text-[#A7A6A2]">
+            <span className="shrink-0 font-display text-[11px] font-bold tabular-nums text-slate-300">
               ({elo})
             </span>
           )}
 
           {isMe && (
-            <span className="shrink-0 rounded bg-[#81B64C] px-1.5 py-0.5 text-[10px] font-black tracking-wide text-white shadow-sm">
+            <span className="shrink-0 rounded-md bg-[#81B64C] px-1.5 py-0.5 font-display text-[10px] font-black tracking-wide text-white shadow-sm">
               BẠN
             </span>
           )}
@@ -1356,9 +1356,9 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
               type="button"
               onClick={() => applyPlayerPerspective(playerSide === 'w' ? 'b' : 'w')}
               title="Đổi bên của bạn (cập nhật lời giảng Gia sư & xoay bàn cờ)"
-              className="inline-flex items-center gap-1 rounded-md border border-[#3B3936] bg-[#302E2B] px-2 py-1 text-[11px] font-bold text-[#E5E4E2] transition hover:border-[#81B64C] hover:bg-[#3C3A37] hover:text-white"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-400/[0.18] bg-[#1F2637] px-2.5 py-1 text-[11px] font-bold text-slate-200 transition hover:border-[#81B64C] hover:bg-[#283147] hover:text-white"
             >
-              <ArrowLeftRight className="h-3 w-3 text-[#81B64C]" />
+              <ArrowLeftRight className="h-3 w-3 text-[#9FD367]" />
               <span>Đổi bên của tôi</span>
             </button>
             <button
@@ -1367,14 +1367,14 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 setBoardOrientation((prev) => (prev === 'white' ? 'black' : 'white'))
               }
               title={`Đang nhìn góc quân ${boardOrientation === 'white' ? 'Trắng' : 'Đen'} — Bấm để lật bàn`}
-              className="inline-flex items-center gap-1 rounded-md border border-[#3B3936] bg-[#302E2B] px-2 py-1 text-[11px] font-bold text-[#E5E4E2] transition hover:border-[#81B64C] hover:bg-[#3C3A37] hover:text-white"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-400/[0.18] bg-[#1F2637] px-2.5 py-1 text-[11px] font-bold text-slate-200 transition hover:border-[#81B64C] hover:bg-[#283147] hover:text-white"
             >
-              <ArrowUpDown className="h-3 w-3 text-[#81B64C]" />
+              <ArrowUpDown className="h-3 w-3 text-[#9FD367]" />
               <span>Lật bàn</span>
             </button>
           </div>
         ) : (
-          <span className="shrink-0 font-mono text-[11px] font-bold text-[#A7A6A2]">
+          <span className="shrink-0 font-mono text-[11px] font-bold tabular-nums text-slate-300">
             {activeMove
               ? `Nước ${activeMove.moveNumber}${activeMove.side === 'w' ? '.' : '...'} ${activeMove.san}`
               : 'Thế cờ ban đầu'}
@@ -1387,16 +1387,18 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Compact Header / 3-Column Import Panel + Lazy 5-Game Username History */}
-      <div className="rounded-xl border border-[#3B3936] bg-[#262421] px-4 py-3.5 shadow-md">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="overflow-hidden rounded-2xl border border-slate-400/[0.15] bg-[#171C28]/95 shadow-[0_18px_44px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.06)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-gradient-to-r from-[#1D2436] via-[#181E2D] to-[#141925] px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <GameIcon name="magnifying-glass" className="h-5 w-5 text-[#81B64C]" />
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#81B64C]/15 text-[#9FD367] ring-1 ring-[#81B64C]/35">
+              <GameIcon name="magnifying-glass" className="h-4 w-4" />
+            </div>
             <div>
-              <h2 className="text-base font-extrabold text-white leading-tight">
+              <h2 className="font-display text-base font-extrabold leading-tight text-white">
                 Phân Tích Ván Đấu (Game Review)
               </h2>
               {importExpanded && (
-                <p className="text-[11px] text-[#A7A6A2]">
+                <p className="text-[11px] text-slate-300">
                   1. Tra lịch sử theo Username (xem từng đợt 5 trận, chọn trận mới phân tích) · 2. Dán Link ván đấu · 3. Dán mã PGN.
                 </p>
               )}
@@ -1407,7 +1409,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
               <button
                 type="button"
                 onClick={() => setHistoryExpanded(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#81B64C]/50 bg-[#81B64C]/15 px-3 py-1.5 text-xs font-bold text-[#b7e488] transition hover:bg-[#81B64C]/25"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#81B64C]/50 bg-[#81B64C]/15 px-3 py-1.5 text-xs font-bold text-[#B7E488] transition hover:bg-[#81B64C]/25"
               >
                 <History className="h-3.5 w-3.5" />
                 Mở lại lịch sử @{historySession.username} ({historySession.items.length} trận)
@@ -1426,345 +1428,353 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
           </div>
         </div>
 
-        {importExpanded && (
-          <>
-            <div className="mt-3.5 grid gap-3.5 lg:grid-cols-12">
-              {/* 1. Username History Lookup (Surface Preview Only — 5 games + More) */}
-              <form onSubmit={handleSearchUserHistory} className="space-y-1.5 lg:col-span-4">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="flex items-center gap-1 text-xs font-bold text-[#EBEBEB]">
-                    <UserSearch className="h-3.5 w-3.5 text-[#81B64C]" />
-                    <span>1. Lịch sử theo Username</span>
-                  </label>
-                  <div className="inline-flex rounded-md border border-[#3B3936] bg-[#1E1D1A] p-0.5 text-[10px] font-bold">
-                    <button
-                      type="button"
-                      onClick={() => setHistoryPlatform('chesscom')}
-                      className={`rounded px-2 py-0.5 transition ${
-                        historyPlatform === 'chesscom'
-                          ? 'bg-[#81B64C] text-white'
-                          : 'text-[#A7A6A2] hover:text-white'
-                      }`}
-                    >
-                      Chess.com
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setHistoryPlatform('lichess')}
-                      className={`rounded px-2 py-0.5 transition ${
-                        historyPlatform === 'lichess'
-                          ? 'bg-[#81B64C] text-white'
-                          : 'text-[#A7A6A2] hover:text-white'
-                      }`}
-                    >
-                      Lichess
-                    </button>
+        {(importExpanded || (historySession && historyExpanded)) && (
+          <div className="p-4 space-y-3.5">
+            {importExpanded && (
+              <>
+                <div className="grid gap-3.5 lg:grid-cols-12">
+                  {/* 1. Username History Lookup (Surface Preview Only — 5 games + More) */}
+                  <form onSubmit={handleSearchUserHistory} className="space-y-1.5 lg:col-span-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-1 text-xs font-bold text-slate-200">
+                        <UserSearch className="h-3.5 w-3.5 text-[#9FD367]" />
+                        <span>1. Lịch sử theo Username</span>
+                      </label>
+                      <div className="inline-flex rounded-lg border border-slate-400/[0.18] bg-[#0E121B] p-0.5 text-[10px] font-bold">
+                        <button
+                          type="button"
+                          onClick={() => setHistoryPlatform('chesscom')}
+                          className={`rounded-md px-2 py-0.5 transition ${
+                            historyPlatform === 'chesscom'
+                              ? 'bg-[#81B64C] text-white shadow-sm'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Chess.com
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setHistoryPlatform('lichess')}
+                          className={`rounded-md px-2 py-0.5 transition ${
+                            historyPlatform === 'lichess'
+                              ? 'bg-[#81B64C] text-white shadow-sm'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Lichess
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <div className="relative flex-1">
+                        <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+                        <input
+                          type="text"
+                          value={historyUsername}
+                          onChange={(e) => setHistoryUsername(e.target.value)}
+                          placeholder={
+                            historyPlatform === 'chesscom'
+                              ? 'VD: vit_ngao_nghe, ga_mo_covua'
+                              : 'VD: kythu_lang_thang'
+                          }
+                          className="w-full rounded-xl border border-slate-400/[0.18] bg-[#0E121B] py-2 pl-9 pr-3 text-xs text-[#F1F5F9] placeholder:text-slate-500 transition focus:border-[#81B64C] focus:outline-none focus:ring-2 focus:ring-[#81B64C]/25"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={historyLoading}
+                        className="btn-chess-primary py-2 text-xs shrink-0"
+                      >
+                        {historyLoading ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <History className="h-3.5 w-3.5" />
+                        )}
+                        Xem lịch sử
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* 2. Single Game Link */}
+                  <form onSubmit={handleImportGameLink} className="space-y-1.5 lg:col-span-4">
+                    <label className="flex items-center gap-1 text-xs font-bold text-slate-300">
+                      <Link2 className="h-3.5 w-3.5 text-sky-400" />
+                      <span>2. Dán Link ván đấu lẻ</span>
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={gameLinkInput}
+                        onChange={(e) => setGameLinkInput(e.target.value)}
+                        placeholder="https://www.chess.com/game/live/..."
+                        className="w-full flex-1 rounded-xl border border-slate-400/[0.18] bg-[#0E121B] px-3 py-2 text-xs text-[#F1F5F9] placeholder:text-slate-500 transition focus:border-[#81B64C] focus:outline-none focus:ring-2 focus:ring-[#81B64C]/25"
+                      />
+                      <button
+                        type="submit"
+                        disabled={status === 'loading'}
+                        className="btn-chess-secondary py-2 text-xs shrink-0"
+                      >
+                        <Download className="h-3.5 w-3.5 text-sky-400" />
+                        Tải ván
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* 3. Raw PGN */}
+                  <div className="space-y-1.5 lg:col-span-4">
+                    <label className="flex items-center gap-1 text-xs font-bold text-slate-300">
+                      <FileText className="h-3.5 w-3.5 text-amber-300" />
+                      <span>3. Hoặc dán mã PGN</span>
+                    </label>
+                    <div className="flex gap-2">
+                      <textarea
+                        rows={1}
+                        value={pgnInput}
+                        onChange={(e) => setPgnInput(e.target.value)}
+                        placeholder="1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7#"
+                        className="flex-1 rounded-xl border border-slate-400/[0.18] bg-[#0E121B] px-3 py-2 font-mono text-xs text-[#F1F5F9] placeholder:text-slate-500 transition focus:border-[#81B64C] focus:outline-none focus:ring-2 focus:ring-[#81B64C]/25"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedHistoryGameId(null);
+                          const detectedSide = detectRawPgnPerspective(pgnInput);
+                          void runAnalysis(pgnInput, detectedSide);
+                        }}
+                        disabled={status === 'loading'}
+                        className="btn-chess-secondary py-2 text-xs shrink-0"
+                      >
+                        <FileText className="h-3.5 w-3.5 text-[#9FD367]" />
+                        Phân tích
+                      </button>
+                    </div>
                   </div>
                 </div>
-                <div className="flex gap-2">
-                  <div className="relative flex-1">
-                    <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#787570]" />
-                    <input
-                      type="text"
-                      value={historyUsername}
-                      onChange={(e) => setHistoryUsername(e.target.value)}
-                      placeholder={
-                        historyPlatform === 'chesscom'
-                          ? 'VD: vit_ngao_nghe, ga_mo_covua'
-                          : 'VD: kythu_lang_thang'
-                      }
-                      className="w-full rounded-lg border border-[#3B3936] bg-[#302E2B] py-2 pl-9 pr-3 text-xs text-white placeholder:text-[#787570] focus:border-[#81B64C] focus:outline-none"
-                    />
+
+                {historyError && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/45 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200">
+                    <span className="inline-flex items-center gap-1.5">
+                      <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                      {historyError}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryError(null)}
+                      className="text-[11px] font-bold underline hover:text-white"
+                    >
+                      Đóng
+                    </button>
                   </div>
-                  <button
-                    type="submit"
-                    disabled={historyLoading}
-                    className="btn-chess-primary py-2 text-xs shrink-0"
-                  >
-                    {historyLoading ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <History className="h-3.5 w-3.5" />
-                    )}
-                    Xem lịch sử
-                  </button>
-                </div>
-              </form>
+                )}
 
-              {/* 2. Single Game Link */}
-              <form onSubmit={handleImportGameLink} className="space-y-1.5 lg:col-span-4">
-                <label className="flex items-center gap-1 text-xs font-bold text-[#A7A6A2]">
-                  <Link2 className="h-3.5 w-3.5 text-[#56B4E9]" />
-                  <span>2. Dán Link ván đấu lẻ</span>
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={gameLinkInput}
-                    onChange={(e) => setGameLinkInput(e.target.value)}
-                    placeholder="https://www.chess.com/game/live/..."
-                    className="w-full flex-1 rounded-lg border border-[#3B3936] bg-[#302E2B] px-3 py-2 text-xs text-white placeholder:text-[#787570] focus:border-[#81B64C] focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={status === 'loading'}
-                    className="btn-chess-secondary py-2 text-xs shrink-0"
-                  >
-                    <Download className="h-3.5 w-3.5 text-[#56B4E9]" />
-                    Tải ván
-                  </button>
+                <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.07] pt-3">
+                  <span className="text-xs font-bold text-slate-400">Ván mẫu 1-Click:</span>
+                  {SAMPLE_PGN_GAMES.map((sample) => (
+                    <button
+                      key={sample.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedHistoryGameId(null);
+                        setPgnInput(sample.pgn);
+                        const detectedSide = detectRawPgnPerspective(sample.pgn);
+                        void runAnalysis(sample.pgn, detectedSide);
+                      }}
+                      className="rounded-xl border border-slate-400/[0.16] bg-[#1F2637] px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-[#81B64C] hover:bg-[#283147] hover:text-white"
+                    >
+                      {sample.titleVi}
+                    </button>
+                  ))}
                 </div>
-              </form>
-
-              {/* 3. Raw PGN */}
-              <div className="space-y-1.5 lg:col-span-4">
-                <label className="flex items-center gap-1 text-xs font-bold text-[#A7A6A2]">
-                  <FileText className="h-3.5 w-3.5 text-[#F5C563]" />
-                  <span>3. Hoặc dán mã PGN</span>
-                </label>
-                <div className="flex gap-2">
-                  <textarea
-                    rows={1}
-                    value={pgnInput}
-                    onChange={(e) => setPgnInput(e.target.value)}
-                    placeholder="1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7#"
-                    className="flex-1 rounded-lg border border-[#3B3936] bg-[#302E2B] px-3 py-2 font-mono text-xs text-white placeholder:text-[#787570] focus:border-[#81B64C] focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedHistoryGameId(null);
-                      const detectedSide = detectRawPgnPerspective(pgnInput);
-                      void runAnalysis(pgnInput, detectedSide);
-                    }}
-                    disabled={status === 'loading'}
-                    className="btn-chess-secondary py-2 text-xs shrink-0"
-                  >
-                    <FileText className="h-3.5 w-3.5 text-[#81B64C]" />
-                    Phân tích
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {historyError && (
-              <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-[#FA412D]/45 bg-[#FA412D]/15 px-3 py-2 text-xs font-semibold text-[#ff9d92]">
-                <span className="inline-flex items-center gap-1.5">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  {historyError}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setHistoryError(null)}
-                  className="text-[11px] font-bold underline"
-                >
-                  Đóng
-                </button>
-              </div>
+              </>
             )}
 
-            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#3B3936] pt-3">
-              <span className="text-xs font-bold text-[#8E8C88]">Ván mẫu 1-Click:</span>
-              {SAMPLE_PGN_GAMES.map((sample) => (
-                <button
-                  key={sample.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedHistoryGameId(null);
-                    setPgnInput(sample.pgn);
-                    const detectedSide = detectRawPgnPerspective(sample.pgn);
-                    void runAnalysis(sample.pgn, detectedSide);
-                  }}
-                  className="rounded-lg border border-[#3B3936] bg-[#302E2B] px-3 py-1.5 text-xs font-semibold text-[#EBEBEB] transition hover:border-[#81B64C] hover:text-white"
-                >
-                  {sample.titleVi}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
+            {/* Paginated Surface History List (5 games initially + "Xem thêm 5 trận cũ hơn", NO auto-analysis) */}
+            {historySession && historyExpanded && (
+              <div className="overflow-hidden rounded-xl border border-slate-400/[0.18] bg-[#0E121B]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-[#141926] px-4 py-2.5">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-white">
+                    <History className="h-4 w-4 text-[#9FD367]" />
+                    <span>
+                      Lịch sử ván đấu của{' '}
+                      <span className="text-amber-300">@{historySession.username}</span> (
+                      {historySession.platform === 'chesscom' ? 'Chess.com' : 'Lichess'})
+                    </span>
+                    <span className="rounded-md border border-slate-400/20 bg-[#1F2637] px-2 py-0.5 font-mono text-[11px] tabular-nums text-slate-300">
+                      {historySession.items.length} trận đang hiển thị
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHistoryExpanded(false)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-400/20 bg-[#1F2637] px-2.5 py-1 text-[11px] font-bold text-slate-200 transition hover:bg-[#283147] hover:text-white"
+                  >
+                    Thu gọn danh sách
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  </button>
+                </div>
 
-        {/* Paginated Surface History List (5 games initially + "Xem thêm 5 trận cũ hơn", NO auto-analysis) */}
-        {historySession && historyExpanded && (
-          <div className="mt-3.5 overflow-hidden rounded-xl border border-[#3B3936] bg-[#1E1D1A]">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3B3936] bg-[#21201D] px-4 py-2.5">
-              <div className="flex items-center gap-2 text-xs font-extrabold text-white">
-                <History className="h-4 w-4 text-[#81B64C]" />
-                <span>
-                  Lịch sử ván đấu của{' '}
-                  <span className="text-[#F5C563]">@{historySession.username}</span> (
-                  {historySession.platform === 'chesscom' ? 'Chess.com' : 'Lichess'})
-                </span>
-                <span className="rounded bg-[#302E2B] px-2 py-0.5 font-mono text-[11px] text-[#A7A6A2]">
-                  {historySession.items.length} trận đang hiển thị
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setHistoryExpanded(false)}
-                className="inline-flex items-center gap-1 rounded-md bg-[#302E2B] px-2.5 py-1 text-[11px] font-bold text-[#C9C8C4] transition hover:bg-[#3C3A37] hover:text-white"
-              >
-                Thu gọn danh sách
-                <ChevronUp className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-[#302E2B] bg-[#191816] text-[11px] font-bold text-[#8E8C88]">
-                  <tr>
-                    <th className="px-3.5 py-2">Thể thức</th>
-                    <th className="px-3 py-2">Các kỳ thủ</th>
-                    <th className="px-3 py-2 text-center">Kết quả</th>
-                    <th className="px-3 py-2 text-center">Số nước</th>
-                    <th className="px-3 py-2 text-right">Ngày</th>
-                    <th className="px-3.5 py-2 text-right">Đánh giá</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#2C2A27]">
-                  {historySession.items.map((g) => {
-                    const isPicked = selectedHistoryGameId === g.id;
-                    const badgeCls =
-                      g.outcomeForUser === 'win'
-                        ? 'bg-[#81B64C]'
-                        : g.outcomeForUser === 'loss'
-                          ? 'bg-[#FA412D]'
-                          : 'bg-[#787570]';
-                    const badgeSym =
-                      g.outcomeForUser === 'win' ? '+' : g.outcomeForUser === 'loss' ? '−' : '=';
-                    const [topScore, bottomScore] =
-                      g.scoreDisplay === '1-0'
-                        ? ['1', '0']
-                        : g.scoreDisplay === '0-1'
-                          ? ['0', '1']
-                          : ['½', '½'];
-
-                    return (
-                      <tr
-                        key={g.id}
-                        className={`transition ${
-                          isPicked ? 'bg-[#81B64C]/12' : 'hover:bg-[#282623]'
-                        }`}
-                      >
-                        <td className="whitespace-nowrap px-3.5 py-2.5 font-semibold text-[#C9C8C4]">
-                          {formatHistoryTimeClassVi(g.timeClass)}
-                        </td>
-                        <td className="px-3 py-2.5 space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span className="h-2.5 w-2.5 shrink-0 rounded-[2px] border border-[#3B3936] bg-[#EEEED2]" />
-                            <span
-                              className={`font-bold ${
-                                g.perspectiveSide === 'w' ? 'text-[#b7e488]' : 'text-white'
-                              }`}
-                            >
-                              {g.whiteUsername}
-                            </span>
-                            <span className="font-mono text-[11px] text-[#8E8C88]">
-                              ({g.whiteRating})
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <span className="h-2.5 w-2.5 shrink-0 rounded-[2px] border border-[#8E8C88] bg-[#3C3A37]" />
-                            <span
-                              className={`font-bold ${
-                                g.perspectiveSide === 'b' ? 'text-[#b7e488]' : 'text-white'
-                              }`}
-                            >
-                              {g.blackUsername}
-                            </span>
-                            <span className="font-mono text-[11px] text-[#8E8C88]">
-                              ({g.blackRating})
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <div className="flex items-center justify-center gap-2">
-                            <div className="font-mono text-xs font-bold leading-tight text-white">
-                              <div>{topScore}</div>
-                              <div>{bottomScore}</div>
-                            </div>
-                            <span
-                              title={
-                                g.outcomeForUser === 'win'
-                                  ? 'Thắng'
-                                  : g.outcomeForUser === 'loss'
-                                    ? 'Thua'
-                                    : 'Hòa'
-                              }
-                              className={`flex h-5 w-5 items-center justify-center rounded text-xs font-black text-white ${badgeCls}`}
-                            >
-                              {badgeSym}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-3 py-2.5 text-center font-mono text-[#D4D3CF]">
-                          {g.movesCount > 0 ? g.movesCount : '—'}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-right text-[#A7A6A2]">
-                          {formatEpochDateVi(g.endTime)}
-                        </td>
-                        <td className="whitespace-nowrap px-3.5 py-2.5 text-right">
-                          <button
-                            type="button"
-                            disabled={status === 'loading'}
-                            onClick={() => handleAnalyzeHistoryItem(g)}
-                            className="btn-chess-primary px-3 py-1.5 text-xs"
-                          >
-                            Phân tích
-                          </button>
-                        </td>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-white/[0.07] bg-[#111622] font-display text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      <tr>
+                        <th className="px-3.5 py-2">Thể thức</th>
+                        <th className="px-3 py-2">Các kỳ thủ</th>
+                        <th className="px-3 py-2 text-center">Kết quả</th>
+                        <th className="px-3 py-2 text-center">Số nước</th>
+                        <th className="px-3 py-2 text-right">Ngày</th>
+                        <th className="px-3.5 py-2 text-right">Đánh giá</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.06]">
+                      {historySession.items.map((g) => {
+                        const isPicked = selectedHistoryGameId === g.id;
+                        const badgeCls =
+                          g.outcomeForUser === 'win'
+                            ? 'bg-[#81B64C]'
+                            : g.outcomeForUser === 'loss'
+                              ? 'bg-rose-500'
+                              : 'bg-slate-600';
+                        const badgeSym =
+                          g.outcomeForUser === 'win'
+                            ? '+'
+                            : g.outcomeForUser === 'loss'
+                              ? '−'
+                              : '=';
+                        const [topScore, bottomScore] =
+                          g.scoreDisplay === '1-0'
+                            ? ['1', '0']
+                            : g.scoreDisplay === '0-1'
+                              ? ['0', '1']
+                              : ['½', '½'];
 
-            <div className="flex items-center justify-between border-t border-[#302E2B] bg-[#21201D] px-4 py-2.5 text-xs">
-              <span className="text-[11px] text-[#8E8C88]">
-                Chỉ tải thông tin bề mặt để tối ưu tốc độ — bấm &quot;Phân tích&quot; mới nạp Stockfish 19.
-              </span>
-              {historySession.hasMore ? (
-                <button
-                  type="button"
-                  disabled={historyLoadingMore}
-                  onClick={() => void handleLoadMoreHistory()}
-                  className="btn-chess-secondary px-3.5 py-1.5 text-xs font-bold text-[#F5C563]"
-                >
-                  {historyLoadingMore ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        return (
+                          <tr
+                            key={g.id}
+                            className={`transition ${
+                              isPicked ? 'bg-[#81B64C]/15' : 'hover:bg-[#161D2C]'
+                            }`}
+                          >
+                            <td className="whitespace-nowrap px-3.5 py-2.5 font-semibold text-slate-200">
+                              {formatHistoryTimeClassVi(g.timeClass)}
+                            </td>
+                            <td className="px-3 py-2.5 space-y-1">
+                              <div className="flex items-center gap-2">
+                                <span className="h-2.5 w-2.5 shrink-0 rounded-[2px] border border-slate-400 bg-slate-100" />
+                                <span
+                                  className={`font-bold ${
+                                    g.perspectiveSide === 'w' ? 'text-[#B7E488]' : 'text-white'
+                                  }`}
+                                >
+                                  {g.whiteUsername}
+                                </span>
+                                <span className="font-display text-[11px] tabular-nums text-slate-400">
+                                  ({g.whiteRating})
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="h-2.5 w-2.5 shrink-0 rounded-[2px] border border-slate-500 bg-[#1F2637]" />
+                                <span
+                                  className={`font-bold ${
+                                    g.perspectiveSide === 'b' ? 'text-[#B7E488]' : 'text-white'
+                                  }`}
+                                >
+                                  {g.blackUsername}
+                                </span>
+                                <span className="font-display text-[11px] tabular-nums text-slate-400">
+                                  ({g.blackRating})
+                                </span>
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <div className="flex items-center justify-center gap-2">
+                                <div className="font-mono text-xs font-bold tabular-nums leading-tight text-white">
+                                  <div>{topScore}</div>
+                                  <div>{bottomScore}</div>
+                                </div>
+                                <span
+                                  title={
+                                    g.outcomeForUser === 'win'
+                                      ? 'Thắng'
+                                      : g.outcomeForUser === 'loss'
+                                        ? 'Thua'
+                                        : 'Hòa'
+                                  }
+                                  className={`flex h-5 w-5 items-center justify-center rounded-md text-xs font-black text-white shadow-sm ${badgeCls}`}
+                                >
+                                  {badgeSym}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 text-center font-display font-bold tabular-nums text-slate-300">
+                              {g.movesCount > 0 ? g.movesCount : '—'}
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-2.5 text-right text-slate-400">
+                              {formatEpochDateVi(g.endTime)}
+                            </td>
+                            <td className="whitespace-nowrap px-3.5 py-2.5 text-right">
+                              <button
+                                type="button"
+                                disabled={status === 'loading'}
+                                onClick={() => handleAnalyzeHistoryItem(g)}
+                                className="btn-chess-primary px-3 py-1.5 text-xs"
+                              >
+                                Phân tích
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] bg-[#141926] px-4 py-2.5 text-xs">
+                  <span className="text-[11px] text-slate-400">
+                    Chỉ tải thông tin bề mặt để tối ưu tốc độ — bấm &quot;Phân tích&quot; mới nạp Stockfish 19.
+                  </span>
+                  {historySession.hasMore ? (
+                    <button
+                      type="button"
+                      disabled={historyLoadingMore}
+                      onClick={() => void handleLoadMoreHistory()}
+                      className="btn-chess-secondary px-3.5 py-1.5 text-xs font-bold text-amber-300"
+                    >
+                      {historyLoadingMore ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                      Xem thêm 5 trận cũ hơn (More)
+                    </button>
                   ) : (
-                    <ChevronDown className="h-3.5 w-3.5" />
+                    <span className="text-[11px] font-semibold text-slate-400">
+                      Đã hiển thị hết lịch sử công khai
+                    </span>
                   )}
-                  Xem thêm 5 trận cũ hơn (More)
-                </button>
-              ) : (
-                <span className="text-[11px] font-semibold text-[#8E8C88]">
-                  Đã hiển thị hết lịch sử công khai
-                </span>
-              )}
-            </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
 
       {/* Loading with Live Off-Thread Progress Counter & Bar */}
       {status === 'loading' && (
-        <div className="flex flex-col items-center justify-center rounded-xl border border-[#3B3936] bg-[#262421] px-6 py-12">
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-400/[0.15] bg-[#171C28]/95 px-6 py-12 shadow-[0_18px_44px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.06)]">
           <Loader2 className="h-9 w-9 animate-spin text-[#81B64C]" />
-          <p className="mt-3 text-sm font-bold text-white">
+          <p className="mt-3 font-display text-sm font-bold text-white">
             {progress.total > 0
               ? `Đang chấm điểm nước ${progress.done}/${progress.total}...`
               : 'Đang tải ván đấu và khởi tạo bàn phân tích...'}
           </p>
-          <div className="mt-3 h-2 w-full max-w-xs overflow-hidden rounded-full border border-[#3B3936] bg-[#1A1917]">
+          <div className="mt-3 h-2.5 w-full max-w-xs overflow-hidden rounded-full border border-slate-400/20 bg-[#0E121B]">
             <div
-              className="h-full rounded-full bg-[#81B64C] transition-all duration-150"
+              className="h-full rounded-full bg-gradient-to-r from-[#73A83E] to-[#9FD367] transition-all duration-150"
               style={{ width: `${progress.total > 0 ? Math.max(8, progressPct) : 18}%` }}
             />
           </div>
           {progress.total > 0 && (
-            <span className="mt-1.5 font-mono text-[11px] font-bold text-[#A7A6A2]">
+            <span className="mt-1.5 font-display text-[11px] font-bold tabular-nums text-slate-300">
               {progressPct}% hoàn tất (chạy ngầm Web Worker mượt mà)
             </span>
           )}
@@ -1773,9 +1783,9 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
 
       {/* Error */}
       {status === 'error' && errorMsg && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#FA412D]/50 bg-[#FA412D]/15 p-4 text-[#ff9d92]">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/50 bg-rose-500/15 p-4 text-rose-200">
           <div className="flex items-center gap-2 text-sm font-bold">
-            <AlertCircle className="h-5 w-5 shrink-0" />
+            <AlertCircle className="h-5 w-5 shrink-0 text-rose-400" />
             {errorMsg}
           </div>
           <button
@@ -1790,12 +1800,14 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
 
       {/* Empty */}
       {status === 'idle' && !report && (
-        <div className="rounded-xl border border-dashed border-[#3B3936] bg-[#262421]/70 p-10 text-center">
-          <GameIcon name="sparkles" className="mx-auto h-9 w-9 text-[#F5C563]" />
-          <h3 className="mt-3 text-lg font-bold text-white">Chưa có ván đấu nào được chọn</h3>
-          <p className="mx-auto mt-1 max-w-md text-xs text-[#A7A6A2]">
+        <div className="rounded-2xl border border-dashed border-slate-400/20 bg-[#171C28]/75 p-10 text-center shadow-lg">
+          <GameIcon name="sparkles" className="mx-auto h-9 w-9 text-amber-300" />
+          <h3 className="mt-3 font-display text-lg font-extrabold text-white">
+            Chưa có ván đấu nào được chọn
+          </h3>
+          <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-300">
             Dán link ván đấu Chess.com / Lichess, nhập Username ở trên hoặc bấm ngay nút{' '}
-            <strong className="text-white">"Bẫy Chiếu Hết 4 Nước (Ô f7)"</strong> để trải nghiệm!
+            <strong className="text-white">&quot;Bẫy Chiếu Hết 4 Nước (Ô f7)&quot;</strong> để trải nghiệm!
           </p>
         </div>
       )}
@@ -1846,14 +1858,14 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
             {/* Mobile Under-Board Transport & Quick Action Bar (lg:hidden) */}
             <div
               data-testid="mobile-underboard-transport"
-              className="lg:hidden w-full rounded-xl border border-[#3B3936] bg-[#21201D] p-2.5 shadow-lg space-y-2"
+              className="lg:hidden w-full rounded-2xl border border-slate-400/[0.15] bg-[#171C28]/95 p-2.5 shadow-[0_14px_34px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.06)] space-y-2"
             >
               {/* Compact 1-Line Current Move Verdict Header */}
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-[#302E2B] bg-[#1A1917] px-2.5 py-1.5">
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-400/[0.16] bg-[#0E121B] px-2.5 py-1.5">
                 {activeMove ? (
                   <div className="flex min-w-0 items-center gap-1.5">
                     <MoveQualityIcon quality={activeMove.quality} size={16} />
-                    <span className="shrink-0 font-mono text-xs font-extrabold text-white">
+                    <span className="shrink-0 font-mono text-xs font-extrabold tabular-nums text-white">
                       {activeMove.moveNumber}
                       {activeMove.side === 'w' ? '.' : '...'}{' '}
                       <SanMoveWithFigurine san={activeMove.san} side={activeMove.side} />
@@ -1867,18 +1879,18 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                   </div>
                 ) : (
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <GameIcon name="sparkles" className="h-3.5 w-3.5 shrink-0 text-[#F5C563]" />
-                    <span className="truncate text-xs font-bold text-[#EBEBEB]">
+                    <GameIcon name="sparkles" className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                    <span className="truncate font-display text-xs font-bold tabular-nums text-slate-200">
                       Đầu ván · Trắng {report.whiteAccuracy}% — Đen {report.blackAccuracy}%
                     </span>
                   </div>
                 )}
 
                 <span
-                  className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-extrabold ${
+                  className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-extrabold tabular-nums ${
                     displayEvalCp >= 0
-                      ? 'bg-[#F4F3EF] text-[#262421]'
-                      : 'border border-[#52504C] bg-[#141311] text-[#F3F2EE]'
+                      ? 'bg-slate-100 text-slate-900'
+                      : 'border border-slate-500/50 bg-[#141926] text-slate-100'
                   }`}
                 >
                   {formatEvalPillText(
@@ -1891,16 +1903,16 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
               {!isDesktopLg && sandboxMovesSan.length > 0 && (
                 <div
                   data-testid="sandbox-variation-banner"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#26C2A3]/60 bg-gradient-to-r from-[#132E29] to-[#2B2415] px-2.5 py-1.5 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-400/55 bg-gradient-to-r from-[#112A2A] to-[#1E2233] px-2.5 py-1.5 text-xs"
                 >
-                  <span className="min-w-0 flex-1 truncate font-mono font-bold text-[#A5FBF6]">
+                  <span className="min-w-0 flex-1 truncate font-mono font-bold text-teal-200">
                     Đang đi thử: {sandboxMovesSan.join(' ')}
                   </span>
                   <button
                     type="button"
                     data-testid="reset-sandbox-btn"
                     onClick={resetSandboxVariation}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#F5C563]/65 bg-[#F5C563]/20 px-2 py-1 text-[11px] font-extrabold text-[#FFE29A] transition hover:bg-[#F5C563]/30 hover:text-white"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/60 bg-amber-500/20 px-2 py-1 text-[11px] font-extrabold text-amber-200 transition hover:bg-amber-500/30 hover:text-white"
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>Quay lại ván gốc</span>
@@ -1909,12 +1921,12 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
               )}
 
               {!isDesktopLg && sandboxMode && sandboxMovesSan.length === 0 && (
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-[#26C2A3]/45 bg-[#132E29]/80 px-2.5 py-1.5 text-[11px] font-semibold text-[#A5FBF6]">
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-teal-400/40 bg-[#112A2A]/85 px-2.5 py-1.5 text-[11px] font-semibold text-teal-200">
                   <span>Chế độ đi thử 2 bên: Kéo hoặc chạm quân tới lượt trên bàn cờ!</span>
                   <button
                     type="button"
                     onClick={resetSandboxVariation}
-                    className="shrink-0 font-bold text-[#FFE29A] underline"
+                    className="shrink-0 font-bold text-amber-300 underline"
                   >
                     Tắt
                   </button>
@@ -1928,7 +1940,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                   disabled={selectedPlyIndex <= -1}
                   onClick={() => selectPly(-1, report, { manual: true })}
                   aria-label="Về đầu ván"
-                  className="flex min-h-[42px] items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition active:bg-[#3C3A37] disabled:pointer-events-none disabled:opacity-40"
+                  className="flex min-h-[42px] items-center justify-center rounded-xl border border-slate-400/[0.14] bg-[#21283A] text-slate-200 transition active:bg-[#2A3349] disabled:pointer-events-none disabled:opacity-40"
                 >
                   <ChevronFirst className="h-5 w-5" strokeWidth={2.4} />
                 </button>
@@ -1937,7 +1949,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                   disabled={selectedPlyIndex <= -1}
                   onClick={() => selectPly(selectedPlyIndex - 1, report, { manual: true })}
                   aria-label="Nước trước"
-                  className="flex min-h-[42px] items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition active:bg-[#3C3A37] disabled:pointer-events-none disabled:opacity-40"
+                  className="flex min-h-[42px] items-center justify-center rounded-xl border border-slate-400/[0.14] bg-[#21283A] text-slate-200 transition active:bg-[#2A3349] disabled:pointer-events-none disabled:opacity-40"
                 >
                   <ChevronLeft className="h-5 w-5" strokeWidth={2.5} />
                 </button>
@@ -1945,10 +1957,10 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                   type="button"
                   onClick={toggleAutoPlay}
                   aria-label={isAutoPlaying ? 'Tạm dừng tự chạy' : 'Tự động phát ván đấu'}
-                  className={`flex min-h-[42px] items-center justify-center rounded-lg transition ${
+                  className={`flex min-h-[42px] items-center justify-center rounded-xl transition ${
                     isAutoPlaying
-                      ? 'bg-[#81B64C] text-white shadow-[0_0_12px_rgba(129,182,76,0.45)]'
-                      : 'bg-[#302E2B] text-[#D2D0CC] active:bg-[#3C3A37]'
+                      ? 'bg-[#81B64C] text-white shadow-[0_0_14px_rgba(129,182,76,0.45)]'
+                      : 'border border-slate-400/[0.14] bg-[#21283A] text-slate-200 active:bg-[#2A3349]'
                   }`}
                 >
                   {isAutoPlaying ? (
@@ -1962,7 +1974,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                   disabled={selectedPlyIndex >= report.moves.length - 1}
                   onClick={() => selectPly(selectedPlyIndex + 1, report, { manual: true })}
                   aria-label="Nước tiếp theo"
-                  className="flex min-h-[42px] items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition active:bg-[#3C3A37] disabled:pointer-events-none disabled:opacity-40"
+                  className="flex min-h-[42px] items-center justify-center rounded-xl border border-slate-400/[0.14] bg-[#21283A] text-slate-200 transition active:bg-[#2A3349] disabled:pointer-events-none disabled:opacity-40"
                 >
                   <ChevronRight className="h-5 w-5" strokeWidth={2.5} />
                 </button>
@@ -1971,7 +1983,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                   disabled={selectedPlyIndex >= report.moves.length - 1}
                   onClick={() => selectPly(report.moves.length - 1, report, { manual: true })}
                   aria-label="Tới nước cuối"
-                  className="flex min-h-[42px] items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition active:bg-[#3C3A37] disabled:pointer-events-none disabled:opacity-40"
+                  className="flex min-h-[42px] items-center justify-center rounded-xl border border-slate-400/[0.14] bg-[#21283A] text-slate-200 transition active:bg-[#2A3349] disabled:pointer-events-none disabled:opacity-40"
                 >
                   <ChevronLast className="h-5 w-5" strokeWidth={2.4} />
                 </button>
@@ -1985,10 +1997,10 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                     isDesktopLg ? 'toggle-sandbox-explore-mobile' : 'toggle-sandbox-explore'
                   }
                   onClick={toggleSandboxExplore}
-                  className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-extrabold transition ${
+                  className={`flex min-h-[38px] items-center justify-center gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-extrabold transition ${
                     sandboxMode || sandboxMovesSan.length > 0
-                      ? 'border-[#26C2A3] bg-[#26C2A3]/20 text-[#A5FBF6]'
-                      : 'border-[#3B3936] bg-[#302E2B] text-[#E5E4E2]'
+                      ? 'border-[#26C2A3] bg-[#26C2A3]/20 text-teal-200'
+                      : 'border-slate-400/[0.16] bg-[#1F2637] text-slate-200'
                   }`}
                 >
                   <GameIcon name="compass" className="h-3.5 w-3.5 shrink-0 text-[#26C2A3]" />
@@ -2012,10 +2024,10 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                       speakMove(msg, false);
                     }
                   }}
-                  className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-extrabold transition disabled:opacity-40 ${
+                  className={`flex min-h-[38px] items-center justify-center gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-extrabold transition disabled:opacity-40 ${
                     showBestPreview
-                      ? 'border-[#81B64C] bg-[#81B64C]/25 text-[#c7ee9e]'
-                      : 'border-[#3B3936] bg-[#302E2B] text-[#E5E4E2]'
+                      ? 'border-[#81B64C] bg-[#81B64C]/25 text-[#C7EE9E]'
+                      : 'border-slate-400/[0.16] bg-[#1F2637] text-slate-200'
                   }`}
                 >
                   <MoveQualityIcon quality="best" size={14} />
@@ -2059,13 +2071,13 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                       loadClinicStep(0);
                     }
                   }}
-                  className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-extrabold transition disabled:opacity-40 ${
+                  className={`flex min-h-[38px] items-center justify-center gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-extrabold transition disabled:opacity-40 ${
                     practiceRetryFen || clinicActive
-                      ? 'border-[#F5C563] bg-[#F5C563]/20 text-[#FFE29A]'
-                      : 'border-[#3B3936] bg-[#302E2B] text-[#E5E4E2]'
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                      : 'border-slate-400/[0.16] bg-[#1F2637] text-slate-200'
                   }`}
                 >
-                  <GameIcon name="anvil-impact" className="h-3.5 w-3.5 shrink-0 text-[#F5C563]" />
+                  <GameIcon name="anvil-impact" className="h-3.5 w-3.5 shrink-0 text-amber-300" />
                   <span className="truncate">Sửa sai</span>
                 </button>
               </div>
@@ -2073,45 +2085,45 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
           </div>
 
           {/* Right: Chess.com Game Review Panel + Pinned 5-Button Transport Footer */}
-          <div className="flex shrink-0 flex-col rounded-xl border border-[#3B3936] bg-[#262421] shadow-2xl chess-panel-height lg:h-[calc(var(--board-size)+78px)] chess-side-panel overflow-visible">
+          <div className="flex shrink-0 flex-col rounded-2xl border border-slate-400/[0.15] bg-[#171C28]/95 shadow-[0_18px_44px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.06)] chess-panel-height lg:h-[calc(var(--board-size)+78px)] chess-side-panel overflow-visible">
             {/* Clickable Accuracy Cards + Player Side Attribution */}
-            <div className="grid grid-cols-2 gap-2.5 rounded-t-xl border-b border-[#1E1D1A] bg-[#21201D] p-3 shrink-0">
+            <div className="grid grid-cols-2 gap-2.5 rounded-t-2xl border-b border-white/[0.07] bg-gradient-to-r from-[#1D2436] via-[#181E2D] to-[#141925] p-3 shrink-0">
               <button
                 type="button"
                 onClick={() => applyPlayerPerspective('w')}
                 title="Bấm để đặt làm góc nhìn của bạn"
-                className={`rounded-lg bg-white px-3 py-2 text-left text-[#262421] shadow transition cursor-pointer hover:brightness-[0.98] ${
+                className={`rounded-xl bg-gradient-to-b from-[#F8FAFC] to-[#E2E8F0] px-3 py-2 text-left text-slate-900 shadow transition cursor-pointer hover:brightness-[0.98] ${
                   playerSide === 'w'
                     ? 'ring-2 ring-[#81B64C]'
                     : 'opacity-90 hover:opacity-100'
                 }`}
               >
                 <div className="flex items-center justify-between gap-1 mb-0.5">
-                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-[#5C5A56]">
+                  <span className="inline-flex items-center gap-1 font-display text-[10px] font-extrabold uppercase tracking-wider text-slate-600">
                     <SideColorChip side="w" />
                     <span>Quân Trắng</span>
                   </span>
                   {playerSide === 'w' && (
-                    <span className="rounded bg-[#81B64C] px-1.5 py-0.2 text-[9px] font-black text-white">
+                    <span className="rounded bg-[#81B64C] px-1.5 py-0.2 font-display text-[9px] font-black text-white">
                       BẠN
                     </span>
                   )}
                 </div>
                 <div className="flex items-center justify-between gap-1">
-                  <span className="truncate text-[11px] font-bold text-[#3B3936]">
+                  <span className="truncate text-[11px] font-bold text-slate-800">
                     {stripInlineRatingSuffix(report.whiteName, Boolean(report.whiteElo))}
                   </span>
                   {report.whiteElo && (
-                    <span className="shrink-0 font-mono text-[10px] font-bold text-[#787570]">
+                    <span className="shrink-0 font-display text-[10px] font-bold tabular-nums text-slate-500">
                       ({report.whiteElo})
                     </span>
                   )}
                 </div>
                 <div className="flex items-baseline justify-between gap-1.5 mt-0.5">
-                  <span className="text-xl font-extrabold leading-none">
+                  <span className="font-display text-xl font-black tabular-nums leading-none text-slate-950">
                     {report.whiteAccuracy}%
                   </span>
-                  <span className="rounded bg-[#262421]/10 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[#262421]">
+                  <span className="rounded-md bg-slate-900/10 px-1.5 py-0.5 font-display text-[10px] font-extrabold tabular-nums text-slate-800">
                     ~{report.whiteEstimatedElo ?? 1000} Elo
                   </span>
                 </div>
@@ -2121,38 +2133,38 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 type="button"
                 onClick={() => applyPlayerPerspective('b')}
                 title="Bấm để đặt làm góc nhìn của bạn"
-                className={`rounded-lg border bg-[#161513] px-3 py-2 text-left text-white shadow transition cursor-pointer ${
+                className={`rounded-xl border bg-[#0E121B] px-3 py-2 text-left text-white shadow transition cursor-pointer ${
                   playerSide === 'b'
                     ? 'border-transparent ring-2 ring-[#81B64C]'
-                    : 'border-[#3B3936] opacity-90 hover:border-[#81B64C]/60 hover:opacity-100'
+                    : 'border-slate-400/20 opacity-90 hover:border-[#81B64C]/60 hover:opacity-100'
                 }`}
               >
                 <div className="flex items-center justify-between gap-1 mb-0.5">
-                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-[#A7A6A2]">
+                  <span className="inline-flex items-center gap-1 font-display text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
                     <SideColorChip side="b" />
                     <span>Quân Đen</span>
                   </span>
                   {playerSide === 'b' && (
-                    <span className="rounded bg-[#81B64C] px-1.5 py-0.2 text-[9px] font-black text-white">
+                    <span className="rounded bg-[#81B64C] px-1.5 py-0.2 font-display text-[9px] font-black text-white">
                       BẠN
                     </span>
                   )}
                 </div>
                 <div className="flex items-center justify-between gap-1">
-                  <span className="truncate text-[11px] font-bold text-[#E5E4E2]">
+                  <span className="truncate text-[11px] font-bold text-slate-200">
                     {stripInlineRatingSuffix(report.blackName, Boolean(report.blackElo))}
                   </span>
                   {report.blackElo && (
-                    <span className="shrink-0 font-mono text-[10px] font-bold text-[#8E8C88]">
+                    <span className="shrink-0 font-display text-[10px] font-bold tabular-nums text-slate-400">
                       ({report.blackElo})
                     </span>
                   )}
                 </div>
                 <div className="flex items-baseline justify-between gap-1.5 mt-0.5">
-                  <span className="text-xl font-extrabold leading-none">
+                  <span className="font-display text-xl font-black tabular-nums leading-none text-white">
                     {report.blackAccuracy}%
                   </span>
-                  <span className="rounded bg-[#81B64C]/20 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[#a6dc70]">
+                  <span className="rounded-md bg-[#81B64C]/20 px-1.5 py-0.5 font-display text-[10px] font-extrabold tabular-nums text-[#A6DC70]">
                     ~{report.blackEstimatedElo ?? 1000} Elo
                   </span>
                 </div>
@@ -2161,9 +2173,9 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
 
             <div className="flex flex-1 flex-col gap-2.5 p-3.5 min-h-0 overflow-visible">
               {/* Interactive Chess.com-style Win% Split Area Graph */}
-              <div className="relative shrink-0 rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
-                <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-bold text-[#8E8C88]">
-                  <span>
+              <div className="relative shrink-0 rounded-xl border border-slate-400/[0.16] bg-[#0E121B] p-2.5 shadow-inner">
+                <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-bold text-slate-400">
+                  <span className="truncate">
                     {hoveredGraphIdx !== null && graphPointsData[hoveredGraphIdx]
                       ? `Nước ${graphPointsData[hoveredGraphIdx].move.moveNumber}${
                           graphPointsData[hoveredGraphIdx].move.side === 'w' ? '.' : '...'
@@ -2172,7 +2184,9 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                         } · ${MOVE_QUALITY_META[graphPointsData[hoveredGraphIdx].move.quality].labelVi})`
                       : 'Biểu đồ Xác suất Thắng (rê chuột & bấm để nhảy nước)'}
                   </span>
-                  <span className="shrink-0">Kết quả: {report.result}</span>
+                  <span className="shrink-0 font-display tabular-nums text-slate-300">
+                    Kết quả: {report.result}
+                  </span>
                 </div>
                 <svg
                   data-testid="review-winpct-graph"
@@ -2199,12 +2213,12 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                     exitMistakeClinic();
                     selectPly(targetIdx, report, { manual: true });
                   }}
-                  className="h-16 w-full cursor-pointer rounded border border-[#2F2D2A] bg-[#161513]"
+                  className="h-16 w-full cursor-pointer rounded-lg border border-slate-400/[0.15] bg-[#090C12]"
                 >
                   {whiteAreaPolygon && (
-                    <polygon fill="#EAE8E1" fillOpacity="0.88" points={whiteAreaPolygon} />
+                    <polygon fill="#E2E8F0" fillOpacity="0.9" points={whiteAreaPolygon} />
                   )}
-                  <line x1="0" y1="50" x2="300" y2="50" stroke="#81B64C" strokeOpacity="0.55" strokeDasharray="3 3" />
+                  <line x1="0" y1="50" x2="300" y2="50" stroke="#81B64C" strokeOpacity="0.6" strokeDasharray="3 3" />
                   {evalPoints && (
                     <polyline
                       fill="none"
@@ -2229,7 +2243,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                         cy={pt.y}
                         r="2.8"
                         fill={MOVE_QUALITY_META[pt.move.quality].colorHex}
-                        stroke="#161513"
+                        stroke="#090C12"
                         strokeWidth="1"
                       />
                     ))}
@@ -2240,7 +2254,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                       x2={graphPointsData[hoveredGraphIdx].x}
                       y2="100"
                       stroke="#38BDF8"
-                      strokeOpacity="0.65"
+                      strokeOpacity="0.7"
                       strokeWidth="1"
                     />
                   )}
@@ -2251,16 +2265,16 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                         y1="0"
                         x2={activeEvalDot.x}
                         y2="100"
-                        stroke="#F5C563"
-                        strokeOpacity="0.7"
+                        stroke="#F59E0B"
+                        strokeOpacity="0.75"
                         strokeWidth="1.3"
                       />
                       <circle
                         cx={activeEvalDot.x}
                         cy={activeEvalDot.y}
                         r="4.2"
-                        fill="#F5C563"
-                        stroke="#161513"
+                        fill="#F59E0B"
+                        stroke="#090C12"
                         strokeWidth="1.6"
                       />
                     </>
@@ -2274,18 +2288,18 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                       type="button"
                       data-testid="launch-mistake-clinic-btn"
                       onClick={() => loadClinicStep(0)}
-                      className="inline-flex items-center gap-1 rounded-md border border-[#F5C563]/60 bg-gradient-to-r from-[#F5C563]/20 to-[#E58F2A]/20 px-2.5 py-1 text-[11px] font-extrabold text-[#FFE29A] transition hover:border-[#F5C563] hover:text-white"
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-400/55 bg-gradient-to-r from-amber-500/20 to-orange-500/20 px-2.5 py-1 text-[11px] font-extrabold text-amber-200 transition hover:border-amber-300 hover:text-white"
                     >
-                      <GameIcon name="anvil-impact" className="h-3.5 w-3.5 text-[#F5C563]" />
+                      <GameIcon name="anvil-impact" className="h-3.5 w-3.5 text-amber-300" />
                       Sửa sai cả ván ({clinicMistakeIndices.length} lỗi)
                     </button>
                   ) : (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#8E8C88]">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400">
                       {clinicMistakeIndices.length === 0 ? (
                         '✓ Không có lỗi nặng!'
                       ) : (
                         <>
-                          <GameIcon name="anvil-impact" className="h-3 w-3 text-[#F5C563]" />
+                          <GameIcon name="anvil-impact" className="h-3 w-3 text-amber-300" />
                           <span>Đang mở khóa sửa sai</span>
                         </>
                       )}
@@ -2307,9 +2321,9 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                           });
                         }}
                         title="Chuyển thế cờ hiện tại sang Đấu Bot để thử nghiệm"
-                        className="inline-flex items-center gap-1 rounded border border-[#3B3936] bg-[#2D2B28] px-2 py-0.5 text-[10px] font-bold text-[#D4D2CE] hover:border-[#81B64C] hover:text-white"
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-400/[0.18] bg-[#1A2130] px-2 py-0.5 text-[10px] font-bold text-slate-200 transition hover:border-[#81B64C] hover:text-white"
                       >
-                        <GameIcon name="crossed-swords" className="h-3 w-3 text-[#81B64C]" />
+                        <GameIcon name="crossed-swords" className="h-3 w-3 text-[#9FD367]" />
                         Đấu tiếp với Bot
                       </button>
                     )}
@@ -2320,10 +2334,10 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                         setCopiedTag('fen');
                         window.setTimeout(() => setCopiedTag(null), 1600);
                       }}
-                      className="inline-flex items-center gap-1 rounded border border-[#3B3936] bg-[#2D2B28] px-1.5 py-0.5 text-[10px] font-bold text-[#A7A6A2] hover:text-white"
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-400/[0.18] bg-[#1A2130] px-1.5 py-0.5 text-[10px] font-bold text-slate-300 transition hover:border-slate-400/35 hover:text-white"
                       title="Sao chép chuỗi FEN thế cờ hiện tại"
                     >
-                      {copiedTag === 'fen' ? <Check className="h-3 w-3 text-[#81B64C]" /> : <Copy className="h-3 w-3" />}
+                      {copiedTag === 'fen' ? <Check className="h-3 w-3 text-[#9FD367]" /> : <Copy className="h-3 w-3" />}
                       FEN
                     </button>
                     {pgnInput.trim() && (
@@ -2334,10 +2348,10 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                           setCopiedTag('pgn');
                           window.setTimeout(() => setCopiedTag(null), 1600);
                         }}
-                        className="inline-flex items-center gap-1 rounded border border-[#3B3936] bg-[#2D2B28] px-1.5 py-0.5 text-[10px] font-bold text-[#A7A6A2] hover:text-white"
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-400/[0.18] bg-[#1A2130] px-1.5 py-0.5 text-[10px] font-bold text-slate-300 transition hover:border-slate-400/35 hover:text-white"
                         title="Sao chép biên bản PGN"
                       >
-                        {copiedTag === 'pgn' ? <Check className="h-3 w-3 text-[#81B64C]" /> : <FileText className="h-3 w-3" />}
+                        {copiedTag === 'pgn' ? <Check className="h-3 w-3 text-[#9FD367]" /> : <FileText className="h-3 w-3" />}
                         PGN
                       </button>
                     )}
@@ -2384,13 +2398,13 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                         speakMove(activeVisualAnnotations.explainSpeechVi, false);
                       }
                     }}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-extrabold transition disabled:opacity-40 ${
+                    className={`flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-extrabold transition disabled:opacity-40 ${
                       showExplainCard
-                        ? 'border-[#FFA800] bg-[#FFA800]/20 text-[#FFD073]'
-                        : 'border-[#3B3936] bg-[#33312E] text-[#E5E4E2] hover:bg-[#3F3C39] hover:text-white'
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                        : 'border-slate-400/[0.16] bg-[#1F2637] text-slate-200 hover:border-slate-400/30 hover:bg-[#283147] hover:text-white'
                     }`}
                   >
-                    <GameIcon name="light-bulb" className="h-3.5 w-3.5 text-[#FFA800]" />
+                    <GameIcon name="light-bulb" className="h-3.5 w-3.5 text-amber-400" />
                     <span>Giải thích</span>
                   </button>
 
@@ -2411,10 +2425,10 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                         speakMove(msg, false);
                       }
                     }}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-extrabold transition disabled:opacity-40 ${
+                    className={`flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-extrabold transition disabled:opacity-40 ${
                       showBestPreview
-                        ? 'border-[#81B64C] bg-[#81B64C]/25 text-[#c7ee9e]'
-                        : 'border-[#3B3936] bg-[#33312E] text-[#E5E4E2] hover:bg-[#3F3C39] hover:text-white'
+                        ? 'border-[#81B64C] bg-[#81B64C]/25 text-[#C7EE9E]'
+                        : 'border-slate-400/[0.16] bg-[#1F2637] text-slate-200 hover:border-slate-400/30 hover:bg-[#283147] hover:text-white'
                     }`}
                   >
                     <MoveQualityIcon quality="best" size={14} />
@@ -2427,10 +2441,10 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                       isDesktopLg ? 'toggle-sandbox-explore' : 'toggle-sandbox-explore-desktop'
                     }
                     onClick={toggleSandboxExplore}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-extrabold transition ${
+                    className={`flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-extrabold transition ${
                       sandboxMode || sandboxMovesSan.length > 0
-                        ? 'border-[#26C2A3] bg-[#26C2A3]/20 text-[#A5FBF6]'
-                        : 'border-[#3B3936] bg-[#33312E] text-[#E5E4E2] hover:bg-[#3F3C39] hover:text-white'
+                        ? 'border-[#26C2A3] bg-[#26C2A3]/20 text-teal-200'
+                        : 'border-slate-400/[0.16] bg-[#1F2637] text-slate-200 hover:border-slate-400/30 hover:bg-[#283147] hover:text-white'
                     }`}
                   >
                     <GameIcon name="compass" className="h-3.5 w-3.5 text-[#26C2A3]" />
@@ -2441,7 +2455,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                     type="button"
                     disabled={selectedPlyIndex >= report.moves.length - 1}
                     onClick={() => selectPly(selectedPlyIndex + 1, report, { manual: true })}
-                    className="flex items-center justify-center gap-1.5 rounded-lg bg-[#81B64C] px-2.5 py-1.5 text-xs font-extrabold text-white shadow-[0_2px_0_#557D31] transition hover:bg-[#91C659] disabled:opacity-40"
+                    className="flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-b from-[#8EC554] to-[#73A83E] px-2.5 py-1.5 text-xs font-extrabold text-white shadow-[0_2px_0_#426E2B] transition hover:brightness-105 disabled:opacity-40"
                   >
                     <ArrowRight className="h-3.5 w-3.5" strokeWidth={2.7} />
                     <span>Tiếp theo</span>
@@ -2451,16 +2465,16 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 {isDesktopLg && sandboxMovesSan.length > 0 && (
                   <div
                     data-testid="sandbox-variation-banner"
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#26C2A3]/60 bg-gradient-to-r from-[#132E29] to-[#2B2415] px-3 py-1.5 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-400/55 bg-gradient-to-r from-[#112A2A] to-[#1E2233] px-3 py-1.5 text-xs"
                   >
-                    <span className="min-w-0 flex-1 truncate font-mono font-bold text-[#A5FBF6]">
+                    <span className="min-w-0 flex-1 truncate font-mono font-bold text-teal-200">
                       Đang đi thử: {sandboxMovesSan.join(' ')}
                     </span>
                     <button
                       type="button"
                       data-testid="reset-sandbox-btn"
                       onClick={resetSandboxVariation}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#F5C563]/65 bg-[#F5C563]/20 px-2 py-0.5 text-[11px] font-extrabold text-[#FFE29A] transition hover:bg-[#F5C563]/30 hover:text-white"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/60 bg-amber-500/20 px-2 py-0.5 text-[11px] font-extrabold text-amber-200 transition hover:bg-amber-500/30 hover:text-white"
                     >
                       <RotateCcw className="h-3 w-3" />
                       <span>Quay lại ván gốc</span>
@@ -2469,12 +2483,12 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 )}
 
                 {isDesktopLg && sandboxMode && sandboxMovesSan.length === 0 && (
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[#26C2A3]/45 bg-[#132E29]/80 px-3 py-1.5 text-[11px] font-semibold text-[#A5FBF6]">
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-teal-400/40 bg-[#112A2A]/85 px-3 py-1.5 text-[11px] font-semibold text-teal-200">
                     <span>Chế độ đi thử 2 bên: Kéo hoặc bấm quân Trắng/Đen tới lượt trên bàn cờ!</span>
                     <button
                       type="button"
                       onClick={resetSandboxVariation}
-                      className="shrink-0 font-bold text-[#FFE29A] underline hover:text-white"
+                      className="shrink-0 font-bold text-amber-300 underline hover:text-white"
                     >
                       Tắt
                     </button>
@@ -2482,17 +2496,17 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 )}
 
                 {showExplainCard && activeMove && activeVisualAnnotations?.explainSpeechVi && (
-                  <div className="rounded-lg border border-[#FFA800]/45 bg-[#2D2518] px-3 py-2 text-xs leading-relaxed text-[#F5E8CE]">
-                    <div className="mb-0.5 flex items-center justify-between text-[10.5px] font-extrabold uppercase tracking-wider text-[#FFB938]">
-                      <span>Đường áp lực & Ý đồ chiến thuật trên bàn cờ</span>
-                      <span className="font-normal text-[#C8B99B]">Chuột phải lên bàn để tự vẽ mũi tên</span>
+                  <div className="rounded-xl border border-amber-400/40 bg-[#1F1C18] px-3 py-2 text-xs leading-relaxed text-amber-100">
+                    <div className="mb-0.5 flex items-center justify-between font-display text-[10.5px] font-extrabold uppercase tracking-wider text-amber-300">
+                      <span>Đường áp lực &amp; Ý đồ chiến thuật trên bàn cờ</span>
+                      <span className="font-sans font-normal text-slate-300">Chuột phải lên bàn để tự vẽ mũi tên</span>
                     </div>
                     <p>{activeVisualAnnotations.explainSpeechVi}</p>
                   </div>
                 )}
 
                 {showBestPreview && activeMove && (
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[#81B64C]/50 bg-[#1F2A1A] px-3 py-1.5 text-xs font-bold text-[#D6F5B5]">
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-[#81B64C]/50 bg-[#16271C] px-3 py-1.5 text-xs font-bold text-[#D6F5B5]">
                     <span className="inline-flex items-center gap-1.5">
                       <MoveQualityIcon quality="best" size={15} />
                       Đang xem nước tối ưu: <strong className="text-white">{activeMove.bestMoveSan}</strong>
@@ -2512,23 +2526,23 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
               {clinicActive && activeMove ? (
                 <div
                   data-testid="mistake-clinic-panel"
-                  className="shrink-0 space-y-2 rounded-lg border border-[#F5C563]/65 bg-gradient-to-br from-[#2E2618] to-[#221E18] p-3"
+                  className="shrink-0 space-y-2 rounded-xl border border-amber-400/55 bg-gradient-to-br from-[#272018] to-[#171C28] p-3 shadow"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#FFE29A]">
-                      <GameIcon name="anvil-impact" className="h-4 w-4 text-[#F5C563]" />
+                    <span className="inline-flex items-center gap-1.5 font-display text-xs font-extrabold text-amber-200">
+                      <GameIcon name="anvil-impact" className="h-4 w-4 text-amber-300" />
                       Khóa Sửa Sai Ván Đấu · Câu {clinicCursor + 1}/{clinicMistakeIndices.length}
                     </span>
                     <button
                       type="button"
                       onClick={exitMistakeClinic}
-                      className="text-[11px] font-bold text-[#C8B99B] underline hover:text-white"
+                      className="text-[11px] font-bold text-slate-300 underline hover:text-white"
                     >
                       Đóng khóa
                     </button>
                   </div>
 
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#181613]">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#0E121B]">
                     <div
                       className="h-full rounded-full bg-[#81B64C] transition-all duration-200"
                       style={{
@@ -2544,7 +2558,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                   {clinicCompleted ? (
                     <div className="space-y-2 pt-0.5 text-xs">
                       <p className="inline-flex items-start gap-1.5 font-extrabold text-[#B8E68B]">
-                        <GameIcon name="laurel-crown" className="mt-0.5 h-4 w-4 shrink-0 text-[#F5C563]" />
+                        <GameIcon name="laurel-crown" className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
                         <span>
                           Xuất sắc! Bạn đã sửa xong toàn bộ {clinicMistakeIndices.length} sai lầm trong ván đấu này!
                         </span>
@@ -2559,7 +2573,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                     </div>
                   ) : (
                     <>
-                      <p className="text-xs font-semibold text-[#F5E8CE]">
+                      <p className="text-xs font-semibold text-amber-100">
                         {retryFeedback ??
                           `Trong ván đã đi ${activeMove.san}. Hãy kéo quân đi nước tối ưu hơn!`}
                       </p>
@@ -2579,16 +2593,16 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                               setRetryFeedback(hintSpeech);
                               speakMove(hintSpeech, false);
                             }}
-                            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#38BDF8]/50 bg-[#38BDF8]/15 px-2.5 py-1.5 text-[11px] font-bold text-[#BAE6FD] hover:bg-[#38BDF8]/25"
+                            className="inline-flex items-center justify-center gap-1 rounded-xl border border-sky-400/50 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-bold text-sky-200 transition hover:bg-sky-500/25"
                           >
                             {clinicHintLevel === 0 ? (
                               <>
-                                <GameIcon name="light-bulb" className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+                                <GameIcon name="light-bulb" className="h-3.5 w-3.5 shrink-0 text-sky-400" />
                                 <span>Gợi ý quân cần đi</span>
                               </>
                             ) : (
                               <>
-                                <GameIcon name="target-arrows" className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+                                <GameIcon name="target-arrows" className="h-3.5 w-3.5 shrink-0 text-sky-400" />
                                 <span>Hiện mũi tên đáp án</span>
                               </>
                             )}
@@ -2610,13 +2624,13 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                                 );
                               }
                             }}
-                            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#FA412D]/45 bg-[#FA412D]/15 px-2.5 py-1.5 text-[11px] font-bold text-[#FFB4AB] hover:bg-[#FA412D]/25"
+                            className="inline-flex items-center justify-center gap-1 rounded-xl border border-rose-500/45 bg-rose-500/15 px-2.5 py-1.5 text-[11px] font-bold text-rose-200 transition hover:bg-rose-500/25"
                           >
                             {clinicShowRefutation ? (
                               <span>Ẩn đòn phạt</span>
                             ) : (
                               <>
-                                <GameIcon name="hazard-sign" className="h-3.5 w-3.5 shrink-0 text-[#FA412D]" />
+                                <GameIcon name="hazard-sign" className="h-3.5 w-3.5 shrink-0 text-rose-400" />
                                 <span>Vì sao {activeMove.san} sai?</span>
                               </>
                             )}
@@ -2658,7 +2672,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 (activeMove.quality === 'blunder' ||
                   activeMove.quality === 'mistake' ||
                   activeMove.quality === 'miss') && (
-                  <div className="shrink-0 rounded-lg border border-[#E58F2A]/50 bg-[#E58F2A]/10 p-2.5">
+                  <div className="shrink-0 rounded-xl border border-amber-500/45 bg-amber-500/10 p-2.5">
                     {!practiceRetryFen ? (
                       <button
                         type="button"
@@ -2678,8 +2692,8 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                       </button>
                     ) : (
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#F5C563]">
-                          <CheckCircle2 className="h-4 w-4 text-[#81B64C]" />
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-200">
+                          <CheckCircle2 className="h-4 w-4 text-[#9FD367]" />
                           {retryFeedback ?? 'Kéo quân trên bàn cờ để tìm nước tốt hơn!'}
                         </span>
                         <button
@@ -2706,11 +2720,11 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
               >
                 {/* Bảng Thống Kê Chất Lượng Nước Đi */}
                 {qualitySummary && (
-                  <div className="rounded-lg border border-[#3B3936] bg-[#21201D] px-2.5 py-2">
-                    <div className="mb-1.5 grid grid-cols-12 items-center border-b border-[#302E2B] pb-1 text-[10px] font-extrabold uppercase tracking-wider text-[#8E8C88]">
+                  <div className="rounded-xl border border-slate-400/[0.16] bg-[#0E121B] px-2.5 py-2 shadow-inner">
+                    <div className="mb-1.5 grid grid-cols-12 items-center border-b border-white/[0.07] pb-1.5 font-display text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
                       <span
                         className={`col-span-3 text-center ${
-                          playerSide === 'w' ? 'text-[#9fd367]' : 'text-[#EBEBEB]'
+                          playerSide === 'w' ? 'text-[#9FD367]' : 'text-slate-200'
                         }`}
                       >
                         Trắng{playerSide === 'w' ? ' • Bạn' : ''}
@@ -2718,7 +2732,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                       <span className="col-span-6 text-center">Chất lượng nước đi</span>
                       <span
                         className={`col-span-3 text-center ${
-                          playerSide === 'b' ? 'text-[#9fd367]' : 'text-[#A7A6A2]'
+                          playerSide === 'b' ? 'text-[#9FD367]' : 'text-slate-300'
                         }`}
                       >
                         Đen{playerSide === 'b' ? ' • Bạn' : ''}
@@ -2738,9 +2752,9 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                                 ? `Bấm để xem nước "${row.labelVi}" trong ván`
                                 : undefined
                             }
-                            className={`grid grid-cols-12 items-center rounded px-1.5 py-0.5 text-[11px] transition ${
+                            className={`grid grid-cols-12 items-center rounded-lg px-1.5 py-0.5 text-[11px] transition ${
                               hasAny
-                                ? 'cursor-pointer hover:bg-[#302E2B]'
+                                ? 'cursor-pointer hover:bg-[#192132]'
                                 : 'opacity-65'
                             }`}
                           >
@@ -2751,9 +2765,9 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                                 e.stopPropagation();
                                 if (row.whiteCount > 0) jumpToNextQualityMove(row.key, 'w');
                               }}
-                              className="col-span-3 text-center font-mono font-extrabold disabled:cursor-default"
+                              className="col-span-3 text-center font-display font-extrabold tabular-nums disabled:cursor-default"
                               style={{
-                                color: row.whiteCount > 0 ? row.colorHex : '#666460',
+                                color: row.whiteCount > 0 ? row.colorHex : '#475569',
                               }}
                             >
                               {row.whiteCount}
@@ -2765,7 +2779,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                                 size={16}
                                 title={row.labelVi}
                               />
-                              <span className="truncate font-semibold text-[#EBEBEB]">
+                              <span className="truncate font-semibold text-slate-200">
                                 {row.labelVi}
                               </span>
                             </div>
@@ -2777,9 +2791,9 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                                 e.stopPropagation();
                                 if (row.blackCount > 0) jumpToNextQualityMove(row.key, 'b');
                               }}
-                              className="col-span-3 text-center font-mono font-extrabold disabled:cursor-default"
+                              className="col-span-3 text-center font-display font-extrabold tabular-nums disabled:cursor-default"
                               style={{
-                                color: row.blackCount > 0 ? row.colorHex : '#666460',
+                                color: row.blackCount > 0 ? row.colorHex : '#475569',
                               }}
                             >
                               {row.blackCount}
@@ -2792,8 +2806,8 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 )}
 
                 {/* 2-Column Move List */}
-                <div className="rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
-                  <div className="mb-1 px-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#8E8C88]">
+                <div className="rounded-xl border border-slate-400/[0.16] bg-[#0E121B] p-2 shadow-inner">
+                  <div className="mb-1 px-1.5 font-display text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
                     Biên bản ván đấu (Home / ← / Space / → / End)
                   </div>
                   <div
@@ -2803,9 +2817,11 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                     {moveRows.map((row) => (
                       <div
                         key={`${row.moveNumber}-${row.wIdx ?? 0}`}
-                        className="grid grid-cols-12 items-center gap-1 rounded px-1.5 py-1 odd:bg-[#262421]"
+                        className="grid grid-cols-12 items-center gap-1 rounded-lg px-1.5 py-1 odd:bg-[#131926]"
                       >
-                        <span className="col-span-2 text-[#787570]">{row.moveNumber}.</span>
+                        <span className="col-span-2 tabular-nums text-slate-500">
+                          {row.moveNumber}.
+                        </span>
                         {[
                           { move: row.white, idx: row.wIdx },
                           { move: row.black, idx: row.bIdx },
@@ -2833,10 +2849,10 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                               }}
                               type="button"
                               onClick={() => selectPly(moveIndex, report, { manual: true })}
-                              className={`col-span-5 flex items-center gap-1.5 rounded px-2 py-1 text-left transition ${
+                              className={`col-span-5 flex items-center gap-1.5 rounded-lg px-2 py-1 text-left transition ${
                                 isActive
-                                  ? 'bg-[#3C3A37] font-bold text-white ring-1 ring-[#81B64C]'
-                                  : 'text-[#EBEBEB] hover:bg-[#33312E]'
+                                  ? 'bg-[#253047] font-bold text-white ring-1 ring-[#81B64C] shadow-sm'
+                                  : 'text-slate-200 hover:bg-[#1B2335]'
                               }`}
                             >
                               <MoveQualityIcon
@@ -2868,7 +2884,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
             </div>
 
             {/* Pinned 5-Button Chess.com Transport Footer (|<  <  ▶  >  >|) */}
-            <div className="shrink-0 rounded-b-xl border-t border-[#1E1D1A] bg-[#21201D] px-3.5 py-2.5">
+            <div className="shrink-0 rounded-b-2xl border-t border-white/[0.07] bg-gradient-to-r from-[#1D2436] via-[#181E2D] to-[#141925] px-3.5 py-2.5">
               <div className="grid grid-cols-5 gap-2">
                 <button
                   type="button"
@@ -2876,7 +2892,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                   onClick={() => selectPly(-1, report, { manual: true })}
                   title="Về đầu ván (Home)"
                   aria-label="Về đầu ván"
-                  className="flex h-9 items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition hover:bg-[#3C3A37] hover:text-white disabled:pointer-events-none disabled:opacity-40"
+                  className="flex h-9 items-center justify-center rounded-xl border border-slate-400/[0.15] bg-[#21283A] text-slate-200 shadow-[0_2px_0_#0B0E15] transition hover:border-slate-400/30 hover:bg-[#2A3349] hover:text-white disabled:pointer-events-none disabled:opacity-40"
                 >
                   <ChevronFirst className="h-5 w-5" strokeWidth={2.4} />
                 </button>
@@ -2887,7 +2903,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                   onClick={() => selectPly(selectedPlyIndex - 1, report, { manual: true })}
                   title="Nước trước (←)"
                   aria-label="Nước trước"
-                  className="flex h-9 items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition hover:bg-[#3C3A37] hover:text-white disabled:pointer-events-none disabled:opacity-40"
+                  className="flex h-9 items-center justify-center rounded-xl border border-slate-400/[0.15] bg-[#21283A] text-slate-200 shadow-[0_2px_0_#0B0E15] transition hover:border-slate-400/30 hover:bg-[#2A3349] hover:text-white disabled:pointer-events-none disabled:opacity-40"
                 >
                   <ChevronLeft className="h-5 w-5" strokeWidth={2.5} />
                 </button>
@@ -2897,10 +2913,10 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                   onClick={toggleAutoPlay}
                   title={isAutoPlaying ? 'Tạm dừng tự chạy (Space)' : 'Tự động phát ván đấu (Space)'}
                   aria-label={isAutoPlaying ? 'Tạm dừng tự chạy' : 'Tự động phát ván đấu'}
-                  className={`flex h-9 items-center justify-center rounded-lg transition ${
+                  className={`flex h-9 items-center justify-center rounded-xl transition ${
                     isAutoPlaying
-                      ? 'bg-[#81B64C] text-white shadow-[0_0_12px_rgba(129,182,76,0.45)] hover:bg-[#95BB4A]'
-                      : 'bg-[#302E2B] text-[#D2D0CC] hover:bg-[#3C3A37] hover:text-white'
+                      ? 'bg-[#81B64C] text-white shadow-[0_0_14px_rgba(129,182,76,0.48)] hover:bg-[#91C859]'
+                      : 'border border-slate-400/[0.15] bg-[#21283A] text-slate-200 shadow-[0_2px_0_#0B0E15] hover:border-slate-400/30 hover:bg-[#2A3349] hover:text-white'
                   }`}
                 >
                   {isAutoPlaying ? (
@@ -2916,7 +2932,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                   onClick={() => selectPly(selectedPlyIndex + 1, report, { manual: true })}
                   title="Nước tiếp theo (→)"
                   aria-label="Nước tiếp theo"
-                  className="flex h-9 items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition hover:bg-[#3C3A37] hover:text-white disabled:pointer-events-none disabled:opacity-40"
+                  className="flex h-9 items-center justify-center rounded-xl border border-slate-400/[0.15] bg-[#21283A] text-slate-200 shadow-[0_2px_0_#0B0E15] transition hover:border-slate-400/30 hover:bg-[#2A3349] hover:text-white disabled:pointer-events-none disabled:opacity-40"
                 >
                   <ChevronRight className="h-5 w-5" strokeWidth={2.5} />
                 </button>
@@ -2927,7 +2943,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                   onClick={() => selectPly(report.moves.length - 1, report, { manual: true })}
                   title="Tới nước cuối (End)"
                   aria-label="Tới nước cuối"
-                  className="flex h-9 items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition hover:bg-[#3C3A37] hover:text-white disabled:pointer-events-none disabled:opacity-40"
+                  className="flex h-9 items-center justify-center rounded-xl border border-slate-400/[0.15] bg-[#21283A] text-slate-200 shadow-[0_2px_0_#0B0E15] transition hover:border-slate-400/30 hover:bg-[#2A3349] hover:text-white disabled:pointer-events-none disabled:opacity-40"
                 >
                   <ChevronLast className="h-5 w-5" strokeWidth={2.4} />
                 </button>

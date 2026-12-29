@@ -17,6 +17,7 @@ import {
   apiLoginAccount,
   apiLoginOAuthOrQuick,
   apiLogoutSession,
+  apiOpenVoiceChest,
   apiRecordMatch,
   apiRegisterAccount,
   apiRevokeAllSessions,
@@ -42,7 +43,9 @@ import type {
   BoardThemeId,
   EloPlacementResult,
   GemWalletStatus,
+  SpecialVoiceId,
   UserProfile,
+  VoiceChestOpenResult,
   VoiceGender,
 } from '@/shared/types';
 
@@ -142,6 +145,8 @@ interface AppContextValue {
     addedGems: number;
     messageVi: string;
   }>;
+  openVoiceChest: () => Promise<VoiceChestOpenResult>;
+  commitChestVoiceUnlock: (voiceId: SpecialVoiceId, autoEquip?: boolean) => void;
   upgradeGuestAccount: (params: {
     username: string;
     newPassword: string;
@@ -1143,6 +1148,51 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
+  const openVoiceChest = useCallback(async (): Promise<VoiceChestOpenResult> => {
+    const out = await apiOpenVoiceChest();
+    setGemWalletStatus(out.status);
+    return out;
+  }, []);
+
+  const commitChestVoiceUnlock = useCallback(
+    (voiceId: SpecialVoiceId, autoEquip = false) => {
+      const cur = userRef.current;
+      if (cur) {
+        try {
+          localStorage.removeItem(`${DEVICE_HIDE_PREFIX}${voiceId}_${cur.id}`);
+        } catch {
+          // ignore
+        }
+      }
+      setUnlockedVoices((prev) => {
+        const next = { ...prev, [voiceId]: true };
+        if (cur) {
+          writeUnlockedVoicesHint(cur.id, next);
+        }
+        return next;
+      });
+      void refreshVoiceStatus();
+      if (autoEquip && cur) {
+        const vol = cur.voiceVolume && cur.voiceVolume > 0.02 ? cur.voiceVolume : 0.85;
+        syncSpeechPreferences({
+          gender: voiceId,
+          rate: 1.0,
+          volume: vol,
+          muted: false,
+          internalVoiceCode: 'cookie-bound',
+        });
+        persistUserPreferences({
+          ...cur,
+          voiceGender: voiceId,
+          voiceRate: 1.0,
+          voiceMuted: false,
+          voiceVolume: vol,
+        });
+      }
+    },
+    [persistUserPreferences, refreshVoiceStatus],
+  );
+
   const revokeOtherSessions = useCallback(
     async (keepCurrent = true): Promise<string> => {
       const { messageVi } = await apiRevokeAllSessions(keepCurrent);
@@ -1532,6 +1582,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       refreshGemWalletStatus,
       claimDailyGemCheckin,
       claimGemMilestone,
+      openVoiceChest,
+      commitChestVoiceUnlock,
       upgradeGuestAccount,
     }),
     [
@@ -1587,6 +1639,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       refreshGemWalletStatus,
       claimDailyGemCheckin,
       claimGemMilestone,
+      openVoiceChest,
+      commitChestVoiceUnlock,
       upgradeGuestAccount,
     ],
   );

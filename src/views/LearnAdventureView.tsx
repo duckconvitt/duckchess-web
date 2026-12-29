@@ -1110,13 +1110,13 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
       </div>
 
       {/* RIGHT: Chess.com-style Isometric 64-Tile Adventure / Solve / Boss Panel */}
-      <div className="relative flex shrink-0 flex-col rounded-xl border border-[#3B3936] bg-[#262421] shadow-2xl chess-panel-height chess-side-panel overflow-hidden">
-        {/* Top Forest / Dark Header */}
+      <div className="relative flex shrink-0 flex-col rounded-2xl border border-slate-400/[0.15] bg-[#171C28]/95 shadow-[0_18px_44px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-sm chess-panel-height chess-side-panel overflow-hidden">
+        {/* Top Emerald-Obsidian / Dark Slate Header */}
         <div
           className={`flex items-center justify-between px-4 py-3.5 border-b shrink-0 ${
             mode === 'map'
-              ? 'border-[#254722] bg-gradient-to-r from-[#284D24] to-[#366631]'
-              : 'border-[#1E1D1A] bg-[#21201D]'
+              ? 'border-emerald-400/15 bg-gradient-to-r from-[#152822] via-[#16222B] to-[#141925]'
+              : 'border-white/[0.07] bg-gradient-to-r from-[#1D2436] via-[#181E2D] to-[#141925]'
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
@@ -1135,7 +1135,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                   setSolvedCelebration(null);
                   setStepFootprints([]);
                 }}
-                className="rounded-lg bg-black/25 p-1.5 text-white hover:bg-black/40 shrink-0"
+                className="rounded-xl border border-slate-400/[0.16] bg-[#1F2637] p-1.5 text-slate-200 transition hover:bg-[#283147] hover:text-white shrink-0"
                 title="Về Bản đồ Ải"
               >
                 <ArrowLeft className="h-4 w-4" />
@@ -1143,14 +1143,14 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
             )}
             <StageBadgeIcon badge={stage.badgeIcon} className="h-5 w-5 shrink-0 text-[#F5C563]" />
             <div className="min-w-0">
-              <div className="truncate text-[15px] font-extrabold text-white leading-tight">
+              <div className="truncate font-display text-[15px] font-extrabold tracking-wide text-white leading-tight">
                 {mode === 'boss'
                   ? stage.boss.nameVi
                   : mode === 'solve' && activeLesson
                     ? `Ải ${safeGlobalIdx + 1}: ${stripLeadingNodePrefix(activeLesson.titleVi)}`
                     : stage.titleVi}
               </div>
-              <div className="text-[11px] font-bold text-white/80">
+              <div className="text-[11px] font-semibold text-slate-300 tabular-nums">
                 {mode === 'boss' ? (
                   <span className="inline-flex flex-wrap items-center gap-1">
                     <span>Thực chiến Tốt nghiệp · {stage.boss.elo} Elo ·</span>
@@ -1164,7 +1164,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0 rounded-lg bg-black/25 px-3 py-1.5 text-xs font-mono font-bold text-[#F5C563]">
+          <div className="flex items-center gap-1.5 shrink-0 rounded-xl border border-slate-400/[0.16] bg-[#0E121B]/90 px-3 py-1.5 font-display text-xs font-extrabold tabular-nums text-[#F5C563] shadow-inner">
             <GameIcon name="sparkles" className="h-3.5 w-3.5 text-[#F0B323]" />
             {user?.xp ?? 0}
           </div>
@@ -1174,8 +1174,8 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
         <div
           className={`relative z-30 border-b px-3.5 py-3 shrink-0 overflow-visible ${
             mode === 'map'
-              ? 'border-[#264A23] bg-[#2B5327]'
-              : 'border-[#1E1D1A] bg-[#262421]'
+              ? 'border-emerald-400/15 bg-gradient-to-r from-[#152822]/90 via-[#16222B]/90 to-[#141925]/95'
+              : 'border-white/[0.07] bg-[#141925]/80'
           }`}
         >
           <HumanCoachHeader
@@ -1238,30 +1238,32 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
         )}
 
         {mode === 'solve' && (
-          <div className="flex flex-1 flex-col justify-between bg-[#262421] p-4 min-h-0 overflow-y-auto">
+          <div className="flex flex-1 flex-col justify-between bg-transparent p-4 min-h-0 overflow-y-auto">
             <div className="space-y-3">
               <div className="flex items-center justify-between text-xs font-bold">
                 <div className="flex items-center gap-2">
-                  <span className="font-mono text-white">{user?.xp ?? 0} XP</span>
-                  <span className="inline-flex items-center gap-0.5 text-[#FFA459]">
+                  <span className="rounded-lg border border-slate-400/[0.16] bg-[#1F2637] px-2.5 py-0.5 font-display tabular-nums text-white">
+                    {user?.xp ?? 0} XP
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-slate-400/[0.16] bg-[#1F2637] px-2 py-0.5 font-display tabular-nums text-[#FFA459]">
                     <GameIcon name="flame" className="h-3.5 w-3.5" /> {user?.streak ?? 1}
                   </span>
                 </div>
-                <span className="inline-flex items-center gap-1 font-mono text-[#A7A6A2]">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-400/[0.16] bg-[#0E121B] px-2.5 py-0.5 font-display tabular-nums text-slate-300">
                   <Clock className="h-3.5 w-3.5" /> {formatClock(elapsedSec)}
                 </span>
               </div>
 
-              <div className="h-2.5 overflow-hidden rounded-full bg-[#3C3A37]">
+              <div className="h-2.5 overflow-hidden rounded-full border border-white/[0.06] bg-[#0E121B]">
                 <div
-                  className="h-full rounded-full bg-[#81B64C] transition-all duration-300"
+                  className="h-full rounded-full bg-gradient-to-r from-[#73A83E] to-[#98D15E] transition-all duration-300"
                   style={{ width: `${Math.max(12, stagePct)}%` }}
                 />
               </div>
 
               {/* Authoritative Curriculum Source & Concept Tags */}
               {(activeLesson?.sourceRef || (activeLesson?.conceptTags && activeLesson.conceptTags.length > 0)) && (
-                <div className="rounded-lg border border-[#3B3936] bg-[#21201D] p-3 space-y-2">
+                <div className="rounded-xl border border-slate-400/[0.16] bg-[#0E121B] p-3 space-y-2 shadow-inner">
                   {activeLesson.sourceRef && (
                     <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#9fd367]">
                       <GameIcon name="open-book" className="h-3.5 w-3.5 shrink-0" />
@@ -1273,7 +1275,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                       {activeLesson.conceptTags.map((tag) => (
                         <span
                           key={tag}
-                          className="rounded-md border border-[#3B3936] bg-[#2B2926] px-2 py-0.5 text-[10.5px] font-bold text-[#D5D3CE]"
+                          className="rounded-lg border border-slate-400/[0.16] bg-[#1F2637] px-2 py-0.5 text-[10.5px] font-bold text-slate-300"
                         >
                           #{tag}
                         </span>
@@ -1285,7 +1287,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
 
               {hintLevel >= 1 && activeStep && (
                 <div
-                  className={`rounded-lg border p-3 text-xs font-medium ${
+                  className={`rounded-xl border p-3 text-xs font-medium ${
                     hintLevel === 1
                       ? 'border-[#38BDF8]/50 bg-[#38BDF8]/12 text-[#BAE6FD]'
                       : 'border-[#E58F2A]/50 bg-[#E58F2A]/15 text-[#F5C563]'
@@ -1318,29 +1320,29 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
               )}
             </div>
 
-            <div className="rounded-xl border border-[#3B3936] bg-[#21201D] p-3.5 text-center text-xs text-[#A7A6A2]">
+            <div className="rounded-xl border border-slate-400/[0.16] bg-[#0E121B] p-3.5 text-center text-xs text-slate-300 shadow-inner">
               Kéo hoặc bấm chọn quân cờ trên bàn cờ bên trái để giải ải. Hỗ trợ kéo Vua thẳng lên Xe để Nhập thành.
             </div>
           </div>
         )}
 
         {mode === 'boss' && (
-          <div className="flex flex-1 flex-col justify-between bg-[#262421] p-3.5 min-h-0 overflow-hidden">
+          <div className="flex flex-1 flex-col justify-between bg-transparent p-3.5 min-h-0 overflow-hidden">
             {/* Dual 5p + 1s Fischer Digital Chess Clocks (Boss Black vs Player White) */}
             <div className="mb-2.5 grid grid-cols-2 gap-2 shrink-0" data-testid="boss-dual-clocks">
               {/* Boss (Black) Clock */}
               <div
-                className={`flex flex-col justify-between rounded-lg border px-3 py-2 transition ${
+                className={`flex flex-col justify-between rounded-xl border px-3 py-2 transition ${
                   !bossFinished && bossThinking
                     ? bossBlackDisplayMs < 30_000
                       ? 'border-[#FA412D] bg-[#FA412D]/15 ring-1 ring-[#FA412D]/50'
-                      : 'border-[#E5B869]/70 bg-[#2E2B27] ring-1 ring-[#E5B869]/30'
-                    : 'border-[#3B3936] bg-[#1E1D1A] opacity-80'
+                      : 'border-amber-400/60 bg-[#1F2637] ring-1 ring-amber-400/25 shadow-[0_0_16px_rgba(245,158,11,0.14)]'
+                    : 'border-slate-400/[0.16] bg-[#0E121B]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-1">
-                  <span className="inline-flex items-center gap-1.5 truncate text-[11px] font-bold text-[#C2BFBA]">
-                    <span className="h-2.5 w-2.5 shrink-0 rounded-sm border border-white/30 bg-[#141311]" />
+                  <span className="inline-flex items-center gap-1.5 truncate font-display text-[11px] font-bold tabular-nums text-slate-300">
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-sm border border-white/30 bg-[#0D1017]" />
                     <span className="truncate">Boss {stage.boss.elo}</span>
                   </span>
                   {bossIncrementFlashSide === 'b' && (
@@ -1350,12 +1352,12 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                   )}
                 </div>
                 <div
-                  className={`mt-0.5 flex items-center gap-1.5 font-mono text-lg font-black tracking-tight tabular-nums ${
+                  className={`mt-0.5 flex items-center gap-1.5 font-display text-lg font-black tracking-tight tabular-nums ${
                     !bossFinished && bossBlackDisplayMs < 30_000
                       ? 'text-[#FF8A7A]'
                       : !bossFinished && bossThinking
                         ? 'text-[#F5C563]'
-                        : 'text-[#D5D3CE]'
+                        : 'text-slate-300'
                   }`}
                 >
                   <Clock className="h-3.5 w-3.5 shrink-0 opacity-75" />
@@ -1365,16 +1367,16 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
 
               {/* Player (White) Clock */}
               <div
-                className={`flex flex-col justify-between rounded-lg border px-3 py-2 transition ${
+                className={`flex flex-col justify-between rounded-xl border px-3 py-2 transition ${
                   !bossFinished && !bossThinking
                     ? bossWhiteDisplayMs < 30_000
                       ? 'border-[#FA412D] bg-[#FA412D]/15 ring-1 ring-[#FA412D]/60 animate-pulse'
-                      : 'border-[#81B64C] bg-[#2B3324] ring-1 ring-[#81B64C]/40'
-                    : 'border-[#3B3936] bg-[#1E1D1A] opacity-85'
+                      : 'border-[#81B64C] bg-[#1A2821] ring-1 ring-[#81B64C]/40 shadow-[0_0_16px_rgba(129,182,76,0.18)]'
+                    : 'border-slate-400/[0.16] bg-[#0E121B]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-1">
-                  <span className="inline-flex items-center gap-1.5 truncate text-[11px] font-bold text-white">
+                  <span className="inline-flex items-center gap-1.5 truncate font-display text-[11px] font-bold text-white">
                     <span className="h-2.5 w-2.5 shrink-0 rounded-sm border border-black/40 bg-[#F4F3EF]" />
                     <span className="truncate">Bạn ({bossClockSpec.shortLabelVi})</span>
                   </span>
@@ -1385,12 +1387,12 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                   )}
                 </div>
                 <div
-                  className={`mt-0.5 flex items-center gap-1.5 font-mono text-lg font-black tracking-tight tabular-nums ${
+                  className={`mt-0.5 flex items-center gap-1.5 font-display text-lg font-black tracking-tight tabular-nums ${
                     !bossFinished && bossWhiteDisplayMs < 30_000
                       ? 'text-[#FF8A7A]'
                       : !bossFinished && !bossThinking
                         ? 'text-white'
-                        : 'text-[#D5D3CE]'
+                        : 'text-slate-300'
                   }`}
                 >
                   <Clock className="h-3.5 w-3.5 shrink-0 opacity-80" />
@@ -1399,23 +1401,23 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
+            <div className="flex-1 overflow-y-auto rounded-xl border border-slate-400/[0.16] bg-[#0E121B] p-2 shadow-inner">
               {bossMovesSan.length === 0 ? (
-                <div className="flex h-full items-center justify-center text-xs text-[#787570] text-center px-4">
+                <div className="flex h-full items-center justify-center px-4 text-center text-xs text-slate-400">
                   Bạn cầm Trắng đi trước — thể thức {bossClockSpec.shortLabelVi} (5 phút, mỗi nước +1 giây) với Bot {stage.boss.elo} Elo!
                 </div>
               ) : (
-                <div className="space-y-0.5 font-mono text-xs">
+                <div className="space-y-0.5 font-mono text-xs tabular-nums">
                   {Array.from({ length: Math.ceil(bossMovesSan.length / 2) }).map((_, rowIdx) => (
                     <div
                       key={rowIdx}
-                      className="grid grid-cols-12 items-center rounded px-2 py-1 odd:bg-[#262421]"
+                      className="grid grid-cols-12 items-center rounded-lg px-2.5 py-1 odd:bg-white/[0.03]"
                     >
-                      <span className="col-span-2 text-[#787570]">{rowIdx + 1}.</span>
+                      <span className="col-span-2 text-slate-400">{rowIdx + 1}.</span>
                       <span className="col-span-5 font-bold text-white">
                         {bossMovesSan[rowIdx * 2]}
                       </span>
-                      <span className="col-span-5 font-bold text-[#C2BFBA]">
+                      <span className="col-span-5 font-bold text-slate-300">
                         {bossMovesSan[rowIdx * 2 + 1] ?? ''}
                       </span>
                     </div>
@@ -1485,15 +1487,15 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
 
         {/* Stage Selector Overlay Drawer (All 8 Stages · 64 Tiles) */}
         {stageDrawerOpen && (
-          <div className="absolute inset-0 z-40 flex flex-col bg-[#21201D] p-4">
+          <div className="absolute inset-0 z-40 flex flex-col bg-[#121621]/98 p-4 backdrop-blur-md">
             <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-sm font-extrabold text-white">
+              <h3 className="font-display text-sm font-extrabold tracking-wide text-white">
                 Lộ Trình Học ({CURRICULUM_STAGES.length} Chặng · {allNodes.length} Ải)
               </h3>
               <button
                 type="button"
                 onClick={() => setStageDrawerOpen(false)}
-                className="rounded-lg bg-[#3C3A37] px-2.5 py-1 text-xs font-bold text-white"
+                className="rounded-xl border border-slate-400/[0.16] bg-[#1F2637] px-3 py-1 text-xs font-bold text-slate-200 transition hover:bg-[#283147] hover:text-white"
               >
                 Đóng
               </button>
@@ -1537,17 +1539,19 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                     }}
                     className={`flex w-full items-center justify-between rounded-xl border p-3 text-left transition ${
                       !isStageOpen
-                        ? 'cursor-not-allowed border-[#2E2C29] bg-[#1D1C19] opacity-60'
+                        ? 'cursor-not-allowed border-slate-400/[0.10] bg-[#0E121B]/80 opacity-60'
                         : isActive
-                          ? 'border-[#81B64C] bg-[#302E2B]'
-                          : 'border-[#3B3936] bg-[#262421] hover:border-[#81B64C]/60'
+                          ? 'border-[#81B64C] bg-[#1F2637] shadow-[0_0_18px_rgba(129,182,76,0.16)]'
+                          : 'border-slate-400/[0.16] bg-[#171C28] hover:border-[#81B64C]/60 hover:bg-[#1F2637]'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <StageBadgeIcon badge={s.badgeIcon} className="h-5 w-5 shrink-0 text-[#9fd367]" />
                       <div className="min-w-0">
-                        <div className="truncate text-xs font-extrabold text-white">{s.titleVi}</div>
-                        <div className="flex flex-wrap items-center gap-1 text-[11px] text-[#A7A6A2]">
+                        <div className="truncate font-display text-xs font-extrabold tracking-wide text-white">
+                          {s.titleVi}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1 text-[11px] tabular-nums text-slate-300">
                           <span>Ải {firstNum}–{lastLessonNum} +</span>
                           <GameIcon name="crossed-swords" className="h-3 w-3 text-[#F5C563]" />
                           <span>Bot {s.boss.elo} Elo ({resolveBossClockSpec(s.boss).shortLabelVi})</span>
@@ -1563,7 +1567,7 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
                     {isBeat ? (
                       <GameIcon name="crown" className="h-4 w-4 shrink-0 text-[#F5C563]" />
                     ) : !isStageOpen ? (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#2B2926] px-2 py-1 text-[10px] font-bold text-[#A7A6A2]">
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-400/[0.16] bg-[#1F2637] px-2 py-1 text-[10px] font-bold text-slate-300">
                         <Lock className="h-3 w-3" />
                         Chưa mở
                       </span>
@@ -1576,18 +1580,18 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
         )}
 
         {/* Bottom Action Footer */}
-        <div className="border-t border-[#1E1D1A] bg-[#21201D] p-3 shrink-0">
+        <div className="border-t border-white/[0.07] bg-[#121621]/95 p-3 shrink-0">
           {mode === 'map' && (
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-[11px] font-bold text-[#A7A6A2]">
+              <div className="flex items-center justify-between text-[11px] font-bold tabular-nums text-slate-300">
                 <span>{completedInStage} / {stageNodes.length} chặng này</span>
-                <div className="mx-2 h-2 flex-1 overflow-hidden rounded-full bg-[#3C3A37]">
+                <div className="mx-2 h-2 flex-1 overflow-hidden rounded-full border border-white/[0.06] bg-[#0E121B]">
                   <div
-                    className="h-full rounded-full bg-[#81B64C] transition-all duration-300"
+                    className="h-full rounded-full bg-gradient-to-r from-[#73A83E] to-[#98D15E] transition-all duration-300"
                     style={{ width: `${stagePct}%` }}
                   />
                 </div>
-                <span className="inline-flex items-center gap-1 font-mono text-[#F5C563]">
+                <span className="inline-flex items-center gap-1 font-display font-extrabold tabular-nums text-[#F5C563]">
                   <GameIcon name="crowned-skull" className="h-3.5 w-3.5 text-[#F5C563]" />
                   {stage.boss.elo}
                 </span>

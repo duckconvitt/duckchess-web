@@ -479,6 +479,28 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
       return;
     }
 
+    if (method === 'POST' && pathname === '/api/db/gems/open-voice-chest') {
+      enforceMemoryRateLimit(`node_gem_chest:${clientIp}`, 10, 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      const out = db.openVoiceChest(authUser.id, process.env);
+      const grantSecret = process.env.VOICE_GRANT_HMAC_SECRET?.trim() || '';
+      let grant = null;
+      const setCookies = [];
+      if (grantSecret && out.wonVoiceId) {
+        grant = await issueInternalVoiceGrant(out.wonVoiceId, authUser.id, grantSecret);
+        setCookies.push(
+          buildVoiceGrantSetCookieHeader(
+            out.wonVoiceId,
+            grant,
+            isSecure,
+            VOICE_GRANT_DEFAULT_TTL_SEC,
+          ),
+        );
+      }
+      sendJson(res, 200, { ok: true, ...out, ...(grant ? { grant } : {}) }, {}, setCookies);
+      return;
+    }
+
     sendJson(res, 404, { ok: false, error: `Không tìm thấy API endpoint: ${method} ${pathname}` });
   } catch (err) {
     const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 400;

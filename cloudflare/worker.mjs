@@ -556,6 +556,28 @@ async function handleD1ApiRequest(request, env, url, clientIp) {
       return jsonResponse({ ok: true, ...out });
     }
 
+    if (method === 'POST' && pathname === '/api/db/gems/open-voice-chest') {
+      enforceMemoryRateLimit(`gem_chest_ip:${clientIp}`, 10, 60_000);
+      const { user: authUser } = await requireAuthenticatedUser(request, db);
+      enforceMemoryRateLimit(`gem_chest_u:${authUser.id}`, 8, 60_000);
+      const out = await db.openVoiceChest(authUser.id, env);
+      const grantSecret = resolveVoiceGrantSecret(env);
+      let grant = null;
+      const setCookies = [];
+      if (grantSecret && out.wonVoiceId) {
+        grant = await issueInternalVoiceGrant(out.wonVoiceId, authUser.id, grantSecret);
+        setCookies.push(
+          buildVoiceGrantSetCookieHeader(
+            out.wonVoiceId,
+            grant,
+            isSecure,
+            VOICE_GRANT_DEFAULT_TTL_SEC,
+          ),
+        );
+      }
+      return jsonResponse({ ok: true, ...out, ...(grant ? { grant } : {}) }, 200, {}, setCookies);
+    }
+
     return jsonResponse(
       { ok: false, error: `Không tìm thấy API endpoint: ${method} ${pathname}` },
       404,
