@@ -5,6 +5,7 @@ import {
   computeLuffyTargetGear,
   LUFFY_TIER_GEAR_ELOS,
 } from '@/shared/luffyBossConfig';
+import { getLuffyBossLineTextVi, LUFFY_CUE_POOLS } from '@/utils/luffyBossAudio';
 // @ts-expect-error Node SQLite DB module used in Vitest integration tests
 import { createDuckChessDatabase } from '../../../backend/duckchessDb.mjs';
 
@@ -41,6 +42,18 @@ describe('Boss Luffy Evolving Raid Mode — Gear Curve, 10m Cooldown, Pity Scali
     expect(LUFFY_TIER_GEAR_ELOS[1]).toEqual({ 1: 1500, 3: 1700, 4: 2000, 5: 2300 });
     expect(LUFFY_TIER_GEAR_ELOS[2]).toEqual({ 1: 1250, 3: 1450, 4: 1700, 5: 1950 });
     expect(LUFFY_TIER_GEAR_ELOS[3]).toEqual({ 1: 1000, 3: 1250, 4: 1500, 5: 1750 });
+  });
+
+  it('has distinct non-overlapping winMaterial vs equalTrade pools across 12 situational categories', () => {
+    const winSet = new Set<string>(LUFFY_CUE_POOLS.winMaterial);
+    for (const tradeCue of LUFFY_CUE_POOLS.equalTrade) {
+      expect(winSet.has(tradeCue)).toBe(false);
+    }
+    const allPooledCues = new Set(Object.values(LUFFY_CUE_POOLS).flat());
+    expect(allPooledCues.size).toBeGreaterThanOrEqual(25);
+    for (const cue of allPooledCues) {
+      expect(getLuffyBossLineTextVi(cue).length).toBeGreaterThan(15);
+    }
   });
 
   it('enforces 10-minute cooldown, blocks early-resign pity farming, rejects forged PGNs, and unlocks Voice Luffy on valid Checkmate', () => {

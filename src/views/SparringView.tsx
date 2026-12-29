@@ -70,6 +70,7 @@ import { useApp } from '@/state/AppContext';
 import { playMoveSound } from '@/utils/chessSounds';
 import { detectEcoOpeningFromMoves } from '@/utils/ecoOpeningDetector';
 import {
+  LUFFY_CUE_POOLS,
   type LuffyBossLineCue,
   type LuffyLaughKind,
   playLuffyBossLine,
@@ -100,6 +101,24 @@ const ELO_PRESETS = [
 ];
 
 const GM_BOSS_ORDER: ReadonlyArray<GmLegendId> = ['magnus', 'hikaru', 'tal', 'karpov'];
+
+const RAID_PIECE_VALUE: Record<string, number> = {
+  p: 1,
+  n: 3,
+  b: 3,
+  r: 5,
+  q: 9,
+  k: 0,
+};
+
+function countNonKingPiecesInFen(fen: string): number {
+  const boardPart = (fen || '').split(' ')[0] || '';
+  let count = 0;
+  for (const ch of boardPart) {
+    if (/[pnbrqPNBRQ]/.test(ch)) count += 1;
+  }
+  return count;
+}
 
 interface UndoSnapshot {
   fen: string;
@@ -275,6 +294,9 @@ export const SparringView: React.FC<SparringViewProps> = ({
   luffyDrumsMutedRef.current = luffyDrumsMuted;
   const warnedLuffyLowClockRef = useRef<boolean>(false);
   const lastLuffyReactionAtRef = useRef<number>(0);
+  const spokenLuffyCuesRef = useRef<Set<LuffyBossLineCue>>(new Set());
+  const prevPlayerCapturedValRef = useRef<number>(0);
+  const prevBotCapturedValRef = useRef<number>(0);
   const [luffyVictoryModal, setLuffyVictoryModal] = useState<{
     earnedFullPowerBadge: boolean;
     messageVi: string;
@@ -329,12 +351,26 @@ export const SparringView: React.FC<SparringViewProps> = ({
     options?: { withLaugh?: LuffyLaughKind | null; forceUnmuted?: boolean },
   ): string => {
     lastLuffyCueRef.current = cue;
+    spokenLuffyCuesRef.current.add(cue);
     const v = voiceRef.current;
     return playLuffyBossLine(cue, {
       withLaugh: options?.withLaugh ?? null,
       volume: v.voiceVolume > 0.02 ? v.voiceVolume : 0.85,
       muted: options?.forceUnmuted ? false : v.voiceMuted,
     });
+  };
+
+  const pickAndSpeakLuffyPool = (
+    pool: readonly LuffyBossLineCue[],
+    options?: { withLaugh?: LuffyLaughKind | null },
+  ): boolean => {
+    const available = pool.filter((c) => !spokenLuffyCuesRef.current.has(c));
+    if (available.length === 0) return false;
+    const chosen = available[Math.floor(Math.random() * available.length)];
+    lastLuffyReactionAtRef.current = Date.now();
+    const line = speakLuffyRaidCue(chosen, options);
+    setCoachMsg(line);
+    return true;
   };
 
   const speakCoach = (text: string, queueIfSpeaking = true) => {
@@ -436,6 +472,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
 
     const cue: LuffyBossLineCue =
       computed === 5 ? '06_gear5' : computed === 4 ? '05_gear4' : '04_gear3';
+    lastLuffyReactionAtRef.current = Date.now();
     const calloutVi = speakLuffyRaidCue(cue, {
       withLaugh: computed === 5 ? 'gear5' : null,
     });
@@ -826,22 +863,56 @@ export const SparringView: React.FC<SparringViewProps> = ({
                 next.fen(),
                 activeSide,
               );
+              const bossCapVal = moved.captured ? (RAID_PIECE_VALUE[moved.captured] ?? 0) : 0;
+              const playerJustCapVal = prevPlayerCapturedValRef.current;
+              prevPlayerCapturedValRef.current = 0;
+              prevBotCapturedValRef.current = bossCapVal;
+
               const nowMs = Date.now();
-              if (afterGear === prevGear && nowMs - lastLuffyReactionAtRef.current >= 14_000) {
-                if (
-                  moved.captured &&
-                  moved.captured !== 'p' &&
-                  Math.random() < 0.7
-                ) {
-                  lastLuffyReactionAtRef.current = nowMs;
-                  const line = speakLuffyRaidCue('07_attack_1', {
-                    withLaugh: Math.random() < 0.45 ? 'shishishi' : null,
+              const elapsedMs = nowMs - lastLuffyReactionAtRef.current;
+
+              if (afterGear === prevGear) {
+                const rawBalCp = getMaterialBalanceCp(next);
+                const bossLeadCp = activeSide === 'w' ? -rawBalCp : rawBalCp;
+                const isEqualRecapture =
+                  bossCapVal >= 3 &&
+                  playerJustCapVal > 0 &&
+                  (playerJustCapVal >= bossCapVal - 1 || Math.abs(bossLeadCp) <= 100);
+                const isTrueMaterialWin =
+                  bossCapVal >= 3 && playerJustCapVal === 0 && bossLeadCp >= 200;
+                const nonKingPieces = countNonKingPiecesInFen(next.fen());
+
+                if (next.inCheck() && elapsedMs >= 16_000 && Math.random() < 0.75) {
+                  pickAndSpeakLuffyPool(LUFFY_CUE_POOLS.bossCheck);
+                } else if (isTrueMaterialWin && elapsedMs >= 16_000) {
+                  pickAndSpeakLuffyPool(LUFFY_CUE_POOLS.winMaterial, {
+                    withLaugh: Math.random() < 0.3 ? 'shishishi' : null,
                   });
-                  setCoachMsg(line);
-                } else if (next.inCheck() && Math.random() < 0.65) {
-                  lastLuffyReactionAtRef.current = nowMs;
-                  const line = speakLuffyRaidCue('08_attack_2');
-                  setCoachMsg(line);
+                } else if (isEqualRecapture && elapsedMs >= 18_000 && Math.random() < 0.72) {
+                  pickAndSpeakLuffyPool(LUFFY_CUE_POOLS.equalTrade);
+                } else if (moved.san.startsWith('O-O') && elapsedMs >= 17_000) {
+                  pickAndSpeakLuffyPool(LUFFY_CUE_POOLS.bossCastle);
+                } else if (
+                  moved.piece === 'p' &&
+                  (moved.to[1] === '2' || moved.to[1] === '7' || Boolean(moved.promotion)) &&
+                  elapsedMs >= 18_000
+                ) {
+                  pickAndSpeakLuffyPool(LUFFY_CUE_POOLS.deepPawnPush);
+                } else if (
+                  updatedMoves.length >= 42 &&
+                  nonKingPieces <= 12 &&
+                  elapsedMs >= 20_000
+                ) {
+                  pickAndSpeakLuffyPool(LUFFY_CUE_POOLS.endgameStart);
+                } else if (
+                  updatedMoves.length >= 18 &&
+                  updatedMoves.length <= 56 &&
+                  !moved.captured &&
+                  !next.inCheck() &&
+                  elapsedMs >= 24_000 &&
+                  Math.random() < 0.65
+                ) {
+                  pickAndSpeakLuffyPool(LUFFY_CUE_POOLS.midgameTense);
                 }
               }
             } else if (effectivePers !== 'coach') {
@@ -979,6 +1050,9 @@ export const SparringView: React.FC<SparringViewProps> = ({
       luffyRaidRef.current = newSession;
       setLuffyRaidSession(newSession);
       warnedLuffyLowClockRef.current = false;
+      spokenLuffyCuesRef.current = new Set();
+      prevPlayerCapturedValRef.current = 0;
+      prevBotCapturedValRef.current = 0;
       lastLuffyReactionAtRef.current = Date.now();
       setBotElo(started.gearElos[1]);
       setTimeControl('blitz_5_0');
@@ -1204,21 +1278,33 @@ export const SparringView: React.FC<SparringViewProps> = ({
 
     const effectiveShield = blunderShield && !isTimedMatch && !luffyRaidRef.current;
     if (luffyRaidRef.current) {
+      const playerCapVal = moved.captured ? (RAID_PIECE_VALUE[moved.captured] ?? 0) : 0;
+      const botJustCapVal = prevBotCapturedValRef.current;
+      prevPlayerCapturedValRef.current = playerCapVal;
+      prevBotCapturedValRef.current = 0;
+
       const prevGear = luffyRaidRef.current.currentGear;
       const afterGear = checkAndTriggerLuffyGearEvolution(
         nextMoves.length,
         nextFen,
         playerColor,
       );
-      if (
-        afterGear === prevGear &&
-        (moved.captured === 'q' || moved.captured === 'r') &&
-        Date.now() - lastLuffyReactionAtRef.current >= 10_000
-      ) {
-        lastLuffyReactionAtRef.current = Date.now();
-        const cue: LuffyBossLineCue = moved.captured === 'q' ? '10_hit_2' : '09_hit_1';
-        const line = speakLuffyRaidCue(cue);
-        setCoachMsg(line);
+      const elapsedMs = Date.now() - lastLuffyReactionAtRef.current;
+      if (afterGear === prevGear) {
+        const isUnansweredMajorHit = playerCapVal >= 5 && botJustCapVal < playerCapVal;
+        if (isUnansweredMajorHit && elapsedMs >= 13_000) {
+          pickAndSpeakLuffyPool(LUFFY_CUE_POOLS.playerStrongHit);
+        } else if (chess.inCheck() && elapsedMs >= 16_000) {
+          pickAndSpeakLuffyPool(LUFFY_CUE_POOLS.playerCheck);
+        } else if (moved.san.startsWith('O-O') && elapsedMs >= 15_000) {
+          pickAndSpeakLuffyPool(LUFFY_CUE_POOLS.playerCastle);
+        } else if (
+          moved.piece === 'p' &&
+          (to[1] === '7' || to[1] === '2' || Boolean(moved.promotion)) &&
+          elapsedMs >= 16_000
+        ) {
+          pickAndSpeakLuffyPool(LUFFY_CUE_POOLS.deepPawnPush);
+        }
       }
     }
     setBotThinking(true);
@@ -1237,6 +1323,11 @@ export const SparringView: React.FC<SparringViewProps> = ({
           if (!luffyRaidRef.current) {
             setCoachMood('warning');
             setCoachMsg(analysis.coachSpeechVi);
+          } else if (
+            analysis.quality === 'blunder' &&
+            Date.now() - lastLuffyReactionAtRef.current >= 18_000
+          ) {
+            pickAndSpeakLuffyPool(LUFFY_CUE_POOLS.playerBlunderSpotted);
           }
           if (seq === matchSeqRef.current) {
             setSolvedCelebration({
@@ -1261,6 +1352,8 @@ export const SparringView: React.FC<SparringViewProps> = ({
           if (!luffyRaidRef.current) {
             setCoachMood('celebrate');
             setCoachMsg(analysis.coachSpeechVi);
+          } else if (Date.now() - lastLuffyReactionAtRef.current >= 13_000) {
+            pickAndSpeakLuffyPool(LUFFY_CUE_POOLS.playerTacticalShot);
           }
           if (seq === matchSeqRef.current) {
             setSolvedCelebration({
