@@ -4,7 +4,14 @@ export type AppTab = 'learn' | 'sparring' | 'practice' | 'doctor' | 'profile' | 
 
 export type BoardThemeId = 'chesscom' | 'lichess' | 'ice' | 'walnut' | 'ocean' | 'contrast';
 
-export type VoiceGender = 'female' | 'male' | 'mahiru' | 'dopamine' | 'aatrox' | 'rem';
+export type VoiceGender =
+  | 'female'
+  | 'male'
+  | 'mahiru'
+  | 'dopamine'
+  | 'aatrox'
+  | 'rem'
+  | 'luffy';
 
 export type EloTier = 'beginner' | 'novice' | 'intermediate' | 'club' | 'advanced';
 
@@ -467,7 +474,23 @@ export interface UserProfile {
   masteredOpeningIds?: string[];
   completedEndgameIds?: string[];
   dailyQuestProgress?: DailyQuestProgress;
+  friendships?: unknown;
   createdAt: string;
+}
+
+export interface LuffyBossRaidStatus {
+  bossId: 'luffy';
+  validFailCount: number;
+  totalAttempts: number;
+  winsCount: number;
+  fullPowerWin: boolean;
+  bestWinPly: number | null;
+  nextAttemptNumber: number;
+  difficultyTier: 1 | 2 | 3;
+  gearElos: { 1: number; 3: number; 4: number; 5: number };
+  cooldownUntil: string | null;
+  remainingCooldownSec: number;
+  voiceUnlocked: boolean;
 }
 
 export type MatchGameMode = 'sparring' | 'boss' | 'review';

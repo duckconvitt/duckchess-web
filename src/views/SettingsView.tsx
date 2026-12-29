@@ -87,6 +87,7 @@ export const SettingsView: React.FC = () => {
     isDopamineUnlocked,
     isAatroxUnlocked,
     isRemUnlocked,
+    isLuffyUnlocked,
     unlockInternalVoice,
     refreshVoiceStatus,
   } = useApp();
@@ -124,7 +125,8 @@ export const SettingsView: React.FC = () => {
     voiceGender === 'mahiru' ||
     voiceGender === 'dopamine' ||
     voiceGender === 'aatrox' ||
-    voiceGender === 'rem';
+    voiceGender === 'rem' ||
+    voiceGender === 'luffy';
 
   const handleChooseVoice = (
     nextVoice: VoiceGender,
@@ -136,7 +138,8 @@ export const SettingsView: React.FC = () => {
       nextVoice === 'mahiru' ||
       nextVoice === 'dopamine' ||
       nextVoice === 'aatrox' ||
-      nextVoice === 'rem';
+      nextVoice === 'rem' ||
+      nextVoice === 'luffy';
     const nextRate =
       nextIsCustom && voiceRate > 1.05
         ? 1.0
@@ -205,13 +208,15 @@ export const SettingsView: React.FC = () => {
       if (res.ok) {
         setInviteCodeInput('');
         const targetVoice: VoiceGender =
-          res.voiceId === 'rem'
-            ? 'rem'
-            : res.voiceId === 'aatrox'
-              ? 'aatrox'
-              : res.voiceId === 'dopamine'
-                ? 'dopamine'
-                : 'mahiru';
+          res.voiceId === 'luffy'
+            ? 'luffy'
+            : res.voiceId === 'rem'
+              ? 'rem'
+              : res.voiceId === 'aatrox'
+                ? 'aatrox'
+                : res.voiceId === 'dopamine'
+                  ? 'dopamine'
+                  : 'mahiru';
         const vol = voiceVolume > 0.02 ? voiceVolume : 0.85;
         if (voiceMuted) toggleVoiceMute();
         speakVietnamese(
@@ -239,7 +244,8 @@ export const SettingsView: React.FC = () => {
       nextGender === 'mahiru' ||
       nextGender === 'dopamine' ||
       nextGender === 'aatrox' ||
-      nextGender === 'rem';
+      nextGender === 'rem' ||
+      nextGender === 'luffy';
     const nextRate =
       nextIsCustom && voiceRate > 1.05
         ? 1.0
@@ -255,12 +261,15 @@ export const SettingsView: React.FC = () => {
     Number(isMahiruUnlocked) +
     Number(isDopamineUnlocked) +
     Number(isAatroxUnlocked) +
-    Number(isRemUnlocked);
+    Number(isRemUnlocked) +
+    Number(isLuffyUnlocked);
   const anyInternalUnlocked = unlockedInternalCount > 0;
   const currentVoiceLabel =
-    isRemUnlocked && voiceGender === 'rem'
-      ? 'Hầu Gái Rem'
-      : isAatroxUnlocked && voiceGender === 'aatrox'
+    isLuffyUnlocked && voiceGender === 'luffy'
+      ? 'Thuyền Trưởng Luffy'
+      : isRemUnlocked && voiceGender === 'rem'
+        ? 'Hầu Gái Rem'
+        : isAatroxUnlocked && voiceGender === 'aatrox'
         ? 'Quỷ Kiếm Aatrox'
         : isDopamineUnlocked && voiceGender === 'dopamine'
           ? 'Full Thanh Đôpamine'
@@ -317,6 +326,104 @@ export const SettingsView: React.FC = () => {
               unlockedInternalCount >= 2 ? 'lg:grid-cols-2' : 'lg:grid-cols-1'
             }`}
           >
+            {isLuffyUnlocked && (
+              <div
+                data-testid="settings-voice-card-luffy"
+                onClick={() =>
+                  handleChooseVoice(
+                    'luffy',
+                    'Nước đi thiên tài! Bạn táo bạo thí Xe ở f2 để mở toang thế tấn công quyết định vào Vua đối phương.',
+                    'celebrate',
+                  )
+                }
+                className={`group relative cursor-pointer overflow-hidden rounded-2xl border-2 p-4 sm:p-5 transition-all ${
+                  voiceGender === 'luffy'
+                    ? 'border-[#F59E0B] bg-gradient-to-br from-[#332213] via-[#241A13] to-[#171310] shadow-[0_0_28px_rgba(245,158,11,0.24)]'
+                    : 'border-[#36332F] bg-[#1E1C1A] hover:border-[#7C5321] hover:bg-[#262019]'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-5">
+                  <div className="relative flex h-44 w-36 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-b from-[#5A3412]/70 to-[#161310]/90 p-2 ring-1 ring-white/10">
+                    <img
+                      src={getProtectedCoachAssetUrl('luffy.png', voiceGrants.luffy)}
+                      alt="Thuyền Trưởng Luffy Voice"
+                      className={`h-full w-full rounded-xl object-cover select-none drop-shadow-[0_8px_16px_rgba(0,0,0,0.75)] transition-transform duration-300 ${
+                        voiceGender === 'luffy' && isSpeaking
+                          ? 'scale-105'
+                          : 'group-hover:scale-[1.03]'
+                      }`}
+                    />
+                    {voiceGender === 'luffy' && isSpeaking && (
+                      <div className="absolute bottom-2 right-2 flex h-5 items-end gap-[2px] rounded-md border border-[#F59E0B]/75 bg-[#171310]/90 px-1.5 py-1 shadow">
+                        <span className="h-2 w-[2.5px] animate-bounce rounded-full bg-[#F59E0B] [animation-duration:500ms]" />
+                        <span className="h-3 w-[2.5px] animate-bounce rounded-full bg-[#FDE68A] [animation-delay:110ms] [animation-duration:440ms]" />
+                        <span className="h-2.5 w-[2.5px] animate-bounce rounded-full bg-[#F59E0B] [animation-delay:210ms] [animation-duration:560ms]" />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex-1 space-y-2.5 text-center sm:text-left">
+                    <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#F59E0B]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#FDE68A] ring-1 ring-[#F59E0B]/40">
+                        <GameIcon name="trophy-cup" className="h-3 w-3" />
+                        Chiến lợi phẩm Đấu Boss • 24/7
+                      </span>
+                      {voiceGender === 'luffy' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#81B64C]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#A7DC74]">
+                          <CheckCircle2 className="h-3 w-3" />
+                          Đang chọn
+                        </span>
+                      )}
+                    </div>
+
+                    <h3 className="text-lg font-black text-white">Thuyền Trưởng Luffy</h3>
+                    <p className="text-xs leading-relaxed text-[#B9B6B0]">
+                      Giọng gia sư nhiệt huyết, máu lửa kèm điệu cười Shishishi đặc trưng của Băng
+                      Mũ Rơm — thu phục khi đánh bại Boss Luffy Tiến Hóa.
+                    </p>
+
+                    <div className="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleChooseVoice(
+                            'luffy',
+                            'Nước đi thiên tài! Bạn táo bạo thí Xe ở f2 để mở toang thế tấn công quyết định vào Vua đối phương.',
+                            'celebrate',
+                          );
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+                          voiceGender === 'luffy'
+                            ? 'bg-[#F59E0B] text-[#14110E] shadow hover:bg-[#FBBF24]'
+                            : 'bg-[#312E2A] text-white hover:bg-[#3E3A35]'
+                        }`}
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        {voiceGender === 'luffy' ? 'Nghe thử giọng Luffy' : 'Chọn & Nghe thử'}
+                      </button>
+
+                      {voiceGender === 'luffy' && (
+                        <button
+                          type="button"
+                          data-testid="settings-default-voice-from-luffy-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectGender('female');
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#3D3A35] bg-[#1C1A17] px-3 py-2 text-xs font-bold text-[#CFCBC4] transition hover:border-[#81B64C]/60 hover:text-white"
+                          title="Chuyển về giọng mặc định Cô Hoài My (gói giọng đã mở khóa vẫn được giữ nguyên)"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5 text-[#9FD367]" />
+                          Dùng giọng mặc định
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {isRemUnlocked && (
               <div
                 data-testid="settings-voice-card-rem"
@@ -804,7 +911,8 @@ export const SettingsView: React.FC = () => {
         {(!isMahiruUnlocked ||
           !isDopamineUnlocked ||
           !isAatroxUnlocked ||
-          !isRemUnlocked) && (
+          !isRemUnlocked ||
+          !isLuffyUnlocked) && (
           <form
             onSubmit={handleSubmitInviteCode}
             className="rounded-xl border border-[#32302C] bg-[#1B1A18] p-3.5"

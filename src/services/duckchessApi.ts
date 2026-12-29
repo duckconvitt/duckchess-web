@@ -4,6 +4,7 @@ import type {
   EloSkillScores,
   FriendshipOverview,
   FriendUserSummary,
+  LuffyBossRaidStatus,
   MatchGameMode,
   MatchHistoryRecord,
   MatchOutcome,
@@ -664,4 +665,73 @@ export async function apiRespondFriendRequest(
     body: JSON.stringify({ targetUserId, action }),
   });
   return { messageVi: data.messageVi, overview: data.overview };
+}
+
+export async function apiFetchLuffyBossStatus(): Promise<LuffyBossRaidStatus | null> {
+  try {
+    const data = await apiFetch<{ ok: true; status: LuffyBossRaidStatus }>('/api/db/boss/luffy');
+    return data.status;
+  } catch {
+    return null;
+  }
+}
+
+export async function apiStartLuffyBossChallenge(): Promise<{
+  attemptId: string;
+  difficultyTier: 1 | 2 | 3;
+  gearElos: { 1: number; 3: number; 4: number; 5: number };
+  status: LuffyBossRaidStatus;
+}> {
+  const activeProfile = readCurrentLocalUserProfile();
+  if (!hasActiveSessionAuth() && activeProfile && activeProfile.provider !== 'password') {
+    await apiSyncLocalAccountSession(activeProfile);
+  }
+  const data = await apiFetch<{
+    ok: true;
+    attemptId: string;
+    difficultyTier: 1 | 2 | 3;
+    gearElos: { 1: number; 3: number; 4: number; 5: number };
+    status: LuffyBossRaidStatus;
+  }>('/api/db/boss/luffy/start', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  return {
+    attemptId: data.attemptId,
+    difficultyTier: data.difficultyTier,
+    gearElos: data.gearElos,
+    status: data.status,
+  };
+}
+
+export async function apiCompleteLuffyBossChallenge(params: {
+  attemptId: string;
+  outcome: 'win' | 'loss' | 'draw' | 'timeout' | 'resign';
+  pgn: string;
+  playerColor: 'w' | 'b';
+}): Promise<{
+  outcome: string;
+  voiceUnlocked: boolean;
+  voiceNewlyUnlocked: boolean;
+  earnedFullPowerBadge: boolean;
+  verifiedPlies: number;
+  pityIncremented: boolean;
+  status: LuffyBossRaidStatus;
+  messageVi: string;
+}> {
+  const data = await apiFetch<{
+    ok: true;
+    outcome: string;
+    voiceUnlocked: boolean;
+    voiceNewlyUnlocked: boolean;
+    earnedFullPowerBadge: boolean;
+    verifiedPlies: number;
+    pityIncremented: boolean;
+    status: LuffyBossRaidStatus;
+    messageVi: string;
+  }>('/api/db/boss/luffy/complete', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+  return data;
 }

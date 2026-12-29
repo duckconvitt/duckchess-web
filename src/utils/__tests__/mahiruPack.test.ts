@@ -262,12 +262,18 @@ describe('Protected Mahiru Pack Security & Dynamic Phrase Composer', () => {
       expect(detectInviteCodeVoiceId(remCode)).toBe('rem');
       const rRemA = db.redeemVoiceInviteCode(userA.id, remHash, 'rem');
       expect(rRemA.status).toBe('redeemed');
+
+      const luffyCode = 'duckchess-luffy-ffff000011112222';
+      const luffyHash = await mkHash('duckchess-luffy-internal-v1:', luffyCode);
+      expect(detectInviteCodeVoiceId(luffyCode)).toBe('luffy');
+      const rLuffyA = db.redeemVoiceInviteCode(userA.id, luffyHash, 'luffy');
+      expect(rLuffyA.status).toBe('redeemed');
       expect(
         db
           .getVoiceUnlocksForUser(userA.id)
           .map((u: { voiceId: string }) => u.voiceId)
           .sort(),
-      ).toEqual(['aatrox', 'dopamine', 'mahiru', 'rem']);
+      ).toEqual(['aatrox', 'dopamine', 'luffy', 'mahiru', 'rem']);
     } finally {
       db.close();
     }

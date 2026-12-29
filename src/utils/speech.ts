@@ -27,6 +27,7 @@ interface LivePreferences {
     dopamine: string | null;
     aatrox: string | null;
     rem: string | null;
+    luffy: string | null;
   };
 }
 
@@ -77,8 +78,32 @@ const livePrefs: LivePreferences = {
     dopamine: null,
     aatrox: null,
     rem: null,
+    luffy: null,
   },
 };
+
+let lastLuffyCoachLaughMs = 0;
+
+function shouldPrependLuffyCoachLaugh(
+  cleanText: string,
+  mood?: SpeakOptions['mood'],
+): boolean {
+  if (mood === 'warning') return false;
+  if (/sai lầm|đáng tiếc|nguy hiểm|chưa phải|bỏ lỡ|coi chừng|cẩn thận/iu.test(cleanText)) {
+    return false;
+  }
+  const isJoyfulMoment =
+    mood === 'celebrate' ||
+    /^(?:nước đi thiên tài|tuyệt đỉnh|xuất sắc|quá xuất sắc|chúc mừng|tuyệt vời)/iu.test(cleanText);
+  if (!isJoyfulMoment) return false;
+  const now = Date.now();
+  if (now - lastLuffyCoachLaughMs < 38_000) return false;
+  if (Math.random() < 0.34) {
+    lastLuffyCoachLaughMs = now;
+    return true;
+  }
+  return false;
+}
 
 export type ProtectedCoachAssetFile =
   | 'mahiru.png'
@@ -88,7 +113,9 @@ export type ProtectedCoachAssetFile =
   | 'aatrox.png'
   | 'aatrox-avatar.png'
   | 'rem.png'
-  | 'rem-avatar.png';
+  | 'rem-avatar.png'
+  | 'luffy.png'
+  | 'luffy-avatar.png';
 
 /**
  * Protected coach portrait endpoint — authenticated strictly via Same-Origin HttpOnly session
@@ -366,7 +393,13 @@ function buildTtsUrl(
 }
 
 function isCustomPackVoice(gender: VoiceGender): boolean {
-  return gender === 'mahiru' || gender === 'dopamine' || gender === 'aatrox' || gender === 'rem';
+  return (
+    gender === 'mahiru' ||
+    gender === 'dopamine' ||
+    gender === 'aatrox' ||
+    gender === 'rem' ||
+    gender === 'luffy'
+  );
 }
 
 function selectVietnameseBrowserVoice(gender: VoiceGender): SpeechSynthesisVoice | null {
@@ -502,7 +535,9 @@ export const stopSpeaking = stopSpeech;
 export function syncSpeechPreferences(
   prefs: Partial<Pick<SpeakOptions, 'gender' | 'rate' | 'volume' | 'muted'>> & {
     internalVoiceCode?: string | null;
-    voiceGrants?: Partial<Record<'mahiru' | 'dopamine' | 'aatrox' | 'rem', string | null>>;
+    voiceGrants?: Partial<
+      Record<'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy', string | null>
+    >;
   },
 ): void {
   if (prefs.internalVoiceCode !== undefined) {
@@ -521,6 +556,9 @@ export function syncSpeechPreferences(
     if (prefs.voiceGrants.rem !== undefined) {
       livePrefs.voiceGrants.rem = prefs.voiceGrants.rem;
     }
+    if (prefs.voiceGrants.luffy !== undefined) {
+      livePrefs.voiceGrants.luffy = prefs.voiceGrants.luffy;
+    }
   }
   if (
     prefs.gender === 'male' ||
@@ -528,7 +566,8 @@ export function syncSpeechPreferences(
     prefs.gender === 'mahiru' ||
     prefs.gender === 'dopamine' ||
     prefs.gender === 'aatrox' ||
-    prefs.gender === 'rem'
+    prefs.gender === 'rem' ||
+    prefs.gender === 'luffy'
   ) {
     livePrefs.gender = prefs.gender;
   }
@@ -687,10 +726,15 @@ export function speakVietnamese(
     return;
   }
 
-  // Deliver a single seamless MP3 stream per utterance for 100% iOS Safari & Android Chrome compatibility
-  const chunks = [clean];
-  const firstUrl = buildTtsUrl(chunks[0], gender, false, opts.mood);
-  prefetchedUrls.add(firstUrl);
+  // Deliver a single seamless MP3 stream per utterance (with optional Luffy "Shishishishi!" stinger on joyful lines)
+  const withLuffyStinger =
+    gender === 'luffy' && shouldPrependLuffyCoachLaugh(clean, opts.mood);
+  const directStreamUrls = withLuffyStinger
+    ? ['/assets/bosses/luffy/sfx/laugh_shishishi.mp3', buildTtsUrl(clean, gender, false, opts.mood)]
+    : [buildTtsUrl(clean, gender, false, opts.mood)];
+  const chunks = directStreamUrls;
+  const firstUrl = directStreamUrls[0];
+  prefetchedUrls.add(directStreamUrls[directStreamUrls.length - 1]);
 
   const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const createdBlobUrls: string[] = [];
@@ -698,7 +742,7 @@ export function speakVietnamese(
 
   if (chunks.length > 1 && typeof fetch === 'function' && typeof URL.createObjectURL === 'function') {
     for (let i = 1; i < chunks.length; i += 1) {
-      const chunkUrl = buildTtsUrl(chunks[i], gender, false, opts.mood);
+      const chunkUrl = chunks[i];
       prefetchedUrls.add(chunkUrl);
       const p = fetch(
         chunkUrl,
@@ -796,7 +840,7 @@ export function speakVietnamese(
       }
       chunkIdx = nextIndex;
       const preloadPromise = preloadedNextUrls[nextIndex - 1];
-      const fallbackDirectUrl = buildTtsUrl(chunks[nextIndex], gender, false, opts.mood);
+      const fallbackDirectUrl = chunks[nextIndex];
 
       if (preloadPromise) {
         void preloadPromise.then((resolvedUrl) => {
@@ -871,7 +915,7 @@ export function speakVietnamese(
               return;
             }
             // Rebuild URL with livePrefs.gender so an F5 autoplay resume always uses the user's unlocked voice!
-            const resumeUrl = buildTtsUrl(chunks[0], livePrefs.gender, false, opts.mood);
+            const resumeUrl = buildTtsUrl(clean, livePrefs.gender, false, opts.mood);
             applyAudioPlaybackSettings(
               audio,
               resumeUrl,

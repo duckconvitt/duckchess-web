@@ -120,6 +120,7 @@ function buildVoiceSecretsMap(env) {
     dopamine: env?.DOPAMINE_CODE_HASHES || '',
     aatrox: env?.AATROX_CODE_HASHES || '',
     rem: env?.REM_CODE_HASHES || '',
+    luffy: env?.LUFFY_CODE_HASHES || '',
   };
 }
 
@@ -473,6 +474,41 @@ async function handleD1ApiRequest(request, env, url, clientIp) {
       return jsonResponse({ ok: true, messageVi: result.messageVi, overview: result.overview });
     }
 
+    // 13. Boss Luffy Raid Mode — Server-Authoritative 10m Cooldown, Pity Scaling & Voice Reward
+    if (method === 'GET' && pathname === '/api/db/boss/luffy') {
+      enforceMemoryRateLimit(`db_read:${clientIp}`, 60, 60_000);
+      const token = extractSessionToken(request);
+      const sessionUser = token ? await db.getUserBySessionToken(token) : null;
+      const status = await db.getLuffyBossStatus(sessionUser?.id ?? '');
+      return jsonResponse({ ok: true, status });
+    }
+
+    if (method === 'POST' && pathname === '/api/db/boss/luffy/start') {
+      enforceMemoryRateLimit(`boss_raid_start:${clientIp}`, 12, 60_000);
+      const { user: authUser } = await requireAuthenticatedUser(request, db);
+      enforceMemoryRateLimit(`boss_raid_start_u:${authUser.id}`, 8, 60_000);
+      const started = await db.startLuffyBossChallenge(authUser.id);
+      return jsonResponse({ ok: true, ...started });
+    }
+
+    if (method === 'POST' && pathname === '/api/db/boss/luffy/complete') {
+      enforceMemoryRateLimit(`boss_raid_done:${clientIp}`, 15, 60_000);
+      const { user: authUser } = await requireAuthenticatedUser(request, db);
+      enforceMemoryRateLimit(`boss_raid_done_u:${authUser.id}`, 10, 60_000);
+      const body = await readRequestJson(request, 32_768);
+      const outcome = await db.completeLuffyBossChallenge(authUser.id, body || {});
+      const grantSecret = resolveVoiceGrantSecret(env);
+      let grant = null;
+      const setCookies = [];
+      if (outcome.voiceUnlocked && grantSecret) {
+        grant = await issueInternalVoiceGrant('luffy', authUser.id, grantSecret);
+        setCookies.push(
+          buildVoiceGrantSetCookieHeader('luffy', grant, isSecure, VOICE_GRANT_DEFAULT_TTL_SEC),
+        );
+      }
+      return jsonResponse({ ok: true, ...outcome, ...(grant ? { grant } : {}) }, 200, {}, setCookies);
+    }
+
     return jsonResponse(
       { ok: false, error: `Không tìm thấy API endpoint: ${method} ${pathname}` },
       404,
@@ -822,6 +858,7 @@ export default {
         dopamineReady: true,
         aatroxReady: true,
         remReady: true,
+        luffyReady: true,
         device: 'Cloudflare Global Edge (24/7 Mobile & Web)',
         modelName: 'F5-TTS Vietnamese Pack',
         referenceClips: 4,

@@ -2,6 +2,7 @@ import {
   assertCsrfSafeMutation,
   buildClearAllVoiceGrantCookies,
   buildSessionSetCookieHeader,
+  buildVoiceGrantSetCookieHeader,
   enforceMemoryRateLimit,
   extractClientIp,
   extractSessionTokenFromHeaders,
@@ -9,6 +10,10 @@ import {
   SECURITY_HEADERS,
   toSafePublicErrorMessage,
 } from '../cloudflare/securityGuard.mjs';
+import {
+  issueInternalVoiceGrant,
+  VOICE_GRANT_DEFAULT_TTL_SEC,
+} from '../cloudflare/mahiruPack.mjs';
 import { getDefaultDatabase } from './duckchessDb.mjs';
 
 const DEFAULT_MAX_BODY_BYTES = 49_152; // 48 KB strict JSON cap
@@ -336,6 +341,44 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
       return;
     }
 
+    // 13. Boss Luffy Raid Mode
+    if (method === 'GET' && pathname === '/api/db/boss/luffy') {
+      enforceMemoryRateLimit(`node_db_read:${clientIp}`, 60, 60_000);
+      const token = extractSessionToken(req);
+      const sessionUser = token ? db.getUserBySessionToken(token) : null;
+      const status = db.getLuffyBossStatus(sessionUser?.id ?? '');
+      sendJson(res, 200, { ok: true, status });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/db/boss/luffy/start') {
+      enforceMemoryRateLimit(`node_boss_start_ip:${clientIp}`, 12, 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      enforceMemoryRateLimit(`node_boss_start:${authUser.id}`, 8, 60_000);
+      const started = db.startLuffyBossChallenge(authUser.id);
+      sendJson(res, 200, { ok: true, ...started });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/db/boss/luffy/complete') {
+      enforceMemoryRateLimit(`node_boss_done_ip:${clientIp}`, 15, 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      enforceMemoryRateLimit(`node_boss_done:${authUser.id}`, 10, 60_000);
+      const body = await readJsonBody(req, 32_768);
+      const outcome = db.completeLuffyBossChallenge(authUser.id, body || {});
+      const grantSecret = process.env.VOICE_GRANT_HMAC_SECRET?.trim() || '';
+      let grant = null;
+      const setCookies = [];
+      if (outcome.voiceUnlocked && grantSecret) {
+        grant = await issueInternalVoiceGrant('luffy', authUser.id, grantSecret);
+        setCookies.push(
+          buildVoiceGrantSetCookieHeader('luffy', grant, isSecure, VOICE_GRANT_DEFAULT_TTL_SEC),
+        );
+      }
+      sendJson(res, 200, { ok: true, ...outcome, ...(grant ? { grant } : {}) }, {}, setCookies);
+      return;
+    }
+
     // 12. POST /api/db/friends/respond
     if (method === 'POST' && pathname === '/api/db/friends/respond') {
       enforceMemoryRateLimit(`node_fwrite_ip:${clientIp}`, 20, 60_000);
@@ -348,6 +391,44 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
         body?.action ?? '',
       );
       sendJson(res, 200, { ok: true, messageVi: result.messageVi, overview: result.overview });
+      return;
+    }
+
+    // 13. Boss Luffy Raid Mode
+    if (method === 'GET' && pathname === '/api/db/boss/luffy') {
+      enforceMemoryRateLimit(`node_db_read:${clientIp}`, 60, 60_000);
+      const token = extractSessionToken(req);
+      const sessionUser = token ? db.getUserBySessionToken(token) : null;
+      const status = db.getLuffyBossStatus(sessionUser?.id ?? '');
+      sendJson(res, 200, { ok: true, status });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/db/boss/luffy/start') {
+      enforceMemoryRateLimit(`node_boss_start_ip:${clientIp}`, 12, 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      enforceMemoryRateLimit(`node_boss_start:${authUser.id}`, 8, 60_000);
+      const started = db.startLuffyBossChallenge(authUser.id);
+      sendJson(res, 200, { ok: true, ...started });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/db/boss/luffy/complete') {
+      enforceMemoryRateLimit(`node_boss_done_ip:${clientIp}`, 15, 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      enforceMemoryRateLimit(`node_boss_done:${authUser.id}`, 10, 60_000);
+      const body = await readJsonBody(req, 32_768);
+      const outcome = db.completeLuffyBossChallenge(authUser.id, body || {});
+      const grantSecret = process.env.VOICE_GRANT_HMAC_SECRET?.trim() || '';
+      let grant = null;
+      const setCookies = [];
+      if (outcome.voiceUnlocked && grantSecret) {
+        grant = await issueInternalVoiceGrant('luffy', authUser.id, grantSecret);
+        setCookies.push(
+          buildVoiceGrantSetCookieHeader('luffy', grant, isSecure, VOICE_GRANT_DEFAULT_TTL_SEC),
+        );
+      }
+      sendJson(res, 200, { ok: true, ...outcome, ...(grant ? { grant } : {}) }, {}, setCookies);
       return;
     }
 

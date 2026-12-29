@@ -15,10 +15,12 @@ public/_mahiru_pack/
 public/_dopamine_pack/
 public/_aatrox_pack/
 public/_rem_pack/
+public/_luffy_pack/
 public/assets/coaches/mahiru*
 public/assets/coaches/dopamine*
 public/assets/coaches/aatrox*
 public/assets/coaches/rem*
+public/assets/coaches/luffy*
 backend/voices/
 tsconfig.tsbuildinfo
 *.log

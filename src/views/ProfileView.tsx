@@ -5,11 +5,20 @@ import {
 } from 'lucide-react';
 import { GameIcon, SideColorChip, VietnamFlagBadge } from '@/components/GameIcon';
 import {
-  apiFetchFriendsOverview, apiFetchMatchHistory, apiRespondFriendRequest,
-  apiSearchUsersForFriend, apiSendFriendRequest,
+  apiFetchFriendsOverview,
+  apiFetchLuffyBossStatus,
+  apiFetchMatchHistory,
+  apiRespondFriendRequest,
+  apiSearchUsersForFriend,
+  apiSendFriendRequest,
 } from '@/services/duckchessApi';
 import { getTierByElo } from '@/shared/constants';
-import type { FriendshipOverview, FriendUserSummary, MatchHistoryRecord } from '@/shared/types';
+import type {
+  FriendshipOverview,
+  FriendUserSummary,
+  LuffyBossRaidStatus,
+  MatchHistoryRecord,
+} from '@/shared/types';
 import { useApp } from '@/state/AppContext';
 
 export interface ProfileViewProps {
@@ -58,6 +67,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) =>
   const [overview, setOverview] = useState<FriendshipOverview>({ friends: [], incoming: [], outgoing: [] });
   const [friendsLoading, setFriendsLoading] = useState(true);
   const [friendQuery, setFriendQuery] = useState('');
+  const [luffyRaidStats, setLuffyRaidStats] = useState<LuffyBossRaidStatus | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void apiFetchLuffyBossStatus().then((st) => {
+      if (!cancelled && st) setLuffyRaidStats(st);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, matchHistoryVersion]);
   const [searchResults, setSearchResults] = useState<FriendUserSummary[]>([]);
   const [searching, setSearching] = useState(false);
   const [friendBusy, setFriendBusy] = useState(false);
@@ -548,6 +568,38 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onReviewMatchPgn }) =>
                 </div>
               </div>
             </div>
+
+            {/* Boss Luffy Raid Achievement Banner */}
+            {luffyRaidStats && (luffyRaidStats.totalAttempts > 0 || luffyRaidStats.voiceUnlocked) && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F59E0B]/40 bg-gradient-to-r from-[#2A1E13] via-[#221C17] to-[#1D1B18] p-3.5">
+                <div className="flex items-center gap-3">
+                  <img
+                    src={
+                      luffyRaidStats.winsCount > 0
+                        ? '/assets/bosses/luffy/gear5-avatar.jpg'
+                        : '/assets/bosses/luffy/gear1-avatar.jpg'
+                    }
+                    alt="Boss Luffy"
+                    className="h-11 w-11 rounded-xl border border-[#F59E0B]/70 object-cover shadow"
+                  />
+                  <div>
+                    <div className="flex items-center gap-1.5 text-xs font-black text-white">
+                      <span>Khiêu Chiến Boss Tiến Hóa · Luffy</span>
+                      {luffyRaidStats.fullPowerWin && (
+                        <span className="rounded-full bg-[#F59E0B]/20 px-2 py-0.5 text-[10px] font-extrabold text-[#FDE68A] ring-1 ring-[#F59E0B]/50">
+                          Tứ Hoàng · 100% Sức Mạnh
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#CFCBC4]">
+                      Đã thắng <strong className="text-[#9FD367]">{luffyRaidStats.winsCount}</strong> /{' '}
+                      {luffyRaidStats.totalAttempts} lượt khiêu chiến
+                      {luffyRaidStats.voiceUnlocked ? ' • Đã mở khóa Giọng Gia Sư Luffy 24/7' : ''}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="overflow-hidden rounded-xl border border-[#3B3936] bg-[#262421]">
               <div className="flex items-center justify-between border-b border-[#3B3936] px-5 py-3.5">

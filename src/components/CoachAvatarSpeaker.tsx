@@ -166,6 +166,41 @@ const RemCoachPortrait: React.FC<{
   );
 };
 
+const LuffyCoachPortrait: React.FC<{
+  mood: NonNullable<CoachAvatarSpeakerProps['mood']>;
+  isSpeaking?: boolean;
+  accessCode: string | null;
+}> = ({ mood, isSpeaking = false, accessCode }) => {
+  const bgGradient =
+    mood === 'warning'
+      ? 'from-[#4F1D1A] via-[#2F1614] to-[#1A100F]'
+      : mood === 'celebrate'
+        ? 'from-[#5A3412] via-[#342112] to-[#1A130E]'
+        : mood === 'thinking'
+          ? 'from-[#3B2618] via-[#241A13] to-[#161210]'
+          : 'from-[#4B2B14] via-[#2D1D13] to-[#18120E]';
+
+  return (
+    <div
+      className={`relative h-full w-full bg-gradient-to-b ${bgGradient} flex items-center justify-center overflow-hidden`}
+    >
+      {mood === 'celebrate' && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute right-1.5 top-1 h-1.5 w-1.5 rounded-full bg-[#F59E0B] shadow-[0_0_6px_#F59E0B]"
+        />
+      )}
+      <img
+        src={getProtectedCoachAssetUrl('luffy-avatar.png', accessCode)}
+        alt="Thuyền Trưởng Luffy Coach"
+        className={`h-full w-full object-cover select-none transition-transform duration-200 ${
+          isSpeaking ? 'scale-[1.06]' : 'scale-100'
+        }`}
+      />
+    </div>
+  );
+};
+
 const FemaleCoachPortrait: React.FC<{ mood: NonNullable<CoachAvatarSpeakerProps['mood']> }> = ({
   mood,
 }) => {
@@ -337,6 +372,7 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
     isDopamineUnlocked,
     isAatroxUnlocked,
     isRemUnlocked,
+    isLuffyUnlocked,
     setVoiceVolume,
     toggleVoiceMute,
     setVoiceGender,
@@ -427,7 +463,8 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
       nextGender === 'mahiru' ||
       nextGender === 'dopamine' ||
       nextGender === 'aatrox' ||
-      nextGender === 'rem';
+      nextGender === 'rem' ||
+      nextGender === 'luffy';
     const recommendedRate =
       isCustom && voiceRate > 1.05
         ? 1.0
@@ -493,7 +530,13 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
         }`}
       >
         <div className="h-full w-full overflow-hidden rounded-[10px]">
-          {voiceGender === 'rem' ? (
+          {voiceGender === 'luffy' ? (
+            <LuffyCoachPortrait
+              mood={mood}
+              isSpeaking={showSpeakingPulse}
+              accessCode={voiceGrants.luffy}
+            />
+          ) : voiceGender === 'rem' ? (
             <RemCoachPortrait
               mood={mood}
               isSpeaking={showSpeakingPulse}
@@ -546,8 +589,10 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
               effectivelyMuted
                 ? 'Đang tắt tiếng (bấm để bật, rê chuột để chỉnh âm lượng & giọng)'
                 : `Âm lượng ${effectivePct}% • Giọng ${
-                    voiceGender === 'rem'
-                      ? 'Hầu Gái Rem'
+                    voiceGender === 'luffy'
+                      ? 'Thuyền Trưởng Luffy'
+                      : voiceGender === 'rem'
+                        ? 'Hầu Gái Rem'
                       : voiceGender === 'aatrox'
                         ? 'Quỷ Kiếm Aatrox'
                         : voiceGender === 'dopamine'
@@ -637,6 +682,23 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
 
         {/* 3. Segmented Voice Toggle (Custom voices only shown after Internal Code unlock!) */}
         <div className="flex items-center rounded-lg bg-[#2C2A27] p-0.5 text-[10.5px] font-extrabold">
+          {isLuffyUnlocked && (
+            <button
+              type="button"
+              data-testid="voice-gender-luffy"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleSelectGender('luffy');
+              }}
+              className={`rounded-md px-1.5 py-0.5 transition ${
+                voiceGender === 'luffy'
+                  ? 'bg-[#F59E0B] text-[#14110E] shadow-sm'
+                  : 'text-[#B5B3AE] hover:text-white'
+              }`}
+            >
+              Luffy
+            </button>
+          )}
           {isRemUnlocked && (
             <button
               type="button"

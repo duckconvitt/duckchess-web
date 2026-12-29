@@ -51,6 +51,15 @@ export const INTERNAL_VOICE_PACKS = {
     secretEnvKey: 'REM_CODE_HASHES',
     assets: ['rem.png', 'rem-avatar.png'],
   },
+  luffy: {
+    id: 'luffy',
+    packDirName: '_luffy_pack',
+    salt: 'duckchess-luffy-internal-v1:',
+    codeRe: /^duckchess-luffy-[a-z0-9]{16}$/,
+    grantPrefix: 'duckchess-luffy-grant-v3:',
+    secretEnvKey: 'LUFFY_CODE_HASHES',
+    assets: ['luffy.png', 'luffy-avatar.png'],
+  },
 };
 
 const ASSET_TO_VOICE_ID = {
@@ -62,6 +71,8 @@ const ASSET_TO_VOICE_ID = {
   'aatrox-avatar.png': 'aatrox',
   'rem.png': 'rem',
   'rem-avatar.png': 'rem',
+  'luffy.png': 'luffy',
+  'luffy-avatar.png': 'luffy',
 };
 
 const SPOKEN_FILE_TO_LETTER = {
@@ -105,7 +116,13 @@ const ELO_EXPLANATION_PREFIXES = [
 ];
 
 export function isInternalVoiceId(v) {
-  return v === 'mahiru' || v === 'dopamine' || v === 'aatrox' || v === 'rem';
+  return (
+    v === 'mahiru' ||
+    v === 'dopamine' ||
+    v === 'aatrox' ||
+    v === 'rem' ||
+    v === 'luffy'
+  );
 }
 
 export function resolveVoiceIdForAssetFile(fileName) {
@@ -152,6 +169,7 @@ export function detectInviteCodeVoiceId(rawCode) {
   if (INTERNAL_VOICE_PACKS.dopamine.codeRe.test(normalized)) return 'dopamine';
   if (INTERNAL_VOICE_PACKS.aatrox.codeRe.test(normalized)) return 'aatrox';
   if (INTERNAL_VOICE_PACKS.rem.codeRe.test(normalized)) return 'rem';
+  if (INTERNAL_VOICE_PACKS.luffy.codeRe.test(normalized)) return 'luffy';
   return null;
 }
 

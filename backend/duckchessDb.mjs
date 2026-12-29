@@ -12,6 +12,16 @@ import {
   sanitizePlainText,
   SESSION_MAX_AGE_MS,
 } from '../cloudflare/securityGuard.mjs';
+import {
+  buildLuffyBossStatusPayload,
+  computeLuffyRaidTier,
+  formatLuffyCooldownVi,
+  LUFFY_BOSS_ATTEMPT_TTL_MS,
+  LUFFY_BOSS_COOLDOWN_MS,
+  LUFFY_BOSS_PITY_MIN_PLIES,
+  LUFFY_TIER_ELOS,
+  verifyLuffyBossMatchPgn,
+} from '../cloudflare/luffyBossValidator.mjs';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
 
@@ -121,6 +131,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     CREATE TABLE IF NOT EXISTS friendships (id INTEGER PRIMARY KEY AUTOINCREMENT, requester_id TEXT NOT NULL, addressee_id TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(requester_id, addressee_id), FOREIGN KEY (requester_id) REFERENCES users(id) ON DELETE CASCADE, FOREIGN KEY (addressee_id) REFERENCES users(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS voice_code_redemptions (code_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE, redeemed_at TEXT NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS voice_pack_redemptions (code_hash TEXT PRIMARY KEY, voice_id TEXT NOT NULL, user_id TEXT NOT NULL, redeemed_at TEXT NOT NULL, UNIQUE(user_id, voice_id), FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE);
+    CREATE TABLE IF NOT EXISTS boss_raid_progress (user_id TEXT NOT NULL, boss_id TEXT NOT NULL DEFAULT 'luffy', valid_fail_count INTEGER NOT NULL DEFAULT 0, total_attempts INTEGER NOT NULL DEFAULT 0, wins_count INTEGER NOT NULL DEFAULT 0, full_power_win INTEGER NOT NULL DEFAULT 0, best_win_ply INTEGER, active_attempt_id TEXT, active_tier INTEGER NOT NULL DEFAULT 1, active_started_at TEXT, cooldown_until TEXT, first_won_at TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, boss_id));
     CREATE INDEX IF NOT EXISTS idx_matches_user_played ON matches(user_id, played_at DESC);
     CREATE INDEX IF NOT EXISTS idx_friendships_req ON friendships(requester_id);
     CREATE INDEX IF NOT EXISTS idx_friendships_addr ON friendships(addressee_id);
@@ -687,21 +698,25 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     const uid = String(userId || '').trim();
     const hash = String(codeHash || '').trim().toLowerCase();
     const vid =
-      voiceId === 'rem'
-        ? 'rem'
-        : voiceId === 'aatrox'
-          ? 'aatrox'
-          : voiceId === 'dopamine'
-            ? 'dopamine'
-            : 'mahiru';
+      voiceId === 'luffy'
+        ? 'luffy'
+        : voiceId === 'rem'
+          ? 'rem'
+          : voiceId === 'aatrox'
+            ? 'aatrox'
+            : voiceId === 'dopamine'
+              ? 'dopamine'
+              : 'mahiru';
     const voiceLabelVi =
-      vid === 'rem'
-        ? 'Hầu Gái Rem'
-        : vid === 'aatrox'
-          ? 'Quỷ Kiếm Aatrox'
-          : vid === 'dopamine'
-            ? 'Full Thanh Đôpamine'
-            : 'Trợ Lý Mahiru';
+      vid === 'luffy'
+        ? 'Thuyền Trưởng Luffy'
+        : vid === 'rem'
+          ? 'Hầu Gái Rem'
+          : vid === 'aatrox'
+            ? 'Quỷ Kiếm Aatrox'
+            : vid === 'dopamine'
+              ? 'Full Thanh Đôpamine'
+              : 'Trợ Lý Mahiru';
     if (!uid || hash.length !== 64) {
       const err = new Error('Thông tin tài khoản hoặc mã nội bộ không hợp lệ.');
       err.statusCode = 400;
@@ -775,13 +790,15 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
   } = {}) {
     const hash = String(submissionHash || '').trim().toLowerCase();
     const vid =
-      voiceId === 'rem'
-        ? 'rem'
-        : voiceId === 'aatrox'
-          ? 'aatrox'
-          : voiceId === 'dopamine'
-            ? 'dopamine'
-            : 'mahiru';
+      voiceId === 'luffy'
+        ? 'luffy'
+        : voiceId === 'rem'
+          ? 'rem'
+          : voiceId === 'aatrox'
+            ? 'aatrox'
+            : voiceId === 'dopamine'
+              ? 'dopamine'
+              : 'mahiru';
     if (hash.length !== 64) {
       return { granted: false, reason: 'invalid_hash' };
     }
@@ -841,11 +858,175 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     };
   }
 
+  function getLuffyBossStatus(userId, nowMs = Date.now()) {
+    const uid = String(userId || '').trim();
+    if (!uid) return buildLuffyBossStatusPayload(null, false, nowMs);
+    const row = db
+      .prepare('SELECT * FROM boss_raid_progress WHERE user_id = ? AND boss_id = ? LIMIT 1')
+      .get(uid, 'luffy');
+    const unlockInfo = getVoiceUnlockForUser(uid, 'luffy');
+    return buildLuffyBossStatusPayload(row, unlockInfo.unlocked, nowMs);
+  }
+
+  function startLuffyBossChallenge(userId, nowMs = Date.now()) {
+    const uid = String(userId || '').trim();
+    if (!uid) {
+      const err = new Error('Bạn cần đăng nhập để khiêu chiến Boss Luffy.');
+      err.statusCode = 401;
+      throw err;
+    }
+    const row = db
+      .prepare('SELECT * FROM boss_raid_progress WHERE user_id = ? AND boss_id = ? LIMIT 1')
+      .get(uid, 'luffy');
+    if (row?.cooldown_until) {
+      const cdMs = Date.parse(String(row.cooldown_until));
+      if (Number.isFinite(cdMs) && cdMs > nowMs) {
+        const remSec = Math.ceil((cdMs - nowMs) / 1000);
+        const err = new Error(formatLuffyCooldownVi(remSec));
+        err.statusCode = 429;
+        err.retryAfterSec = remSec;
+        throw err;
+      }
+    }
+    const validFailCount = Math.max(0, Number(row?.valid_fail_count || 0));
+    const difficultyTier = computeLuffyRaidTier(validFailCount);
+    const attemptId = `luffy_att_${nowMs}_${crypto.randomBytes(8).toString('hex')}`;
+    const nowIso = new Date(nowMs).toISOString();
+    const cooldownUntilIso = new Date(nowMs + LUFFY_BOSS_COOLDOWN_MS).toISOString();
+
+    db.prepare(
+      `INSERT INTO boss_raid_progress (
+         user_id, boss_id, valid_fail_count, total_attempts, wins_count, full_power_win,
+         best_win_ply, active_attempt_id, active_tier, active_started_at, cooldown_until, updated_at
+       ) VALUES (?, 'luffy', 0, 1, 0, 0, NULL, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, boss_id) DO UPDATE SET
+         total_attempts = boss_raid_progress.total_attempts + 1,
+         active_attempt_id = excluded.active_attempt_id,
+         active_tier = excluded.active_tier,
+         active_started_at = excluded.active_started_at,
+         cooldown_until = excluded.cooldown_until,
+         updated_at = excluded.updated_at`,
+    ).run(uid, attemptId, difficultyTier, nowIso, cooldownUntilIso, nowIso);
+
+    const status = getLuffyBossStatus(uid, nowMs);
+    return {
+      attemptId,
+      difficultyTier,
+      gearElos: { ...LUFFY_TIER_ELOS[difficultyTier] },
+      status,
+    };
+  }
+
+  function completeLuffyBossChallenge(userId, payload = {}, nowMs = Date.now()) {
+    const uid = String(userId || '').trim();
+    const attemptId = String(payload?.attemptId || '').trim();
+    const outcome = String(payload?.outcome || 'loss').trim().toLowerCase();
+    const playerColor = payload?.playerColor === 'b' ? 'b' : 'w';
+    if (!uid || !attemptId) {
+      const err = new Error('Phiên khiêu chiến Boss Luffy không hợp lệ.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const row = db
+      .prepare('SELECT * FROM boss_raid_progress WHERE user_id = ? AND boss_id = ? LIMIT 1')
+      .get(uid, 'luffy');
+    if (!row || !row.active_attempt_id || String(row.active_attempt_id) !== attemptId) {
+      const err = new Error('Lượt khiêu chiến Boss Luffy đã kết thúc hoặc không tồn tại.');
+      err.statusCode = 409;
+      throw err;
+    }
+    if (row.active_started_at) {
+      const startedMs = Date.parse(String(row.active_started_at));
+      if (Number.isFinite(startedMs) && nowMs - startedMs > LUFFY_BOSS_ATTEMPT_TTL_MS) {
+        db.prepare(
+          'UPDATE boss_raid_progress SET active_attempt_id = NULL, updated_at = ? WHERE user_id = ? AND boss_id = ?',
+        ).run(new Date(nowMs).toISOString(), uid, 'luffy');
+        const err = new Error('Lượt khiêu chiến đã quá hạn 25 phút.');
+        err.statusCode = 410;
+        throw err;
+      }
+    }
+    const pgnCheck = verifyLuffyBossMatchPgn({
+      pgn: payload?.pgn || '',
+      playerColor,
+      outcome,
+    });
+    if (!pgnCheck.valid) {
+      const err = new Error(pgnCheck.errorVi || 'Biên bản ván đấu Boss không hợp lệ.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    const activeTier = Math.max(1, Math.min(3, Number(row.active_tier || 1)));
+    if (outcome === 'win') {
+      const existingUnlock = getVoiceUnlockForUser(uid, 'luffy');
+      const rewardCodeHash = `boss_luffy_win_${uid}`.slice(0, 64);
+      db.prepare(
+        'INSERT OR IGNORE INTO voice_pack_redemptions (code_hash, voice_id, user_id, redeemed_at) VALUES (?, ?, ?, ?)',
+      ).run(rewardCodeHash, 'luffy', uid, nowIso);
+      const prevBestPly =
+        row.best_win_ply !== null && row.best_win_ply !== undefined
+          ? Number(row.best_win_ply)
+          : null;
+      const nextBestPly =
+        prevBestPly === null ? pgnCheck.pliesCount : Math.min(prevBestPly, pgnCheck.pliesCount);
+      const nextFullPower = row.full_power_win || activeTier === 1 ? 1 : 0;
+      db.prepare(
+        `UPDATE boss_raid_progress
+         SET wins_count = wins_count + 1,
+             full_power_win = ?,
+             best_win_ply = ?,
+             first_won_at = COALESCE(first_won_at, ?),
+             active_attempt_id = NULL,
+             updated_at = ?
+         WHERE user_id = ? AND boss_id = 'luffy'`,
+      ).run(nextFullPower, nextBestPly, nowIso, nowIso, uid);
+      const status = getLuffyBossStatus(uid, nowMs);
+      return {
+        outcome: 'win',
+        voiceUnlocked: true,
+        voiceNewlyUnlocked: !existingUnlock.unlocked,
+        earnedFullPowerBadge: activeTier === 1 && !row.full_power_win,
+        verifiedPlies: pgnCheck.pliesCount,
+        pityIncremented: false,
+        status,
+        messageVi:
+          activeTier === 1
+            ? 'Chiến tích Tứ Hoàng! Bạn đã đánh gục Boss Luffy 100% Sức Mạnh và thu phục vĩnh viễn Giọng Gia Sư Luffy!'
+            : 'Chúc mừng chiến thắng! Bạn đã đánh bại Boss Luffy và mở khóa vĩnh viễn Giọng Gia Sư Luffy!',
+      };
+    }
+
+    const pityIncremented = pgnCheck.pliesCount >= LUFFY_BOSS_PITY_MIN_PLIES;
+    db.prepare(
+      `UPDATE boss_raid_progress
+       SET valid_fail_count = valid_fail_count + ?,
+           active_attempt_id = NULL,
+           updated_at = ?
+       WHERE user_id = ? AND boss_id = 'luffy'`,
+    ).run(pityIncremented ? 1 : 0, nowIso, uid);
+    const status = getLuffyBossStatus(uid, nowMs);
+    return {
+      outcome,
+      voiceUnlocked: status.voiceUnlocked,
+      voiceNewlyUnlocked: false,
+      earnedFullPowerBadge: false,
+      verifiedPlies: pgnCheck.pliesCount,
+      pityIncremented,
+      status,
+      messageVi: pityIncremented
+        ? 'Trận chiến kịch tính đã làm tiêu hao thể lực của Luffy! Hãy nghỉ ngơi 10 phút rồi quay lại phục thù.'
+        : 'Ván đấu kết thúc dưới 10 nước nên thể lực Luffy vẫn còn nguyên. Hẹn tái đấu sau 10 phút!',
+    };
+  }
+
   return {
     db, close: () => db.close(), registerAccount, loginAccount, oauthOrQuickLogin, changePassword, revokeAllSessions, logoutSession,
     getUserBySessionToken, getUserById, syncLocalUser, updateUserProfile, applyProgressAction, searchUsers, sendFriendRequest,
     respondFriendRequest, getFriendshipOverview, recordMatch, listMatches,
     getVoiceUnlocksForUser, getVoiceUnlockForUser, redeemVoiceInviteCode, grantVoiceFromFormSubmission,
+    getLuffyBossStatus, startLuffyBossChallenge, completeLuffyBossChallenge,
   };
 }
 

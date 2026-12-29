@@ -70,6 +70,7 @@ export function App() {
     isDopamineUnlocked,
     isAatroxUnlocked,
     isRemUnlocked,
+    isLuffyUnlocked,
     reviewRewardToast,
     dismissReviewRewardToast,
     logout,
@@ -297,6 +298,11 @@ export function App() {
                 {isRemUnlocked && voiceGender === 'rem' && (
                   <div className="truncate text-[10px] font-semibold text-[#60A5FA]">
                     Hầu Gái Rem
+                  </div>
+                )}
+                {isLuffyUnlocked && voiceGender === 'luffy' && (
+                  <div className="truncate text-[10px] font-semibold text-[#F59E0B]">
+                    Thuyền Trưởng Luffy
                   </div>
                 )}
               </div>
