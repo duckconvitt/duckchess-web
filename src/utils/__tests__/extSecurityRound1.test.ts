@@ -684,9 +684,9 @@ describe('Round-1 & Round-2 Backend & Infrastructure Security Remediation Suite'
         user: { id: string; username: string; displayName: string; publicCode: string; provider: string };
       };
 
-      // 3B. Pre-ply-4 `previewOnly` cap: 18 hits allowed, 19th blocked
+      // 3B. Pre-ply-4 (`ply < 4`) never burns a daily game & never imposes artificial preview lockouts while < 5 games used
       const baseNow = Date.UTC(2026, 11, 28, 10, 0, 0);
-      for (let i = 1; i <= MAX_DAILY_PREVIEW_HITS; i += 1) {
+      for (let i = 1; i <= 25; i += 1) {
         const pRes = await consumeDailyGameForUser(
           h.mockD1,
           user,
@@ -696,16 +696,8 @@ describe('Round-1 & Round-2 Backend & Infrastructure Security Remediation Suite'
         );
         expect(pRes.allowed).toBe(true);
         expect(pRes.previewOnly).toBe(true);
+        expect(pRes.gamesUsedToday).toBe(0);
       }
-      const blockedPreview = await consumeDailyGameForUser(
-        h.mockD1,
-        user,
-        { gameHash: 'preview_game_overflow_19', site: 'chesscom', ply: 2 },
-        h.env,
-        baseNow + 5000,
-      );
-      expect(blockedPreview.allowed).toBe(false);
-      expect(blockedPreview.code).toBe('PREVIEW_LIMIT_REACHED');
 
       // 3C. Ply regression from `last_ply = 6` back to `ply = 3` (sub-10 early resign & rematch reuse) MUST return 409 STALE_GAME_HASH!
       await consumeDailyGameForUser(

@@ -665,48 +665,7 @@ export async function consumeDailyGameForUser(
       };
     }
 
-    // Ply 0 (unmoved starting board / waiting for White's 1st move or adjusting HUD sliders)
-    // does not count against opening preview quota.
-    if (ply === 0) {
-      return {
-        ok: true,
-        allowed: true,
-        code: 'ALLOWED',
-        previewOnly: true,
-        ...preStatus,
-      };
-    }
-
-    // Deduplicate preview hits per `gameHash` so ply 1 -> 2 -> 3 & slider/opening adjustments
-    // within the same match increment `preview_hits` at most ONCE.
-    const previewRow = await d1
-      .prepare(
-        `INSERT INTO ext_daily_previews (user_id, date_vn, preview_hits, last_game_hash, updated_at_ms)
-         VALUES (?, ?, 1, ?, ?)
-         ON CONFLICT(user_id, date_vn) DO UPDATE SET
-           preview_hits = CASE
-             WHEN ext_daily_previews.last_game_hash = excluded.last_game_hash
-             THEN ext_daily_previews.preview_hits
-             ELSE ext_daily_previews.preview_hits + 1
-           END,
-           last_game_hash = excluded.last_game_hash,
-           updated_at_ms = excluded.updated_at_ms
-         RETURNING preview_hits`,
-      )
-      .bind(user.id, dateVn, gameHash, nowMs)
-      .first();
-
-    const previewHits = Number(previewRow?.preview_hits || 1);
-    if (previewHits > MAX_DAILY_PREVIEW_HITS) {
-      return {
-        ok: true,
-        allowed: false,
-        code: 'PREVIEW_LIMIT_REACHED',
-        error: 'Đã vượt giới hạn xem trước khai cuộc trong ngày.',
-        ...preStatus,
-      };
-    }
-
+    // Only enforce the 5-games/day quota (zero artificial opening-preview lockout & zero D1 write overhead on ply < 4)
     return {
       ok: true,
       allowed: true,
