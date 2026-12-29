@@ -797,7 +797,7 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
 
   const transferType = String(body.transferType || 'in').trim().toLowerCase();
   if (transferType && transferType !== 'in') {
-    return extJsonResponse(request, { ok: true, ignored: true, reason: 'not_incoming_transfer' });
+    return extJsonResponse(request, { ok: true, success: true, ignored: true, reason: 'not_incoming_transfer' });
   }
 
   const normAcct = normalizeBankAccountNumber(body.accountNumber);
@@ -805,6 +805,7 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
   if (normAcct !== normExpected && normSubAcct !== normExpected) {
     return extJsonResponse(request, {
       ok: true,
+      success: true,
       granted: false,
       reason: 'account_mismatch',
     });
@@ -844,6 +845,7 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
   if (existingTx && existingTx.status !== 'unmatched_user') {
     return extJsonResponse(request, {
       ok: true,
+      success: true,
       duplicate: true,
       status: existingTx.status,
       userId: existingTx.user_id,
@@ -886,7 +888,7 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
       )
       .bind(sepayId, amountVnd, combinedContent, referenceCode, gateway, nowMs)
       .run();
-    return extJsonResponse(request, { ok: true, granted: false, reason: 'unmatched_user' });
+    return extJsonResponse(request, { ok: true, success: true, granted: false, reason: 'unmatched_user' });
   }
 
   if (amountVnd < priceVnd) {
@@ -909,7 +911,7 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
       )
       .bind(sepayId, targetUser.id, amountVnd, combinedContent, referenceCode, gateway, nowMs)
       .run();
-    return extJsonResponse(request, { ok: true, granted: false, reason: 'underpaid' });
+    return extJsonResponse(request, { ok: true, success: true, granted: false, reason: 'underpaid' });
   }
 
   const months = Math.max(1, Math.min(12, Math.floor(amountVnd / priceVnd)));
@@ -976,6 +978,7 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
       .first();
     return extJsonResponse(request, {
       ok: true,
+      success: true,
       duplicate: true,
       status: latestTx?.status || 'credited',
       userId: latestTx?.user_id || targetUser.id,
@@ -990,6 +993,7 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
 
   return extJsonResponse(request, {
     ok: true,
+    success: true,
     granted: true,
     userId: targetUser.id,
     publicCode: targetUser.public_code,
