@@ -44,9 +44,9 @@ export const GemBalancePill: React.FC<{
 }> = ({ balance, canCheckInToday, compact = false, onOpenRewards, onOpenDonate }) => {
   return (
     <div
-      data-testid={compact ? 'mobile-gem-balance-pill' : 'sidebar-gem-balance-pill'}
-      className={`inline-flex items-center justify-between rounded-xl border border-[#4B366B] bg-gradient-to-r from-[#261C35] via-[#211B2B] to-[#1D1923] shadow-[0_4px_14px_rgba(0,0,0,0.38)] transition hover:border-[#A855F7]/70 ${
-        compact ? 'px-1.5 py-1 gap-1' : 'w-full px-2.5 py-1.5 gap-2'
+      data-testid={compact ? 'mobile-gem-balance-pill' : 'top-right-gem-balance-pill'}
+      className={`inline-flex items-center rounded-full border border-[#5B3E82]/85 bg-gradient-to-r from-[#241A33]/95 via-[#1E1729]/95 to-[#181420]/95 shadow-[0_6px_18px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-md transition hover:border-[#A855F7]/85 ${
+        compact ? 'px-1.5 py-0.5 gap-1.5' : 'pl-2.5 pr-1.5 py-1 gap-2.5'
       }`}
     >
       <button
@@ -56,9 +56,9 @@ export const GemBalancePill: React.FC<{
         title={
           canCheckInToday
             ? 'Hôm nay chưa điểm danh! Bấm để nhận +1 Gem miễn phí'
-            : 'Xem Điểm danh & Nhiệm vụ nhận Gem'
+            : 'Điểm danh hằng ngày & Thành tựu nhận Gem'
         }
-        className="group relative flex flex-1 min-w-0 items-center gap-2 rounded-lg py-0.5 pr-1 text-left transition hover:brightness-110"
+        className="group relative inline-flex items-center gap-2 rounded-full py-0.5 text-left transition hover:brightness-110"
       >
         <span className="relative shrink-0">
           <GemCrystalIcon className={compact ? 'h-5 w-5' : 'h-6 w-6'} />
@@ -70,24 +70,20 @@ export const GemBalancePill: React.FC<{
           )}
         </span>
 
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span
-            data-testid={compact ? 'mobile-gem-balance-count' : 'gem-balance-count'}
-            className={`font-mono font-black tracking-tight text-white ${
-              compact ? 'text-xs' : 'text-sm'
-            }`}
-          >
-            {balance.toLocaleString('vi-VN')}
+        <span
+          data-testid={compact ? 'mobile-gem-balance-count' : 'gem-balance-count'}
+          className={`min-w-[1.25rem] text-center font-mono font-black tracking-tight text-white ${
+            compact ? 'text-xs' : 'text-[14px]'
+          }`}
+        >
+          {balance.toLocaleString('vi-VN')}
+        </span>
+
+        {!compact && canCheckInToday && (
+          <span className="rounded-full bg-[#F59E0B]/20 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#FDE68A] ring-1 ring-[#F59E0B]/45">
+            +1
           </span>
-          {!compact && (
-            <span className="text-[11px] font-bold text-[#D8B4FE]">Gems</span>
-          )}
-          {!compact && canCheckInToday && (
-            <span className="ml-auto shrink-0 rounded-full bg-[#F59E0B]/20 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#FDE68A] ring-1 ring-[#F59E0B]/45">
-              Điểm danh +1
-            </span>
-          )}
-        </div>
+        )}
       </button>
 
       <button
@@ -96,11 +92,11 @@ export const GemBalancePill: React.FC<{
         onClick={onOpenDonate}
         aria-label="Ủng hộ nhận thêm Gem"
         title="Ủng hộ qua SePay nhận thêm Gem (Tối thiểu 10.000đ = +10 Gems)"
-        className={`shrink-0 inline-flex items-center justify-center rounded-lg bg-gradient-to-br from-[#A855F7] to-[#EC4899] text-white shadow-[0_2px_10px_rgba(168,85,247,0.45)] transition hover:scale-105 hover:brightness-110 active:scale-95 ${
-          compact ? 'h-6 w-6' : 'h-7 w-7'
+        className={`shrink-0 inline-flex items-center justify-center rounded-full bg-gradient-to-br from-[#A855F7] to-[#EC4899] text-white shadow-[0_2px_10px_rgba(168,85,247,0.5)] transition hover:scale-105 hover:brightness-110 active:scale-95 ${
+          compact ? 'h-5 w-5' : 'h-6 w-6'
         }`}
       >
-        <Plus className={compact ? 'h-3.5 w-3.5 stroke-[3]' : 'h-4 w-4 stroke-[3]'} />
+        <Plus className={compact ? 'h-3 w-3 stroke-[3]' : 'h-3.5 w-3.5 stroke-[3]'} />
       </button>
     </div>
   );

@@ -47,33 +47,33 @@
    ============================================================================ */
 .stage-layout-sidebar {
   --panel-width: clamp(340px, 27vw, 515px);
-  --board-size: clamp(380px, min(calc(100vh - 20px), calc(100vw - 226px - var(--panel-width) - 76px)), 1260px);
+  --board-size: clamp(380px, min(calc(100vh - 64px), calc(100vw - 232px - var(--panel-width) - 76px)), 1260px);
 }
 
 .stage-layout-bars {
   --panel-width: clamp(340px, 27vw, 515px);
-  --board-size: clamp(360px, min(calc(100vh - 96px), calc(100vw - 226px - var(--panel-width) - 76px)), 1180px);
+  --board-size: clamp(360px, min(calc(100vh - 138px), calc(100vw - 232px - var(--panel-width) - 76px)), 1180px);
 }
 
 .stage-layout-fullscreen {
   --panel-width: clamp(340px, 27vw, 515px);
-  --board-size: clamp(380px, min(calc(100vh - 64px), calc(100vw - var(--panel-width) - 76px)), 1220px);
+  --board-size: clamp(380px, min(calc(100vh - 106px), calc(100vw - var(--panel-width) - 76px)), 1220px);
 }
 
 .chess-board-box {
-  width: var(--board-size, min(calc(100vh - 24px), 940px));
-  height: var(--board-size, min(calc(100vh - 24px), 940px));
+  width: var(--board-size, min(calc(100vh - 66px), 940px));
+  height: var(--board-size, min(calc(100vh - 66px), 940px));
   max-width: 100%;
   aspect-ratio: 1 / 1;
 }
 
 .chess-eval-bar-height {
-  height: var(--board-size, min(calc(100vh - 24px), 940px));
+  height: var(--board-size, min(calc(100vh - 66px), 940px));
 }
 
 .chess-panel-height {
-  height: var(--board-size, min(calc(100vh - 24px), 940px));
-  max-height: calc(100vh - 20px);
+  height: var(--board-size, min(calc(100vh - 66px), 940px));
+  max-height: calc(100vh - 64px);
 }
 
 .chess-side-panel {

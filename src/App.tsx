@@ -218,20 +218,6 @@ export function App() {
             </div>
           </button>
 
-          {/* Gem Currency Pill: [Gem Icon] [Count] [+] */}
-          <GemBalancePill
-            balance={gemWalletStatus?.balance ?? 0}
-            canCheckInToday={Boolean(gemWalletStatus && !gemWalletStatus.checkedInToday)}
-            onOpenRewards={() => {
-              setGemModalTab('rewards');
-              setGemModalOpen(true);
-            }}
-            onOpenDonate={() => {
-              setGemModalTab('donate');
-              setGemModalOpen(true);
-            }}
-          />
-
           {/* 4 Main Nav Items with Cohesive Game-Icons.net Vector Badges */}
           <nav className="space-y-1">
             {navItems.map((tab) => {
@@ -459,7 +445,7 @@ export function App() {
         </div>
       </aside>
 
-      {/* Mobile Top Header */}
+      {/* Mobile Top Header (Gem Currency HUD pinned cleanly at Top-Right Corner) */}
       <header className="sticky top-0 z-30 border-b border-[#24221F] bg-[#181715] px-3 py-2 lg:hidden">
         <div className="flex items-center justify-between gap-2">
           <button
@@ -470,7 +456,7 @@ export function App() {
             <img
               src="/assets/icons/duckchess-logo.png"
               alt="DuckChess"
-              className="h-10 w-10 shrink-0 object-contain drop-shadow-[0_3px_8px_rgba(0,0,0,0.5)]"
+              className="h-9 w-9 shrink-0 object-contain drop-shadow-[0_3px_8px_rgba(0,0,0,0.5)]"
             />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -479,27 +465,27 @@ export function App() {
                   {user.eloRating}
                 </span>
               </div>
-              <div className="hidden text-[10px] font-medium text-[#8E8C88] sm:block">
-                Học Viện Cờ Vua
-              </div>
             </div>
           </button>
 
-          <div className="flex items-center gap-1">
-            <GemBalancePill
-              compact
-              balance={gemWalletStatus?.balance ?? 0}
-              canCheckInToday={Boolean(gemWalletStatus && !gemWalletStatus.checkedInToday)}
-              onOpenRewards={() => {
-                setGemModalTab('rewards');
-                setGemModalOpen(true);
-              }}
-              onOpenDonate={() => {
-                setGemModalTab('donate');
-                setGemModalOpen(true);
-              }}
-            />
+          {/* Mobile Top-Right Corner: [Gem] [Count] [+] */}
+          <GemBalancePill
+            compact
+            balance={gemWalletStatus?.balance ?? 0}
+            canCheckInToday={Boolean(gemWalletStatus && !gemWalletStatus.checkedInToday)}
+            onOpenRewards={() => {
+              setGemModalTab('rewards');
+              setGemModalOpen(true);
+            }}
+            onOpenDonate={() => {
+              setGemModalTab('donate');
+              setGemModalOpen(true);
+            }}
+          />
+        </div>
 
+        <div className="mt-1.5 flex items-center justify-between gap-1 border-t border-[#24221F] pt-1.5">
+          <div className="flex items-center gap-1">
             {navItems.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
@@ -509,14 +495,14 @@ export function App() {
                   data-testid={`mobile-nav-tab-${tab.id}`}
                   onClick={() => switchTab(tab.id)}
                   title={tab.label}
-                  className={`flex h-9 w-9 items-center justify-center rounded-xl transition ${
+                  className={`flex h-8 w-9 items-center justify-center rounded-xl transition ${
                     isActive
                       ? 'bg-[#2A2825] ring-1 ring-white/15 shadow-inner'
                       : 'opacity-80 hover:bg-[#22201D] hover:opacity-100'
                   }`}
                   style={{ color: tab.accentColor }}
                 >
-                  <GameIcon name={tab.iconName} className="h-5 w-5" />
+                  <GameIcon name={tab.iconName} className="h-4.5 w-4.5" />
                 </button>
               );
             })}
@@ -526,20 +512,22 @@ export function App() {
               data-testid="mobile-nav-tab-settings"
               onClick={() => switchTab('settings')}
               title="Cài đặt giọng đọc & giao diện"
-              className={`flex h-9 w-9 items-center justify-center rounded-xl transition ${
+              className={`flex h-8 w-9 items-center justify-center rounded-xl transition ${
                 isSettingsActive
                   ? 'bg-[#2A2825] text-[#E5B869] ring-1 ring-[#E5B869]/40 shadow-inner'
                   : 'text-[#CFCBC4] opacity-85 hover:bg-[#22201D] hover:opacity-100'
               }`}
             >
-              <GameIcon name="cog" className="h-5 w-5" />
+              <GameIcon name="cog" className="h-4.5 w-4.5" />
             </button>
+          </div>
 
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => switchTab('profile')}
               title="Hồ sơ & Lịch sử đấu"
-              className={`ml-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-black text-white transition ${
+              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-black text-white transition ${
                 isProfileActive
                   ? 'ring-2 ring-[#81B64C] ring-offset-1 ring-offset-[#181715]'
                   : 'opacity-90 hover:opacity-100'
@@ -561,12 +549,31 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Workspace — Full Viewport Responsive Stage */}
-      <main className="relative flex-1 min-w-0 px-2 py-2 sm:px-3 lg:px-4 flex items-center justify-center">
+      {/* Main Workspace — Top-Right Game HUD Row + Full Viewport Responsive Stage */}
+      <main className="relative flex flex-1 min-w-0 flex-col px-2 py-2 sm:px-3 lg:px-4">
+        {/* Desktop Top-Right Game Currency HUD Bar (never overlaps Khiên Gia Sư or card headers) */}
+        <div
+          data-testid="desktop-top-right-gem-hud"
+          className="mx-auto hidden w-full max-w-[1960px] shrink-0 items-center justify-end pb-1.5 lg:flex"
+        >
+          <GemBalancePill
+            balance={gemWalletStatus?.balance ?? 0}
+            canCheckInToday={Boolean(gemWalletStatus && !gemWalletStatus.checkedInToday)}
+            onOpenRewards={() => {
+              setGemModalTab('rewards');
+              setGemModalOpen(true);
+            }}
+            onOpenDonate={() => {
+              setGemModalTab('donate');
+              setGemModalOpen(true);
+            }}
+          />
+        </div>
+
         {reviewRewardToast && (
           <div
             data-testid="review-reward-toast"
-            className="fixed right-4 top-4 z-50 flex max-w-md items-start gap-3 rounded-2xl border border-[#E5B869]/70 bg-[#221D15]/95 px-4 py-3 text-xs text-[#FDF1D6] shadow-2xl backdrop-blur"
+            className="fixed right-4 top-14 z-50 flex max-w-md items-start gap-3 rounded-2xl border border-[#E5B869]/70 bg-[#221D15]/95 px-4 py-3 text-xs text-[#FDF1D6] shadow-2xl backdrop-blur"
           >
             <GameIcon name="sparkles" className="mt-0.5 h-5 w-5 shrink-0 text-[#F5CE7E]" />
             <div className="min-w-0 flex-1 space-y-1">
@@ -582,38 +589,40 @@ export function App() {
             </button>
           </div>
         )}
-        <div className="w-full max-w-[1960px]">
-          <Suspense fallback={<StageSuspenseFallback />}>
-            {!user.onboardingCompleted && (hasOpenedLearn || activeTab === 'learn') && (
-              <div className={activeTab === 'learn' ? 'block' : 'hidden'}>
-                <EloTestView
-                  isVisible={activeTab === 'learn'}
-                  onDefer={() => switchTab(previousNonLearnTab)}
-                  onFinished={() => switchTab('learn')}
+        <div className="mx-auto flex w-full max-w-[1960px] flex-1 items-center justify-center">
+          <div className="w-full">
+            <Suspense fallback={<StageSuspenseFallback />}>
+              {!user.onboardingCompleted && (hasOpenedLearn || activeTab === 'learn') && (
+                <div className={activeTab === 'learn' ? 'block' : 'hidden'}>
+                  <EloTestView
+                    isVisible={activeTab === 'learn'}
+                    onDefer={() => switchTab(previousNonLearnTab)}
+                    onFinished={() => switchTab('learn')}
+                  />
+                </div>
+              )}
+              {user.onboardingCompleted && activeTab === 'learn' && <LearnAdventureView />}
+              {activeTab === 'sparring' && (
+                <SparringView
+                  externalSparringRequest={externalSparringReq}
+                  onReviewCompletedMatch={handleLaunchGameReview}
                 />
-              </div>
-            )}
-            {user.onboardingCompleted && activeTab === 'learn' && <LearnAdventureView />}
-            {activeTab === 'sparring' && (
-              <SparringView
-                externalSparringRequest={externalSparringReq}
-                onReviewCompletedMatch={handleLaunchGameReview}
-              />
-            )}
-            {activeTab === 'practice' && (
-              <PracticeArenaView onPlayPositionVsBot={handlePlayPositionVsBot} />
-            )}
-            {activeTab === 'doctor' && (
-              <GameDoctorView
-                externalReviewRequest={externalReviewReq}
-                onPlayPositionVsBot={handlePlayPositionVsBot}
-              />
-            )}
-            {activeTab === 'profile' && (
-              <ProfileView onReviewMatchPgn={handleLaunchGameReview} />
-            )}
-            {activeTab === 'settings' && <SettingsView />}
-          </Suspense>
+              )}
+              {activeTab === 'practice' && (
+                <PracticeArenaView onPlayPositionVsBot={handlePlayPositionVsBot} />
+              )}
+              {activeTab === 'doctor' && (
+                <GameDoctorView
+                  externalReviewRequest={externalReviewReq}
+                  onPlayPositionVsBot={handlePlayPositionVsBot}
+                />
+              )}
+              {activeTab === 'profile' && (
+                <ProfileView onReviewMatchPgn={handleLaunchGameReview} />
+              )}
+              {activeTab === 'settings' && <SettingsView />}
+            </Suspense>
+          </div>
         </div>
 
         {/* Bottom-Right Floating Review & Red Gift Box Button (auto-hidden once Mahiru is unlocked or dismissed) */}
