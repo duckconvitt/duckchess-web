@@ -28,7 +28,7 @@ import {
 
 export const FREE_DAILY_GAME_LIMIT = 5;
 export const CONSUME_MIN_PLY = 4;
-export const MAX_DAILY_PREVIEW_HITS = 18;
+export const MAX_DAILY_PREVIEW_HITS = 60;
 export const GAME_HASH_IDLE_TTL_MS = 45 * 60_000; // 45 minutes idle timeout since last activity
 export const GAME_HASH_TTL_MS = GAME_HASH_IDLE_TTL_MS;
 export const GAME_HASH_MAX_LIFETIME_MS = 3 * 3600_000; // 3 hours absolute ceiling per gameHash
@@ -253,6 +253,7 @@ export async function ensureExtensionTables(d1) {
          user_id TEXT NOT NULL,
          date_vn TEXT NOT NULL,
          preview_hits INTEGER NOT NULL DEFAULT 0,
+         last_game_hash TEXT NOT NULL DEFAULT '',
          updated_at_ms INTEGER NOT NULL,
          PRIMARY KEY (user_id, date_vn),
          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -323,6 +324,22 @@ export async function ensureExtensionTables(d1) {
     if (!handoffCols.has('ip_hash')) {
       await d1
         .prepare("ALTER TABLE ext_auth_handoffs ADD COLUMN ip_hash TEXT NOT NULL DEFAULT ''")
+        .run();
+    }
+  } catch {
+    // Already up-to-date
+  }
+
+  try {
+    const previewInfo = await d1.prepare('PRAGMA table_info(ext_daily_previews)').all();
+    const previewCols = new Set(
+      (previewInfo?.results || []).map((c) => String(c?.name || '').toLowerCase()),
+    );
+    if (!previewCols.has('last_game_hash')) {
+      await d1
+        .prepare(
+          "ALTER TABLE ext_daily_previews ADD COLUMN last_game_hash TEXT NOT NULL DEFAULT ''",
+        )
         .run();
     }
   } catch {
@@ -648,16 +665,35 @@ export async function consumeDailyGameForUser(
       };
     }
 
+    // Ply 0 (unmoved starting board / waiting for White's 1st move or adjusting HUD sliders)
+    // does not count against opening preview quota.
+    if (ply === 0) {
+      return {
+        ok: true,
+        allowed: true,
+        code: 'ALLOWED',
+        previewOnly: true,
+        ...preStatus,
+      };
+    }
+
+    // Deduplicate preview hits per `gameHash` so ply 1 -> 2 -> 3 & slider/opening adjustments
+    // within the same match increment `preview_hits` at most ONCE.
     const previewRow = await d1
       .prepare(
-        `INSERT INTO ext_daily_previews (user_id, date_vn, preview_hits, updated_at_ms)
-         VALUES (?, ?, 1, ?)
+        `INSERT INTO ext_daily_previews (user_id, date_vn, preview_hits, last_game_hash, updated_at_ms)
+         VALUES (?, ?, 1, ?, ?)
          ON CONFLICT(user_id, date_vn) DO UPDATE SET
-           preview_hits = ext_daily_previews.preview_hits + 1,
+           preview_hits = CASE
+             WHEN ext_daily_previews.last_game_hash = excluded.last_game_hash
+             THEN ext_daily_previews.preview_hits
+             ELSE ext_daily_previews.preview_hits + 1
+           END,
+           last_game_hash = excluded.last_game_hash,
            updated_at_ms = excluded.updated_at_ms
          RETURNING preview_hits`,
       )
-      .bind(user.id, dateVn, nowMs)
+      .bind(user.id, dateVn, gameHash, nowMs)
       .first();
 
     const previewHits = Number(previewRow?.preview_hits || 1);
