@@ -168,7 +168,7 @@ export function App() {
     },
     {
       id: 'practice',
-      label: 'Luyện Tập',
+      label: 'Puzzle',
       iconName: 'chess-knight',
       accentColor: '#A855F7',
     },
