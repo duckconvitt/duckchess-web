@@ -114,6 +114,7 @@ interface AppContextValue {
   updateAccountMeta: (params: {
     displayName?: string;
     bio?: string;
+    avatarColor?: string;
     username?: string;
     currentPassword?: string;
   }) => Promise<void>;
@@ -1081,6 +1082,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (params: {
       displayName?: string;
       bio?: string;
+      avatarColor?: string;
       username?: string;
       currentPassword?: string;
     }) => {

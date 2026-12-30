@@ -464,6 +464,7 @@ export async function apiApplyServerProgress(
 export async function apiUpdateAccountMeta(params: {
   displayName?: string;
   bio?: string;
+  avatarColor?: string;
   username?: string;
   currentPassword?: string;
 }): Promise<UserProfile> {

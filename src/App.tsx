@@ -1,7 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   ExternalLink,
   Loader2,
   LogOut,
@@ -13,6 +15,7 @@ import {
 import { ChessPieceSvg } from './components/ChessPieces';
 import { GameIcon, type GameIconName } from './components/GameIcon';
 import { GemBalancePill, GemHubModal, type GemHubTabId } from './components/GemHubModal';
+import { RatingTrophyIcon, StreakFlameIcon } from './components/ProfileStatIcons';
 import { BOARD_THEMES, buildMahiruFeedbackFormUrl, PIECE_THEMES } from './shared/constants';
 import type {
   AppTab,
@@ -102,6 +105,7 @@ export function App() {
     useState<ExternalSparringRequest | null>(null);
   const [reviewFabDismissed, setReviewFabDismissed] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [copiedSidebarId, setCopiedSidebarId] = useState(false);
   const lastUserIdRef = useRef<string | null>(user?.id ?? null);
 
   useEffect(() => {
@@ -472,31 +476,32 @@ export function App() {
           </div>
         </div>
 
-        {/* Bottom-Left Account Entry */}
-        <div className="border-t border-[#24221F] bg-[#141311] p-3 space-y-2">
+        {/* Clean Discord / Chess.com Style Bottom-Left Account Dock */}
+        <div className="border-t border-[#24221F] bg-[#141311] p-2.5 space-y-1.5">
           <button
             type="button"
+            data-testid="sidebar-profile-card-btn"
             onClick={() => switchTab('profile')}
-            className={`group w-full rounded-xl border p-2.5 text-left transition ${
+            className={`group w-full rounded-xl border px-2.5 py-2 text-left transition ${
               isProfileActive
-                ? 'border-[#81B64C] bg-[#262421] ring-1 ring-[#81B64C]/40 shadow-md'
-                : 'border-[#2A2825] bg-[#1F1D1B] hover:border-[#3E3B37] hover:bg-[#252320]'
+                ? 'border-[#81B64C] bg-[#252320] shadow-sm'
+                : 'border-[#282623] bg-[#1D1B19] hover:border-[#3A3733] hover:bg-[#23211E]'
             }`}
           >
             <div className="flex items-center gap-2.5">
               <div className="relative shrink-0">
                 <div
-                  className="flex h-9 w-9 items-center justify-center rounded-full text-sm font-black text-white shadow-inner"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl text-sm font-black text-white shadow-inner"
                   style={{ backgroundColor: user.avatarColor || '#81B64C' }}
                 >
                   {userInitial}
                 </div>
-                <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#1F1D1B] bg-[#81B64C]" />
+                <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#1D1B19] bg-[#81B64C]" />
               </div>
 
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-1">
-                  <span className="truncate text-xs font-extrabold text-white">
+                  <span className="truncate text-[13px] font-extrabold leading-tight text-white">
                     {user.displayName}
                   </span>
                   <ChevronRight
@@ -507,43 +512,61 @@ export function App() {
                     }`}
                   />
                 </div>
-                <div className="truncate font-mono text-[10px] text-[#8E8C88]">
-                  @{user.username ?? 'kythu'} {user.publicCode ? `· ${user.publicCode}` : ''}
+                <div className="truncate font-mono text-[10.5px] text-[#8E8C88]">
+                  @{user.username ?? 'kythu'}
                 </div>
               </div>
             </div>
 
-            <div className="mt-2 flex items-center justify-between border-t border-[#2C2A27] pt-1.5 font-mono text-[10px]">
-              <span className="font-bold text-[#F5C563]">{user.eloRating} Elo</span>
-              <span className="inline-flex items-center gap-1 text-[#FFA459]">
-                <GameIcon name="flame" className="h-3 w-3" /> {user.streak}
-              </span>
-              <span className="inline-flex items-center gap-1 text-[#81B64C]">
-                <GameIcon name="emerald" className="h-3 w-3" /> {user.xp}
-              </span>
-            </div>
-
-            <div
-              className={`mt-1.5 text-[10px] font-bold ${
-                isProfileActive
-                  ? 'text-[#9fd367]'
-                  : 'text-[#8E8C88] group-hover:text-[#EBEBEB]'
-              }`}
-            >
-              Hồ sơ & Lịch sử đấu
+            <div className="mt-2 grid grid-cols-2 gap-1.5">
+              <div className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#151412] px-2 py-1 font-mono text-[10.5px] font-bold text-[#F5C563]">
+                <RatingTrophyIcon className="h-3.5 w-3.5 text-[#F5C563]" />
+                <span>{user.eloRating}</span>
+              </div>
+              <div className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#151412] px-2 py-1 font-mono text-[10.5px] font-bold text-[#EBEBEB]">
+                <StreakFlameIcon className="h-3.5 w-3.5" />
+                <span>{user.streak} ngày</span>
+              </div>
             </div>
           </button>
 
-          <div className="flex items-center justify-between gap-2 px-0.5 text-[10px] text-[#787570]">
-            <span className="truncate font-mono">{user.publicCode ?? 'DuckChess ID'}</span>
+          <div className="flex items-center justify-between gap-1.5 px-0.5 text-[10.5px]">
+            {user.publicCode ? (
+              <button
+                type="button"
+                data-testid="sidebar-copy-public-id-btn"
+                onClick={() => {
+                  navigator.clipboard?.writeText(user.publicCode!).catch(() => {});
+                  setCopiedSidebarId(true);
+                  window.setTimeout(() => setCopiedSidebarId(false), 1800);
+                }}
+                title="Bấm để sao chép Mã ID kết bạn"
+                className="inline-flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 font-mono font-semibold text-[#8E8C88] transition hover:bg-[#22201D] hover:text-[#EBEBEB]"
+              >
+                {copiedSidebarId ? (
+                  <>
+                    <Check className="h-3 w-3 shrink-0 text-[#81B64C]" />
+                    <span className="truncate text-[#9FD367]">Đã chép ID</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3 shrink-0 text-[#6E6C68]" />
+                    <span className="truncate">{user.publicCode}</span>
+                  </>
+                )}
+              </button>
+            ) : (
+              <span className="px-2 font-mono text-[#787570]">DuckChess</span>
+            )}
+
             <button
               type="button"
               onClick={logout}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 font-semibold text-[#A7A6A2] transition hover:bg-[#2A2825] hover:text-white"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 font-semibold text-[#9E9B95] transition hover:bg-[#262421] hover:text-white"
               title="Đăng xuất tài khoản"
             >
               <LogOut className="h-3 w-3" />
-              Thoát
+              <span>Thoát</span>
             </button>
           </div>
         </div>
@@ -730,7 +753,10 @@ export function App() {
                 />
               )}
               {activeTab === 'profile' && (
-                <ProfileView onReviewMatchPgn={handleLaunchGameReview} />
+                <ProfileView
+                  onReviewMatchPgn={handleLaunchGameReview}
+                  onNavigateTab={switchTab}
+                />
               )}
               {activeTab === 'settings' && <SettingsView />}
             </Suspense>
