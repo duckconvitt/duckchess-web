@@ -2190,8 +2190,8 @@ export function createCloudflareD1Service(d1) {
       pityIncremented,
       status,
       messageVi: pityIncremented
-        ? 'Trận chiến kịch tính đã làm tiêu hao thể lực của Luffy! Hãy nghỉ ngơi 10 phút rồi quay lại phục thù.'
-        : 'Ván đấu kết thúc dưới 10 nước nên thể lực Luffy vẫn còn nguyên. Hẹn tái đấu sau 10 phút!',
+        ? 'Trận chiến kịch tính đã làm tiêu hao thể lực của Luffy! Hãy nghỉ ngơi 20 phút rồi quay lại phục thù.'
+        : 'Ván đấu kết thúc dưới 10 nước nên thể lực Luffy vẫn còn nguyên. Hẹn tái đấu sau 20 phút!',
     };
   }
 

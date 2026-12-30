@@ -3,8 +3,8 @@ import { Chess } from 'chess.js';
 export const STANDARD_CHESS_START_FEN =
   'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
-export const LUFFY_BOSS_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes
-export const LUFFY_BOSS_ATTEMPT_TTL_MS = 25 * 60 * 1000; // 25 minutes max window
+export const LUFFY_BOSS_COOLDOWN_MS = 20 * 60 * 1000; // 20 minutes
+export const LUFFY_BOSS_ATTEMPT_TTL_MS = 30 * 60 * 1000; // 30 minutes max window
 export const LUFFY_BOSS_PITY_MIN_PLIES = 20; // >= 10 full moves required to count toward pity reduction
 export const LUFFY_MIN_WIN_DURATION_MS = 8_000; // >= 8 seconds real play time required (blocks < 100ms PGN bots)
 

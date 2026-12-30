@@ -5,7 +5,7 @@ export type LuffyGearPhase = 1 | 3 | 4 | 5;
 export type LuffyDifficultyTier = 1 | 2 | 3;
 
 export const LUFFY_RAID_CLOCK_SEC = 300; // 5 minutes (no increment)
-export const LUFFY_RAID_COOLDOWN_SEC = 600; // 10 minutes between challenges
+export const LUFFY_RAID_COOLDOWN_SEC = 1200; // 20 minutes between challenges
 export const LUFFY_GEAR_FREEZE_MS = 1850; // Freeze player clock during Gear transformation banner
 export const LUFFY_PITY_MIN_PLIES = 20; // Must play >= 10 full moves (20 plies) to count toward pity reduction
 

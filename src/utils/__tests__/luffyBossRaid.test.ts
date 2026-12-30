@@ -36,7 +36,7 @@ const TIER3_AUTHORITATIVE_WIN_WHITE_UCIS = [
   'f1c4',
 ];
 
-describe('Boss Luffy Evolving Raid Mode — Gear Curve, 10m Cooldown, Pity Scaling & Voice Reward', () => {
+describe('Boss Luffy Evolving Raid Mode — Gear Curve, 20m Cooldown, Pity Scaling & Voice Reward', () => {
   it('evolves Gears accurately at move 10 (Gear 3), move 20 (Gear 4), move 30 (Gear 5) and early material deficit', () => {
     expect(computeLuffyTargetGear(0)).toBe(1);
     expect(computeLuffyTargetGear(18)).toBe(1); // 9 full moves -> Base
@@ -75,7 +75,7 @@ describe('Boss Luffy Evolving Raid Mode — Gear Curve, 10m Cooldown, Pity Scali
     }
   });
 
-  it('enforces 10-minute cooldown, blocks early-resign pity farming, rejects forged PGNs, and unlocks Voice Luffy on valid Checkmate', () => {
+  it('enforces 20-minute cooldown, blocks early-resign pity farming, rejects forged PGNs, and unlocks Voice Luffy on valid Checkmate', () => {
     const db = createDuckChessDatabase(':memory:');
     try {
       const { user } = db.registerAccount({
@@ -92,13 +92,13 @@ describe('Boss Luffy Evolving Raid Mode — Gear Curve, 10m Cooldown, Pity Scali
       expect(initial.gearElos[1]).toBe(1500);
       expect(initial.voiceUnlocked).toBe(false);
 
-      // 1. Start Attempt #1 -> immediately locks 10-minute cooldown
+      // 1. Start Attempt #1 -> immediately locks 20-minute cooldown (1200s)
       const att1 = db.startLuffyBossChallenge(user.id, t0);
       expect(att1.difficultyTier).toBe(1);
-      expect(att1.status.remainingCooldownSec).toBe(600);
+      expect(att1.status.remainingCooldownSec).toBe(1200);
 
-      // Calling start again 3 minutes later MUST fail with 429 Cooldown
-      expect(() => db.startLuffyBossChallenge(user.id, t0 + 3 * 60_000)).toThrow(/hồi sức/i);
+      // Calling start again 15 minutes later MUST still fail with 429 Cooldown
+      expect(() => db.startLuffyBossChallenge(user.id, t0 + 15 * 60_000)).toThrow(/hồi sức/i);
 
       // Early resign on move 2 (or forged 22-ply PGN without authoritative server moves!) does NOT increment Pity counter!
       db.playLuffyBossMove(user.id, { attemptId: att1.attemptId, moveUci: 'e2e4' }, t0 + 2_000, () => 0);
@@ -116,8 +116,8 @@ describe('Boss Luffy Evolving Raid Mode — Gear Curve, 10m Cooldown, Pity Scali
       expect(earlyResign.pityIncremented).toBe(false);
       expect(earlyResign.status.validFailCount).toBe(0);
 
-      // 2. Simulate 4 real fought losses (>= 20 authoritative plies via playLuffyBossMove, spaced > 10m apart)
-      let clock = t0 + 11 * 60_000;
+      // 2. Simulate 4 real fought losses (>= 20 authoritative plies via playLuffyBossMove, spaced > 20m apart)
+      let clock = t0 + 21 * 60_000;
       for (let failIdx = 1; failIdx <= 4; failIdx += 1) {
         const started = db.startLuffyBossChallenge(user.id, clock);
         if (failIdx === 1 || failIdx === 2) expect(started.difficultyTier).toBe(1);
@@ -154,7 +154,7 @@ describe('Boss Luffy Evolving Raid Mode — Gear Curve, 10m Cooldown, Pity Scali
         );
         expect(done.pityIncremented).toBe(true);
         expect(done.status.validFailCount).toBe(failIdx);
-        clock += 15 * 60_000;
+        clock += 25 * 60_000;
       }
 
       // 3. Attempt #5 now starts at 1000 Elo!

@@ -614,7 +614,7 @@ export const LuffyBossRaidSidePanel: React.FC<LuffyBossRaidSidePanelProps> = ({
               <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#F59E0B]" />
               <span className="truncate">
                 {confirmResignArmed
-                  ? 'Rút lui sẽ kích hoạt 10 phút hồi lượt!'
+                  ? 'Rút lui sẽ kích hoạt 20 phút hồi lượt!'
                   : 'Bàn cờ Óc Chó · Băng Mũ Rơm'}
               </span>
             </div>

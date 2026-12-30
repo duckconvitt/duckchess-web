@@ -80,11 +80,11 @@ const BOSS_LINE_TEXT_VI: Record<LuffyBossLineCue, string> = {
   '12_no_aid':
     'Đấu với Boss thì không có chuyện xin đi lại hay xem gợi ý đâu nhé — đã đặt tay xuống quân là chiến tới cùng luôn!',
   '13_boss_win_mate':
-    'Thắng rồi nhé! Cậu đánh cũng cừ lắm, nghỉ ngơi hồi sức 10 phút đi rồi quay lại đây tái đấu với tớ!',
+    'Thắng rồi nhé! Cậu đánh cũng cừ lắm, nghỉ ngơi hồi sức 20 phút đi rồi quay lại đây tái đấu với tớ!',
   '14_boss_win_time':
-    'Hết giờ mất rồi! Tốc độ của tớ nhỉnh hơn một nhịp nhé — 10 phút nữa chuẩn bị kỹ hơn rồi quay lại phục thù đi!',
+    'Hết giờ mất rồi! Tốc độ của tớ nhỉnh hơn một nhịp nhé — 20 phút nữa chuẩn bị kỹ hơn rồi quay lại phục thù đi!',
   '15_draw':
-    'Hòa cờ rồi! Chưa đánh gục được tớ thì chưa thu phục được giọng đọc đâu nhé — đợi 10 phút hồi sức rồi phân thắng bại lại nào!',
+    'Hòa cờ rồi! Chưa đánh gục được tớ thì chưa thu phục được giọng đọc đâu nhé — đợi 20 phút hồi sức rồi phân thắng bại lại nào!',
   '16_player_victory':
     'Đỉnh thật sự luôn, tớ thua tâm phục khẩu phục rồi! Cậu bản lĩnh lắm — từ giờ thuyền trưởng Luffy chính thức gia nhập làm gia sư đồng hành cùng cậu trên mọi bàn cờ nhé!',
   '17_win_mat_2':
