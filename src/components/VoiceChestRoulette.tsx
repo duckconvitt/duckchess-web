@@ -1,13 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Check,
-  Coins,
   Copy,
-  Gift,
   History,
   KeyRound,
   Loader2,
-  Sparkles,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -24,76 +22,81 @@ import { speakVietnamese } from '@/utils/speech';
 export const VOICE_CHEST_COST_GEMS = 10;
 
 export const CLIENT_VOICE_CHEST_POOL: Array<
-  VoiceChestPoolItem & { sampleLineVi: string }
+  VoiceChestPoolItem & { shortNameVi: string; sampleLineVi: string }
 > = [
   {
     voiceId: 'doraemon',
     nameVi: 'Mèo Ú Doraemon',
+    shortNameVi: 'Doraemon',
     rarity: 'milspec',
     rarityLabelVi: 'Tinh Anh',
     colorHex: '#38BDF8',
     weight: 24,
     thumbSrc: '/assets/chest/voices/doraemon.png',
-    taglineVi: 'Giọng Mèo Ú thế kỷ 22 lanh lảnh, vui nhộn kèm túi bảo bối chiến thuật',
+    taglineVi: 'Giọng Mèo Ú thế kỷ 22 lanh lảnh, vui nhộn',
     sampleLineVi:
       'Chào mừng bạn đến với học viện cờ vua DuckChess, hôm nay chúng ta sẽ cùng rèn luyện tư duy chiến thuật nhé.',
   },
   {
     voiceId: 'dopamine',
     nameVi: 'Full Thanh Đôpamine',
+    shortNameVi: 'Đôpamine',
     rarity: 'restricted',
     rarityLabelVi: 'Cực Phẩm',
     colorHex: '#A855F7',
     weight: 22,
     thumbSrc: '/assets/chest/voices/dopamine.png',
-    taglineVi: 'Giọng bình luận bùng nổ năng lượng trên từng pha phối hợp',
+    taglineVi: 'Giọng bình luận bùng nổ năng lượng',
     sampleLineVi:
       'Nước đi thiên tài! Bạn táo bạo thí Xe ở f2 để mở toang thế tấn công quyết định vào Vua đối phương.',
   },
   {
     voiceId: 'rem',
     nameVi: 'Hầu Gái Rem',
+    shortNameVi: 'Rem',
     rarity: 'classified',
     rarityLabelVi: 'Tuyệt Sắc',
     colorHex: '#EC4899',
     weight: 22,
     thumbSrc: '/assets/chest/voices/rem.png',
-    taglineVi: 'Giọng hầu gái trong trẻo, ngọt ngào tận tụy cổ vũ bạn',
+    taglineVi: 'Giọng hầu gái trong trẻo, ngọt ngào cổ vũ bạn',
     sampleLineVi:
       'Chào mừng bạn đến với học viện cờ vua DuckChess, hôm nay chúng ta sẽ cùng rèn luyện tư duy chiến thuật nhé.',
   },
   {
     voiceId: 'aatrox',
     nameVi: 'Quỷ Kiếm Aatrox',
+    shortNameVi: 'Aatrox',
     rarity: 'covert',
     rarityLabelVi: 'Thần Thoại',
     colorHex: '#EF4444',
     weight: 20,
     thumbSrc: '/assets/chest/voices/aatrox.png',
-    taglineVi: 'Giọng chiến tướng trầm hùng, đanh thép và uy lực',
+    taglineVi: 'Giọng chiến tướng trầm hùng, đanh thép',
     sampleLineVi:
       'Nước đi thiên tài! Bạn táo bạo thí Xe ở f2 để mở toang thế tấn công quyết định vào Vua đối phương.',
   },
   {
     voiceId: 'luffy',
     nameVi: 'Thuyền Trưởng Luffy',
+    shortNameVi: 'Luffy',
     rarity: 'gold',
-    rarityLabelVi: 'Hoàng Kim ★',
+    rarityLabelVi: 'Hoàng Kim',
     colorHex: '#F59E0B',
     weight: 12,
     thumbSrc: '/assets/chest/voices/luffy.png',
-    taglineVi: 'Giọng gia sư nhiệt huyết máu lửa kèm điệu cười Shishishi',
+    taglineVi: 'Giọng thuyền trưởng máu lửa kèm điệu cười Shishishi',
     sampleLineVi:
       'Nước đi thiên tài! Bạn táo bạo thí Xe ở f2 để mở toang thế tấn công quyết định vào Vua đối phương.',
   },
 ];
 
-const CARD_W = 138;
+const CARD_W = 118;
 const CARD_GAP = 10;
-const STRIDE = CARD_W + CARD_GAP; // 148px per card slot
+const STRIDE = CARD_W + CARD_GAP; // 128px per card slot
 const WINNER_SLOT_INDEX = 38;
 const TOTAL_STRIP_CARDS = 45;
-const SPIN_DURATION_MS = 5250;
+const SPIN_DURATION_MS = 5100;
 
 function easeOutQuinticCase(t: number): number {
   return 1 - Math.pow(1 - t, 4.35);
@@ -108,7 +111,6 @@ function formatChestTimestampVi(iso: string): string {
     minute: '2-digit',
     day: '2-digit',
     month: '2-digit',
-    year: 'numeric',
   });
 }
 
@@ -198,7 +200,6 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
   const [equippedNow, setEquippedNow] = useState<boolean>(false);
   const [copiedCodeKey, setCopiedCodeKey] = useState<string | null>(null);
 
-  // Freeze pre-spin owned & history state during the 5.25s CS2 roulette animation so nothing spoils the winner early!
   const [frozenOwnedSnapshot, setFrozenOwnedSnapshot] = useState<Record<
     SpecialVoiceId,
     boolean
@@ -250,11 +251,6 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
       };
     });
   }, [displayedOwned]);
-
-  const ownedCount = useMemo(
-    () => CLIENT_VOICE_CHEST_POOL.filter((i) => displayedOwned[i.voiceId]).length,
-    [displayedOwned],
-  );
 
   const unusedGiftCodesCount = useMemo(
     () =>
@@ -315,7 +311,7 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
         window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       const subCardJitter = reducedMotion
         ? 0
-        : (Math.random() - 0.5) * (CARD_W * 0.58);
+        : (Math.random() - 0.5) * (CARD_W * 0.54);
       const endX = exactWinnerCenterX + subCardJitter;
 
       if (trackRef.current) {
@@ -373,7 +369,7 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
             setFrozenHistorySnapshot(null);
             setWonResult(result);
             setPhase('revealed');
-          }, 240);
+          }, 220);
         }
       };
 
@@ -412,299 +408,197 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
     });
   };
 
-  const renderHistoryRow = (h: VoiceChestHistoryItem, compact = false) => {
-    const isDupCode = h.outcomeType === 'duplicate_code' && Boolean(h.giftCode);
-    const copyKey = `hist_${h.id}`;
-    return (
-      <div
-        key={h.id}
-        data-testid="chest-history-item"
-        style={{ borderLeftColor: h.colorHex }}
-        className="rounded-xl border border-white/[0.08] border-l-[3.5px] bg-[#0E121B] p-2.5 transition hover:border-white/[0.15]"
-      >
-        <div className="flex items-center justify-between gap-2.5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <img
-              src={h.thumbSrc}
-              alt={h.voiceNameVi}
-              className="h-9 w-9 shrink-0 rounded-lg border border-white/10 object-cover"
-            />
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="truncate text-xs font-extrabold text-white">
-                  {h.voiceNameVi}
-                </span>
-                <span
-                  style={{
-                    color: h.colorHex,
-                    backgroundColor: `${h.colorHex}1C`,
-                  }}
-                  className="rounded-full px-1.5 py-0.5 font-display text-[9px] font-bold uppercase tracking-wider"
-                >
-                  {h.rarityLabelVi}
-                </span>
-              </div>
-              <div className="mt-0.5 font-mono text-[10px] tabular-nums text-slate-400">
-                {formatChestTimestampVi(h.createdAt)} • -{h.spentGems} Gems
-              </div>
-            </div>
-          </div>
-
-          {isDupCode ? (
-            <span
-              className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${
-                h.codeRedeemed
-                  ? 'border-slate-500/35 bg-slate-500/15 text-slate-300'
-                  : 'border-[#F59E0B]/45 bg-[#F59E0B]/15 text-[#FDE68A]'
-              }`}
-            >
-              <KeyRound className="h-3 w-3" />
-              {h.codeRedeemed ? 'Code đã nạp' : 'Code chưa dùng'}
-            </span>
-          ) : (
-            <span className="shrink-0 inline-flex items-center gap-1 rounded-full border border-[#81B64C]/40 bg-[#81B64C]/15 px-2 py-0.5 text-[10px] font-extrabold text-[#B8E986]">
-              <Check className="h-3 w-3" />
-              Đã mở khóa
-            </span>
-          )}
-        </div>
-
-        {isDupCode && h.giftCode && (
-          <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[#F59E0B]/30 bg-[#080B12] px-2.5 py-1.5">
-            <code
-              data-testid="history-gift-code-value"
-              className={`min-w-0 flex-1 truncate font-mono text-[11px] font-bold ${
-                h.codeRedeemed ? 'text-slate-400 line-through' : 'text-[#FDE68A]'
-              }`}
-            >
-              {h.giftCode}
-            </code>
-            <button
-              type="button"
-              data-testid="copy-history-gift-code-btn"
-              onClick={() => handleCopyCode(copyKey, h.giftCode!)}
-              className="shrink-0 inline-flex items-center gap-1 rounded-md border border-[#F59E0B]/40 bg-[#F59E0B]/20 px-2 py-1 text-[10px] font-extrabold text-[#FEF3C7] transition hover:bg-[#F59E0B]/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B]"
-            >
-              {copiedCodeKey === copyKey ? (
-                <>
-                  <Check className="h-3 w-3 text-[#A7DC74]" />
-                  <span>Đã chép</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3 w-3" />
-                  <span>{compact ? 'Chép' : 'Sao chép mã'}</span>
-                </>
-              )}
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  };
-
   return (
-    <div data-testid="voice-chest-roulette-panel" className="space-y-3.5">
-      {/* 1. Arcane Treasure Chest Hero Banner + Sub-Navigation (Vòng Quay | Lịch Sử Mở Rương) */}
-      <div className="relative overflow-hidden rounded-2xl border border-[#8B5CF6]/35 bg-gradient-to-br from-[#211838] via-[#171C2B] to-[#121522] p-3.5 shadow-[0_12px_32px_rgba(0,0,0,0.45)]">
-        <div className="pointer-events-none absolute -right-12 -top-12 h-36 w-36 rounded-full bg-[#F59E0B]/10 blur-2xl" />
-        <div className="flex items-center gap-3.5">
-          <div
-            className={`relative flex shrink-0 items-center justify-center rounded-2xl border border-[#F59E0B]/35 bg-[#0D1018]/80 p-1.5 shadow-inner ${
-              phase === 'unlocking' ? 'animate-shake' : 'animate-pawn-bob'
-            }`}
-            style={{ width: '72px', height: '72px' }}
-          >
-            <img
-              src="/assets/chest/voice-chest.png"
-              alt="Rương Kho Báu Giọng Đọc"
-              className="h-full w-full object-contain select-none drop-shadow-[0_4px_12px_rgba(245,158,11,0.42)]"
-            />
-          </div>
-
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <h3 className="font-display text-sm sm:text-[15px] font-bold tracking-wide text-white">
-                RƯƠNG KHO BÁU GIỌNG ĐỌC
-              </h3>
-              <button
-                type="button"
-                onClick={() => setChestMuted((m) => !m)}
-                title={chestMuted ? 'Bật âm thanh mở rương' : 'Tắt âm thanh mở rương'}
-                aria-label={chestMuted ? 'Bật âm thanh mở rương' : 'Tắt âm thanh mở rương'}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6] ${
-                  !chestMuted
-                    ? 'border-[#8B5CF6]/45 bg-[#8B5CF6]/18 text-[#DDD6FE]'
-                    : 'border-white/10 bg-white/5 text-slate-400'
-                }`}
-              >
-                {chestMuted ? <VolumeX className="h-3 w-3" /> : <Volume2 className="h-3 w-3" />}
-                SFX
-              </button>
-            </div>
-
-            <p className="mt-0.5 text-[11px] leading-relaxed text-slate-300">
-              Quay ngẫu nhiên 1 trong 5 Giọng Gia Sư Đặc Biệt — nếu quay trùng giọng đã có sẽ nhận{' '}
-              <span className="font-bold text-[#FDE68A]">Mã Code 1 lần</span> để tặng bạn bè!
-            </p>
-
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 rounded-full border border-[#F59E0B]/40 bg-[#F59E0B]/15 px-2 py-0.5 text-[10px] font-extrabold text-[#FDE68A]">
-                <Gift className="h-3 w-3" />
-                Trùng → Nhận Code tặng bạn
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-[#0E121B] px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-slate-300">
-                Đã sở hữu: {ownedCount}/{CLIENT_VOICE_CHEST_POOL.length}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Sub-view Switcher inside Rương: [Vòng Quay Rương] | [Lịch Sử Mở Rương (N)] */}
-        <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl border border-white/[0.07] bg-[#0A0D15]/90 p-1">
+    <div data-testid="voice-chest-roulette-panel" className="space-y-4">
+      {/* 1. Minimal Single-Line Toolbar (No nested tab bars or giant banner box) */}
+      <div className="flex items-center justify-between gap-2">
+        {subView === 'history' ? (
           <button
             type="button"
             data-testid="chest-subtab-spin"
-            disabled={isBusy}
             onClick={() => setSubView('spin')}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6] ${
-              subView === 'spin'
-                ? 'bg-gradient-to-r from-[#7C3AED] to-[#9333EA] text-white shadow'
-                : 'text-slate-400 hover:text-white'
-            }`}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#36332F] bg-[#252320] px-2.5 py-1.5 text-xs font-bold text-[#E5E4E0] transition hover:border-[#4E4A44] hover:text-white"
           >
-            <Sparkles className="h-3.5 w-3.5 shrink-0" />
-            <span>Vòng Quay Rương</span>
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Quay lại rương</span>
           </button>
+        ) : (
+          <div className="flex min-w-0 items-center gap-2">
+            <img
+              src="/assets/chest/voice-chest.png"
+              alt=""
+              aria-hidden="true"
+              className="h-6 w-6 shrink-0 object-contain"
+            />
+            <div className="flex min-w-0 items-baseline gap-1.5">
+              <span className="shrink-0 text-sm font-extrabold text-white">Rương Giọng Đọc</span>
+              <span className="hidden truncate text-xs text-[#8E8C88] sm:inline">
+                · Trùng nhận Code tặng bạn
+              </span>
+            </div>
+          </div>
+        )}
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {subView === 'spin' && (
+            <button
+              type="button"
+              data-testid="chest-subtab-history"
+              disabled={isBusy}
+              onClick={() => setSubView('history')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#36332F] bg-[#252320] px-2.5 py-1.5 text-xs font-bold text-[#CFCBC4] transition hover:border-[#4E4A44] hover:text-white disabled:opacity-50"
+            >
+              <History className="h-3.5 w-3.5 text-[#A7A6A2]" />
+              <span>Lịch sử</span>
+              {unusedGiftCodesCount > 0 && (
+                <span className="rounded-full bg-[#F59E0B] px-1.5 py-0.5 font-mono text-[10px] font-black leading-none tabular-nums text-[#18140C]">
+                  {unusedGiftCodesCount}
+                </span>
+              )}
+            </button>
+          )}
 
           <button
             type="button"
-            data-testid="chest-subtab-history"
-            disabled={isBusy}
-            onClick={() => setSubView('history')}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] ${
-              subView === 'history'
-                ? 'bg-gradient-to-r from-[#D97706] to-[#9333EA] text-white shadow'
-                : 'text-slate-400 hover:text-white'
+            onClick={() => setChestMuted((m) => !m)}
+            title={chestMuted ? 'Bật âm thanh mở rương' : 'Tắt âm thanh mở rương'}
+            aria-label={chestMuted ? 'Bật âm thanh mở rương' : 'Tắt âm thanh mở rương'}
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+              !chestMuted
+                ? 'border-[#36332F] bg-[#252320] text-[#EBEBEB] hover:border-[#4E4A44]'
+                : 'border-[#2C2A27] bg-[#1A1917] text-[#787570] hover:text-white'
             }`}
           >
-            <History className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">
-              Lịch Sử & Mã Code ({displayedHistory.length})
-            </span>
-            {unusedGiftCodesCount > 0 && (
-              <span className="rounded-full bg-[#F59E0B] px-1.5 py-0.2 font-mono text-[9.5px] font-black tabular-nums text-[#141008]">
-                {unusedGiftCodesCount}
-              </span>
-            )}
+            {chestMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
           </button>
         </div>
       </div>
 
       {errorVi && (
-        <div className="rounded-xl border border-[#EF4444]/50 bg-[#EF4444]/15 px-3.5 py-2.5 text-xs font-bold text-[#FECACA]">
+        <div className="rounded-xl border border-[#EF4444]/45 bg-[#EF4444]/12 px-3.5 py-2.5 text-xs font-semibold text-[#FECACA]">
           {errorVi}
         </div>
       )}
 
       {subView === 'history' ? (
-        /* Dedicated Chest Opening History & Gift Code Vault */
-        <div data-testid="voice-chest-history-panel" className="space-y-3">
-          <div className="grid grid-cols-3 gap-2">
-            <div className="rounded-xl border border-white/[0.08] bg-[#0E121B] px-3 py-2 text-center">
-              <div className="font-mono text-base font-black tabular-nums text-white">
-                {displayedHistory.length}
-              </div>
-              <div className="text-[10px] font-bold text-slate-400">Lượt mở rương</div>
-            </div>
-            <div className="rounded-xl border border-white/[0.08] bg-[#0E121B] px-3 py-2 text-center">
-              <div className="font-mono text-base font-black tabular-nums text-[#B8E986]">
-                {ownedCount}/{CLIENT_VOICE_CHEST_POOL.length}
-              </div>
-              <div className="text-[10px] font-bold text-slate-400">Giọng sở hữu</div>
-            </div>
-            <div className="rounded-xl border border-white/[0.08] bg-[#0E121B] px-3 py-2 text-center">
-              <div className="font-mono text-base font-black tabular-nums text-[#FDE68A]">
-                {unusedGiftCodesCount}
-              </div>
-              <div className="text-[10px] font-bold text-slate-400">Code chưa dùng</div>
-            </div>
-          </div>
-
+        /* Clean History & Gift Code Vault */
+        <div data-testid="voice-chest-history-panel" className="space-y-2.5">
           {displayedHistory.length === 0 ? (
             <div
               data-testid="chest-history-empty-state"
-              className="rounded-2xl border border-dashed border-slate-500/30 bg-[#0E121B] px-4 py-7 text-center"
+              className="rounded-xl border border-[#302E2A] bg-[#171614] px-4 py-8 text-center"
             >
-              <img
-                src="/assets/chest/voice-chest.png"
-                alt=""
-                aria-hidden="true"
-                className="mx-auto h-14 w-14 object-contain opacity-85"
-              />
-              <div className="mt-2 font-display text-sm font-bold text-white">
-                Chưa có lịch sử mở rương nào
-              </div>
-              <p className="mx-auto mt-1 max-w-sm text-[11px] leading-relaxed text-slate-400">
-                Mọi lượt mở Rương Giọng Đọc và các Mã Code quay trùng chưa sử dụng sẽ được lưu giữ
-                tại đây để bạn sao chép bất cứ lúc nào.
+              <div className="text-xs font-bold text-[#CFCBC4]">Chưa có lịch sử mở rương</div>
+              <p className="mt-1 text-[11px] text-[#8E8C88]">
+                Các giọng đã mở và mã code quay trùng chưa dùng sẽ lưu tại đây.
               </p>
-              <button
-                type="button"
-                onClick={() => setSubView('spin')}
-                className="mt-3.5 inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#EC4899] px-4 py-2 text-xs font-extrabold text-white shadow transition hover:brightness-110"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Quay Rương Ngay</span>
-              </button>
             </div>
           ) : (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
-                <span>Lịch Sử Mở Rương & Kho Mã Code</span>
-                <span className="text-[10px] font-semibold normal-case text-slate-400">
-                  Nhập mã tại Cài Đặt → Mã mở khóa
-                </span>
-              </div>
-              <div className="max-h-[340px] space-y-2 overflow-y-auto pr-0.5">
-                {displayedHistory.map((item) => renderHistoryRow(item, false))}
-              </div>
+            <div className="max-h-[340px] divide-y divide-[#2B2926] overflow-y-auto rounded-xl border border-[#32302C] bg-[#171614]">
+              {displayedHistory.map((h) => {
+                const isDupCode = h.outcomeType === 'duplicate_code' && Boolean(h.giftCode);
+                const copyKey = `hist_${h.id}`;
+                return (
+                  <div
+                    key={h.id}
+                    data-testid="chest-history-item"
+                    className="px-3.5 py-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <img
+                          src={h.thumbSrc}
+                          alt={h.voiceNameVi}
+                          className="h-8 w-8 shrink-0 rounded-lg object-cover ring-1 ring-white/10"
+                        />
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-bold text-white">
+                            {h.voiceNameVi}
+                          </div>
+                          <div className="font-mono text-[10px] tabular-nums text-[#8E8C88]">
+                            {formatChestTimestampVi(h.createdAt)}
+                          </div>
+                        </div>
+                      </div>
+
+                      {isDupCode ? (
+                        <span
+                          className={`shrink-0 inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                            h.codeRedeemed
+                              ? 'bg-[#252320] text-[#8E8C88]'
+                              : 'bg-[#F59E0B]/15 text-[#FDE68A]'
+                          }`}
+                        >
+                          <KeyRound className="h-3 w-3" />
+                          {h.codeRedeemed ? 'Đã dùng' : 'Chưa dùng'}
+                        </span>
+                      ) : (
+                        <span className="shrink-0 text-[11px] font-bold text-[#9FD367]">
+                          Đã mở khóa
+                        </span>
+                      )}
+                    </div>
+
+                    {isDupCode && h.giftCode && (
+                      <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[#302E2A] bg-[#121110] px-2.5 py-1.5">
+                        <code
+                          data-testid="history-gift-code-value"
+                          className={`min-w-0 flex-1 truncate font-mono text-[11px] font-semibold ${
+                            h.codeRedeemed ? 'text-[#787570] line-through' : 'text-[#FDE68A]'
+                          }`}
+                        >
+                          {h.giftCode}
+                        </code>
+                        <button
+                          type="button"
+                          data-testid="copy-history-gift-code-btn"
+                          onClick={() => handleCopyCode(copyKey, h.giftCode!)}
+                          className="shrink-0 inline-flex items-center gap-1 rounded bg-[#2A2824] px-2 py-1 text-[10px] font-bold text-white transition hover:bg-[#383530]"
+                        >
+                          {copiedCodeKey === copyKey ? (
+                            <>
+                              <Check className="h-3 w-3 text-[#9FD367]" />
+                              <span>Đã chép</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              <span>Sao chép</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
       ) : (
         <>
-          {/* 2. CS2 / CS:GO Case Roulette Viewport */}
+          {/* 2. Clean CS2 Case Roulette Track */}
           <div
             data-testid="csgo-roulette-viewport"
-            className="relative h-[148px] w-full overflow-hidden rounded-2xl border-2 border-[#2A334B] bg-[#080B12] shadow-[inset_0_0_40px_rgba(0,0,0,0.85),0_10px_28px_rgba(0,0,0,0.5)] select-none"
+            className="relative h-[132px] w-full overflow-hidden rounded-xl border border-[#34312D] bg-[#121110] shadow-inner select-none"
           >
-            {/* Subtle CS2 scanline texture */}
-            <div
-              className="pointer-events-none absolute inset-0 z-10 opacity-25"
-              style={{
-                backgroundImage:
-                  'repeating-linear-gradient(0deg, transparent, transparent 3px, rgba(255,255,255,0.03) 3px, rgba(255,255,255,0.03) 4px)',
-              }}
-            />
-
-            {/* Edge Vignette Shadows */}
+            {/* Soft Left/Right Edge Fade */}
             <div
               className="pointer-events-none absolute inset-0 z-20"
               style={{
                 background:
-                  'linear-gradient(90deg, rgba(8,11,18,0.92) 0%, rgba(8,11,18,0) 14%, rgba(8,11,18,0) 86%, rgba(8,11,18,0.92) 100%)',
+                  'linear-gradient(90deg, rgba(18,17,16,0.95) 0%, rgba(18,17,16,0) 15%, rgba(18,17,16,0) 85%, rgba(18,17,16,0.95) 100%)',
               }}
             />
 
-            {/* Center Golden Laser Needle + Top/Bottom Pointers */}
+            {/* Minimal Center Gold Indicator Line */}
             <div className="pointer-events-none absolute inset-y-0 left-1/2 z-30 -translate-x-1/2">
-              <div className="h-full w-[2.5px] bg-gradient-to-b from-[#FDE68A] via-[#F59E0B] to-[#FDE68A] shadow-[0_0_14px_rgba(245,158,11,0.95)]" />
-              <div className="absolute -top-0.5 left-1/2 -translate-x-1/2 border-x-[7px] border-t-[9px] border-x-transparent border-t-[#FCD34D] drop-shadow-[0_2px_6px_rgba(245,158,11,0.9)]" />
-              <div className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 border-x-[7px] border-b-[9px] border-x-transparent border-b-[#FCD34D] drop-shadow-[0_-2px_6px_rgba(245,158,11,0.9)]" />
+              <div className="h-full w-[2px] bg-[#F59E0B] shadow-[0_0_10px_rgba(245,158,11,0.8)]" />
+              <div className="absolute -top-0.5 left-1/2 -translate-x-1/2 border-x-[5px] border-t-[7px] border-x-transparent border-t-[#FBBF24]" />
+              <div className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 border-x-[5px] border-b-[7px] border-x-transparent border-b-[#FBBF24]" />
             </div>
 
-            {/* Scrolling Track */}
+            {/* Scrolling Item Strip */}
             <div ref={trackWrapRef} className="relative h-full w-full overflow-hidden">
               <div
                 ref={trackRef}
@@ -715,10 +609,8 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
                 }}
               >
                 {stripItems.map((item, idx) => {
-                  const isWinnerCard =
-                    phase === 'revealed' && idx === WINNER_SLOT_INDEX;
-                  const isDimmedOther =
-                    phase === 'revealed' && idx !== WINNER_SLOT_INDEX;
+                  const isWinnerCard = phase === 'revealed' && idx === WINNER_SLOT_INDEX;
+                  const isDimmedOther = phase === 'revealed' && idx !== WINNER_SLOT_INDEX;
 
                   return (
                     <div
@@ -726,51 +618,27 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
                       style={{
                         width: `${CARD_W}px`,
                         minWidth: `${CARD_W}px`,
-                        borderColor: isWinnerCard
-                          ? item.colorHex
-                          : `${item.colorHex}44`,
-                        background: `radial-gradient(circle at 50% 32%, ${item.colorHex}26 0%, rgba(18,22,34,0.96) 74%)`,
-                        boxShadow: isWinnerCard
-                          ? `0 0 28px ${item.colorHex}80, inset 0 0 20px ${item.colorHex}2E`
-                          : undefined,
+                        borderColor: isWinnerCard ? item.colorHex : 'rgba(255,255,255,0.07)',
                       }}
-                      className={`relative flex h-[120px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-xl border p-2 transition-all duration-300 ${
+                      className={`relative flex h-[106px] shrink-0 flex-col items-center justify-center gap-1.5 overflow-hidden rounded-lg border bg-[#1B1A18] px-2 pb-2.5 pt-2 transition-all duration-300 ${
                         isWinnerCard
-                          ? 'z-10 scale-105'
+                          ? 'z-10 scale-105 bg-[#23211E]'
                           : isDimmedOther
-                            ? 'opacity-25 grayscale-[55%]'
+                            ? 'opacity-30'
                             : ''
                       }`}
                     >
-                      <span
-                        style={{
-                          color: item.colorHex,
-                          backgroundColor: `${item.colorHex}1C`,
-                        }}
-                        className="rounded-full px-2 py-0.5 font-display text-[9px] font-bold uppercase tracking-wider"
-                      >
-                        {item.rarityLabelVi}
-                      </span>
-
-                      <div className="relative flex h-14 w-14 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-[#0C0F17]/75 p-0.5 shadow-md">
-                        <img
-                          src={item.thumbSrc}
-                          alt={item.nameVi}
-                          className="h-full w-full rounded-[9px] object-cover"
-                        />
+                      <img
+                        src={item.thumbSrc}
+                        alt={item.nameVi}
+                        className="h-14 w-14 rounded-lg object-cover"
+                      />
+                      <div className="w-full truncate text-center text-[11px] font-bold text-[#EBEBEB]">
+                        {item.shortNameVi}
                       </div>
-
-                      <div className="w-full truncate text-center text-[11px] font-extrabold text-white">
-                        {item.nameVi}
-                      </div>
-
-                      {/* CS2 Bottom Rarity Bar */}
                       <span
-                        style={{
-                          backgroundColor: item.colorHex,
-                          boxShadow: `0 0 10px ${item.colorHex}`,
-                        }}
-                        className="absolute inset-x-0 bottom-0 h-[4px]"
+                        style={{ backgroundColor: item.colorHex }}
+                        className="absolute inset-x-0 bottom-0 h-[3px]"
                       />
                     </div>
                   );
@@ -779,48 +647,30 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
             </div>
           </div>
 
-          {/* 3. Grand Prize Reveal Banner (Direct Unlock OR Duplicate 1-Time Gift Code!) */}
+          {/* 3. Clean Result Bar (Only visible right after landing) */}
           {phase === 'revealed' && wonResult && wonMeta && (
             <div
               data-testid="voice-chest-win-card"
-              style={{
-                borderColor: wonMeta.colorHex,
-                boxShadow: `0 0 36px ${wonMeta.colorHex}33`,
-              }}
-              className="animate-badge-pop relative overflow-hidden rounded-2xl border-2 bg-gradient-to-br from-[#1E2235] via-[#171B2A] to-[#111420] p-4"
+              style={{ borderLeftColor: wonMeta.colorHex }}
+              className="rounded-xl border border-[#36332F] border-l-[3px] bg-[#171614] p-3"
             >
-              <div className="flex flex-col items-center gap-3 sm:flex-row">
-                <div
-                  style={{ borderColor: wonMeta.colorHex }}
-                  className="h-16 w-16 shrink-0 overflow-hidden rounded-2xl border-2 bg-[#0C0F17] p-0.5 shadow-xl"
-                >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-2.5">
                   <img
                     src={wonMeta.thumbSrc}
                     alt={wonMeta.nameVi}
-                    className="h-full w-full rounded-[12px] object-cover"
+                    className="h-11 w-11 shrink-0 rounded-lg object-cover ring-1 ring-white/10"
                   />
-                </div>
-
-                <div className="min-w-0 flex-1 text-center sm:text-left">
-                  {wonResult.outcomeType === 'duplicate_code' ? (
-                    <div className="inline-flex items-center gap-1 rounded-full border border-[#F59E0B]/45 bg-[#F59E0B]/15 px-2.5 py-0.5 font-display text-[10px] font-bold uppercase tracking-wider text-[#FDE68A]">
-                      <Gift className="h-3 w-3 text-[#FCD34D]" />
-                      Quay Trùng Đã Có • Nhận Mã Code 1 Lần
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-extrabold text-white">
+                      {wonMeta.nameVi}
                     </div>
-                  ) : (
-                    <div className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 font-display text-[10px] font-bold uppercase tracking-wider text-[#FDE68A]">
-                      <Sparkles className="h-3 w-3 text-[#FCD34D]" />
-                      Mở Khóa Vĩnh Viễn • {wonMeta.rarityLabelVi}
+                    <div className="text-[11px] text-[#9E9B95]">
+                      {wonResult.outcomeType === 'duplicate_code'
+                        ? 'Đã sở hữu · Nhận mã tặng bạn bè bên dưới'
+                        : 'Đã mở khóa vĩnh viễn vào tài khoản'}
                     </div>
-                  )}
-                  <div className="mt-1 font-display text-base font-bold text-white">
-                    {wonMeta.nameVi}
                   </div>
-                  <p className="mt-0.5 text-[11px] text-slate-300">
-                    {wonResult.outcomeType === 'duplicate_code'
-                      ? 'Bạn đã sở hữu giọng này — gửi Mã Code bên dưới để bạn bè mở khóa vĩnh viễn!'
-                      : wonMeta.taglineVi}
-                  </p>
                 </div>
 
                 {wonResult.outcomeType !== 'duplicate_code' && (
@@ -828,12 +678,14 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
                     type="button"
                     data-testid="equip-won-voice-btn"
                     onClick={handleEquipAndSpeak}
-                    className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#81B64C] to-[#10B981] px-3.5 py-2.5 text-xs font-black text-[#0D150A] shadow-lg transition hover:brightness-110"
+                    className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-[#81B64C] px-3 py-2 text-xs font-extrabold text-[#141E0D] transition hover:bg-[#91C859]"
                   >
-                    <Volume2 className="h-4 w-4" />
-                    {equippedNow || activeVoiceGender === wonResult.wonVoiceId
-                      ? 'Đang trang bị • Nghe lại'
-                      : 'Trang bị & Nghe thử'}
+                    <Volume2 className="h-3.5 w-3.5" />
+                    <span>
+                      {equippedNow || activeVoiceGender === wonResult.wonVoiceId
+                        ? 'Nghe lại'
+                        : 'Trang bị'}
+                    </span>
                   </button>
                 )}
               </div>
@@ -841,55 +693,53 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
               {wonResult.outcomeType === 'duplicate_code' && wonResult.giftCode && (
                 <div
                   data-testid="duplicate-gift-code-box"
-                  className="mt-3 space-y-1.5 rounded-xl border border-[#F59E0B]/45 bg-[#0A0D15] p-3"
+                  className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-[#32302C] bg-[#11100F] px-3 py-2"
                 >
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                    <code
-                      data-testid="won-gift-code-value"
-                      className="select-all break-all font-mono text-xs font-black tracking-wide text-[#FDE68A]"
-                    >
-                      {wonResult.giftCode}
-                    </code>
-                    <button
-                      type="button"
-                      data-testid="copy-won-gift-code-btn"
-                      onClick={() => handleCopyCode('won_reveal', wonResult.giftCode!)}
-                      className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-[#F59E0B] to-[#EA580C] px-3 py-1.5 text-xs font-black text-[#140F07] shadow transition hover:brightness-110"
-                    >
-                      {copiedCodeKey === 'won_reveal' ? (
-                        <>
-                          <Check className="h-3.5 w-3.5" />
-                          <span>Đã sao chép mã!</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" />
-                          <span>Sao chép Mã Code</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  <div className="text-[10.5px] text-slate-400">
-                    Nhập tại <b>Cài Đặt → Mã mở khóa gói giọng nội bộ</b> (1 mã / 1 tài khoản • đã
-                    tự động lưu vào mục <b>Lịch Sử & Mã Code</b>).
-                  </div>
+                  <code
+                    data-testid="won-gift-code-value"
+                    className="min-w-0 flex-1 select-all truncate font-mono text-xs font-bold text-[#FDE68A]"
+                  >
+                    {wonResult.giftCode}
+                  </code>
+                  <button
+                    type="button"
+                    data-testid="copy-won-gift-code-btn"
+                    onClick={() => handleCopyCode('won_reveal', wonResult.giftCode!)}
+                    className="shrink-0 inline-flex items-center gap-1.5 rounded-md bg-[#F59E0B] px-2.5 py-1 text-[11px] font-extrabold text-[#181208] transition hover:brightness-110"
+                  >
+                    {copiedCodeKey === 'won_reveal' ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" />
+                        <span>Đã chép</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>Sao chép</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               )}
             </div>
           )}
 
-          {/* 4. Primary Spin / Unlock Action Button (Always spin-ready whenever balance >= 10!) */}
+          {/* 4. Single Primary Action Button */}
           {balance < VOICE_CHEST_COST_GEMS && !isBusy ? (
             <button
               type="button"
               data-testid="voice-chest-need-gems-btn"
               onClick={onRequestMoreGems}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#F59E0B]/45 bg-gradient-to-r from-[#2D2115] via-[#261B2E] to-[#23192D] px-4 py-3 text-xs font-extrabold text-[#FDE68A] shadow-lg transition hover:border-[#F59E0B] hover:brightness-110"
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#3C3934] bg-[#262421] px-4 py-2.5 text-xs font-bold text-[#EBEBEB] transition hover:border-[#81B64C]/60 hover:text-white"
             >
-              <Coins className="h-4 w-4 text-[#F59E0B]" />
+              <img
+                src="/assets/icons/gem.png"
+                alt=""
+                aria-hidden="true"
+                className="h-4 w-4 object-contain"
+              />
               <span>
-                Cần {VOICE_CHEST_COST_GEMS} Gems để mở rương (Thiếu{' '}
-                {VOICE_CHEST_COST_GEMS - balance} Gems) • Nhận / Nạp thêm ngay
+                Cần {VOICE_CHEST_COST_GEMS} Gems (Thiếu {VOICE_CHEST_COST_GEMS - balance}) · Nhận thêm Gem
               </span>
             </button>
           ) : (
@@ -898,80 +748,71 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
               data-testid="spin-voice-chest-btn"
               disabled={isBusy}
               onClick={() => void handleStartSpin()}
-              className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#EC4899] px-5 py-3 font-display text-sm font-bold uppercase tracking-wider text-white shadow-[0_8px_24px_rgba(147,51,234,0.45),inset_0_1px_0_rgba(255,255,255,0.25)] transition hover:brightness-110 active:translate-y-[1px] disabled:cursor-not-allowed disabled:opacity-60"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#81B64C] px-5 py-2.5 text-sm font-extrabold text-[#131D0C] shadow transition hover:bg-[#8FC657] active:translate-y-[0.5px] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isBusy ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>
-                    {phase === 'unlocking' ? 'Đang mở khóa rương...' : 'Đang quay vật phẩm...'}
-                  </span>
+                  <span>{phase === 'unlocking' ? 'Đang mở...' : 'Đang quay...'}</span>
                 </>
               ) : (
                 <>
-                  <img
-                    src="/assets/icons/gem.png"
-                    alt=""
-                    aria-hidden="true"
-                    className="h-5 w-5 object-contain"
-                  />
-                  <span>
-                    {phase === 'revealed'
-                      ? `Mở Tiếp Rương Khác • ${VOICE_CHEST_COST_GEMS} Gems`
-                      : `Mở Rương Giọng Đọc • ${VOICE_CHEST_COST_GEMS} Gems`}
+                  <span>{phase === 'revealed' ? 'Mở tiếp rương khác' : 'Mở Rương'}</span>
+                  <span className="inline-flex items-center gap-1 rounded-md bg-black/15 px-2 py-0.5 font-mono text-xs font-black">
+                    <img
+                      src="/assets/icons/gem.png"
+                      alt=""
+                      aria-hidden="true"
+                      className="h-3.5 w-3.5 object-contain"
+                    />
+                    {VOICE_CHEST_COST_GEMS}
                   </span>
                 </>
               )}
             </button>
           )}
 
-          {/* 5. Case Contents & Fixed Base Drop Rates (Owned voices show "Đã có • Nhận Code") */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
-              <span>Vật Phẩm Trong Rương (5 Giọng Đọc)</span>
-              <span className="text-[10px] font-semibold normal-case text-slate-400">
-                Quay trùng giọng đã có → Nhận Code 1 lần
-              </span>
+          {/* 5. Minimal CS2 5-Slot Horizontal Container Drops Strip */}
+          <div className="space-y-1.5 pt-0.5">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-[#8E8C88]">
+              <span>Vật phẩm trong rương</span>
+              <span>Tỷ lệ rơi</span>
             </div>
 
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
               {poolWithOdds.map((item) => (
                 <div
                   key={item.voiceId}
-                  style={{
-                    borderLeftColor: item.colorHex,
-                  }}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] border-l-[3.5px] bg-[#0E121B] px-2.5 py-2 transition hover:bg-[#151B28]"
+                  title={`${item.nameVi} (${item.dropChancePct}%)${item.owned ? ' · Đã sở hữu' : ''}`}
+                  className="relative flex flex-col items-center overflow-hidden rounded-lg border border-[#2F2D29] bg-[#171614] px-1.5 pb-2 pt-2 text-center"
                 >
-                  <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="relative">
                     <img
                       src={item.thumbSrc}
                       alt={item.nameVi}
-                      className="h-9 w-9 shrink-0 rounded-lg border border-white/10 object-cover"
+                      className="h-10 w-10 rounded-md object-cover sm:h-11 sm:w-11"
                     />
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-extrabold text-white">
-                        {item.nameVi}
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          style={{ color: item.colorHex }}
-                          className="font-display text-[10px] font-bold uppercase tracking-wide"
-                        >
-                          {item.rarityLabelVi}
-                        </span>
-                        {item.owned && (
-                          <span className="rounded bg-[#F59E0B]/15 px-1.5 py-0.2 text-[9px] font-extrabold text-[#FDE68A]">
-                            Đã có → Code
-                          </span>
-                        )}
-                      </div>
-                    </div>
+                    {item.owned && (
+                      <span
+                        title="Đã sở hữu"
+                        className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full border border-[#171614] bg-[#81B64C] text-[#111A0B]"
+                      >
+                        <Check className="h-2.5 w-2.5 stroke-[3]" />
+                      </span>
+                    )}
                   </div>
 
-                  <span className="shrink-0 rounded-lg bg-white/[0.06] px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums text-slate-200">
+                  <span className="mt-1.5 w-full truncate text-[10.5px] font-bold text-[#E5E4E0]">
+                    {item.shortNameVi}
+                  </span>
+                  <span className="font-mono text-[10px] tabular-nums text-[#8E8C88]">
                     {item.dropChancePct}%
                   </span>
+
+                  <span
+                    style={{ backgroundColor: item.colorHex }}
+                    className="absolute inset-x-0 bottom-0 h-[2.5px]"
+                  />
                 </div>
               ))}
             </div>
