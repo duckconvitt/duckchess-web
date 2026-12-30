@@ -751,13 +751,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-3">
                     <img
-                      src={
-                        (luffyRaidStats?.winsCount ?? 0) > 0 || luffyRaidStats?.voiceUnlocked
-                          ? '/assets/bosses/luffy/gear5-avatar.jpg'
-                          : '/assets/bosses/luffy/gear1-avatar.jpg'
-                      }
+                      src="/assets/bosses/luffy/luffy-split-avatar.png"
                       alt="Boss Luffy"
-                      className="h-12 w-12 shrink-0 rounded-xl border border-[#F59E0B]/70 object-cover shadow"
+                      className="h-14 w-14 shrink-0 object-contain select-none drop-shadow-[0_3px_8px_rgba(0,0,0,0.65)]"
                     />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">

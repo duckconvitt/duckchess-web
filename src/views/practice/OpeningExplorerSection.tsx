@@ -513,7 +513,7 @@ export const OpeningExplorerSection: React.FC<OpeningExplorerSectionProps> = ({
         <div className="flex items-center justify-between gap-2 rounded-t-xl border-b border-[#1E1D1A] bg-[#21201D] px-4 py-3">
           <div className="flex items-center gap-2 text-sm font-extrabold text-white">
             <GameIcon name="open-book" className="h-4 w-4 text-[#F5C563]" />
-            Sổ Tay Khai Cuộc Tương Tác
+            <span>Khai Cuộc Chuẩn</span>
           </div>
           <span className="font-mono text-[11px] font-bold text-[#81B64C]">
             {masteredSet.size}/{OPENING_REPERTOIRE.length} đã thuộc
@@ -525,10 +525,10 @@ export const OpeningExplorerSection: React.FC<OpeningExplorerSectionProps> = ({
             messageVi={coachMessage}
             turnLabel={
               subMode === 'guided'
-                ? 'Học Kế Hoạch & Đường Áp Lực'
+                ? 'Xem từng nước triển khai'
                 : subMode === 'trap'
-                  ? 'Giải Phẫu Cạm Bẫy Khai Cuộc'
-                  : 'Thi Thuộc Bài Không Nhìn Sách'
+                  ? 'Xem cạm bẫy hay gặp'
+                  : 'Tự kéo quân đi thuộc bài'
             }
             turnColor={activeOpening.playerSide}
             mood={
@@ -603,45 +603,42 @@ export const OpeningExplorerSection: React.FC<OpeningExplorerSectionProps> = ({
           </div>
 
           {/* 3 Mode Switcher */}
-          <div className="grid grid-cols-3 gap-1.5 shrink-0">
+          <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#32302C] bg-[#181715] p-1 shrink-0">
             <button
               type="button"
               data-testid="opening-mode-guided"
               onClick={() => selectOpening(activeOpening, 'guided')}
-              className={`flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-[11px] font-extrabold transition ${
+              className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-extrabold transition ${
                 subMode === 'guided'
-                  ? 'border-[#81B64C] bg-[#81B64C]/25 text-white'
-                  : 'border-[#3B3936] bg-[#21201D] text-[#A7A6A2] hover:text-white'
+                  ? 'bg-[#81B64C] text-[#141E0D] shadow-sm'
+                  : 'text-[#A7A6A2] hover:text-white'
               }`}
             >
-              <GameIcon name="open-book" className="h-3.5 w-3.5 text-[#81B64C]" />
-              Học Kế Hoạch
+              <span>Xem Nước Đi</span>
             </button>
             <button
               type="button"
               data-testid="opening-mode-trap"
               onClick={() => selectOpening(activeOpening, 'trap')}
-              className={`flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-[11px] font-extrabold transition ${
+              className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-extrabold transition ${
                 subMode === 'trap'
-                  ? 'border-[#FA412D] bg-[#FA412D]/20 text-white'
-                  : 'border-[#3B3936] bg-[#21201D] text-[#A7A6A2] hover:text-white'
+                  ? 'bg-[#FA412D] text-white shadow-sm'
+                  : 'text-[#A7A6A2] hover:text-white'
               }`}
             >
-              <GameIcon name="wolf-trap" className="h-3.5 w-3.5 text-[#FA412D]" />
-              Xem Cạm Bẫy
+              <span>Bẫy Hay Gặp</span>
             </button>
             <button
               type="button"
               data-testid="opening-mode-drill"
               onClick={() => selectOpening(activeOpening, 'drill')}
-              className={`flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-[11px] font-extrabold transition ${
+              className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-extrabold transition ${
                 subMode === 'drill'
-                  ? 'border-[#38BDF8] bg-[#38BDF8]/20 text-white'
-                  : 'border-[#3B3936] bg-[#21201D] text-[#A7A6A2] hover:text-white'
+                  ? 'bg-[#38BDF8] text-[#0C1924] shadow-sm'
+                  : 'text-[#A7A6A2] hover:text-white'
               }`}
             >
-              <GameIcon name="chess-knight" className="h-3.5 w-3.5 text-[#38BDF8]" />
-              Thi Thuộc Bài
+              <span>Tự Đi Thuộc</span>
             </button>
           </div>
 

@@ -545,27 +545,13 @@ export const LuffyBossChallengeCard: React.FC<{
           coolingDown ? 'opacity-[0.26] saturate-[0.25] contrast-90 select-none' : ''
         }`}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div
-            className={`relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border-2 bg-[#14110E] ${
-              isReadyToChallenge
-                ? 'border-[#FB923C] shadow-[0_0_18px_rgba(249,115,22,0.55)]'
-                : 'border-[#F59E0B]/80 shadow-[0_0_16px_rgba(245,158,11,0.24)]'
-            }`}
-          >
-            <img
-              src={
-                isLuffyVoiceUnlocked
-                  ? '/assets/bosses/luffy/gear5-avatar.jpg'
-                  : '/assets/bosses/luffy/gear1-avatar.jpg'
-              }
-              alt="Boss Monkey D. Luffy"
-              className="h-full w-full object-cover select-none"
-            />
-            <span className="absolute inset-x-0 bottom-0 bg-black/80 py-[0.5px] text-center font-mono text-[8px] font-black tracking-wider text-[#FCD34D]">
-              4 GEAR
-            </span>
-          </div>
+        <div className="flex min-w-0 items-center gap-3">
+          <img
+            src="/assets/bosses/luffy/luffy-split-avatar.png"
+            alt="Boss Monkey D. Luffy"
+            data-testid="luffy-boss-frameless-avatar"
+            className="h-[62px] w-[62px] -my-2.5 -ml-1 self-end shrink-0 object-contain object-bottom select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.72)] transition-transform duration-200 group-hover:scale-105"
+          />
 
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">

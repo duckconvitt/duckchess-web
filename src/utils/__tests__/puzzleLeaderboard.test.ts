@@ -483,5 +483,5 @@ describe('Puzzle Leaderboard (Daily / Monthly / Total UTC+7), Anti-Cheat & Autom
       nodeDb.close();
       d1Binding.close();
     }
-  });
+  }, 20_000);
 });

@@ -353,32 +353,32 @@ export const VisionAndEndgameSection: React.FC = () => {
   return (
     <div className="space-y-4">
       {/* Sub-mode Switcher Pill */}
-      <div className="mx-auto flex max-w-md rounded-xl border border-[#3B3936] bg-[#21201D] p-1">
+      <div className="mx-auto grid max-w-sm grid-cols-2 rounded-xl border border-[#32302C] bg-[#181715] p-1">
         <button
           type="button"
           data-testid="skill-tab-endgame"
           onClick={() => setSubTab('endgame')}
-          className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-extrabold transition ${
+          className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-extrabold transition ${
             subTab === 'endgame'
-              ? 'bg-[#81B64C] text-white shadow'
+              ? 'bg-[#81B64C] text-[#141E0D] shadow-sm'
               : 'text-[#A7A6A2] hover:text-white'
           }`}
         >
           <GameIcon name="chess-king" className="h-3.5 w-3.5" />
-          6 Tàn Cuộc Cốt Lõi
+          <span>Tàn Cuộc (6 bài)</span>
         </button>
         <button
           type="button"
           data-testid="skill-tab-coordinates"
           onClick={() => setSubTab('coordinates')}
-          className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-extrabold transition ${
+          className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-extrabold transition ${
             subTab === 'coordinates'
-              ? 'bg-[#81B64C] text-white shadow'
+              ? 'bg-[#81B64C] text-[#141E0D] shadow-sm'
               : 'text-[#A7A6A2] hover:text-white'
           }`}
         >
           <GameIcon name="empty-chessboard" className="h-3.5 w-3.5" />
-          Đua Tọa Độ 60 Giây
+          <span>Tọa Độ 60 Giây</span>
         </button>
       </div>
 
@@ -554,6 +554,18 @@ export const VisionAndEndgameSection: React.FC = () => {
               onRawSquareClick={handleCoordinateSquareClick}
               useViewportSizing
             />
+            {!coordRunning && (
+              <div className="absolute inset-0 z-20 flex items-center justify-center rounded-lg bg-[#12110F]/60 backdrop-blur-[2px]">
+                <button
+                  type="button"
+                  onClick={startCoordinateRun}
+                  className="btn-chess-primary px-5 py-3 text-sm shadow-2xl"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  <span>Bắt đầu bấm Tọa Độ 60s</span>
+                </button>
+              </div>
+            )}
             {coordRunning && (
               <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
                 <div className="rounded-2xl border-2 border-[#F5C563]/80 bg-[#181715]/80 px-7 py-4 text-center shadow-[0_12px_32px_rgba(0,0,0,0.65)] backdrop-blur-[2px]">

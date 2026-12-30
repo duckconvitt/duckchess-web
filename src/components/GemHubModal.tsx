@@ -685,9 +685,9 @@ export const GemHubModal: React.FC<{
                   <div className="flex items-center justify-between gap-3 px-3.5 py-3.5">
                     <div className="flex min-w-0 items-center gap-3">
                       <img
-                        src="/assets/bosses/luffy/gear5-avatar.jpg"
+                        src="/assets/bosses/luffy/luffy-split-avatar.png"
                         alt="Boss Luffy"
-                        className="h-10 w-10 shrink-0 rounded-lg object-cover ring-1 ring-white/10"
+                        className="h-11 w-11 shrink-0 object-contain select-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.55)]"
                       />
                       <div className="min-w-0">
                         <div className="truncate text-xs font-bold text-white">
