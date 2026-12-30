@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import { Check } from 'lucide-react';
 import { GameIcon } from './GameIcon';
@@ -199,6 +199,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
   } | null>(null);
   const rightDragFromRef = useRef<Square | null>(null);
   const rightDragColorRef = useRef<UserMarkColor>('orange');
+  const boardContainerRef = useRef<HTMLDivElement | null>(null);
 
   const pieceRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const trailSvgRef = useRef<SVGSVGElement | null>(null);
@@ -271,18 +272,115 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
     };
   }, []);
 
+  const resolveSquareFromClientPoint = useCallback(
+    (clientX: number, clientY: number): Square | null => {
+      const el = boardContainerRef.current;
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      if (
+        clientX < rect.left ||
+        clientX > rect.right ||
+        clientY < rect.top ||
+        clientY > rect.bottom
+      ) {
+        return null;
+      }
+      const col = Math.min(
+        7,
+        Math.max(0, Math.floor(((clientX - rect.left) / rect.width) * 8)),
+      );
+      const row = Math.min(
+        7,
+        Math.max(0, Math.floor(((clientY - rect.top) / rect.height) * 8)),
+      );
+      const file = orientation === 'white' ? FILES[col] : FILES[7 - col];
+      const rank = orientation === 'white' ? RANKS[row] : RANKS[7 - row];
+      return `${file}${rank}` as Square;
+    },
+    [orientation],
+  );
+
+  const commitRightClickAnnotation = useCallback(
+    (fromSq: Square, toSq: Square, finalColor: UserMarkColor) => {
+      if (fromSq === toSq) {
+        setUserMarkedSquares((prev) => {
+          const next = { ...prev };
+          if (next[toSq] === finalColor) {
+            delete next[toSq];
+          } else {
+            next[toSq] = finalColor;
+          }
+          return next;
+        });
+      } else {
+        setUserArrows((prev) => {
+          const existingIdx = prev.findIndex((a) => a.from === fromSq && a.to === toSq);
+          if (existingIdx >= 0) {
+            const existingColor = prev[existingIdx].color ?? 'orange';
+            if (existingColor === finalColor) {
+              return prev.filter((_, idx) => idx !== existingIdx);
+            }
+            const next = [...prev];
+            next[existingIdx] = {
+              ...next[existingIdx],
+              color: finalColor,
+            };
+            return next;
+          }
+          return [
+            ...prev,
+            {
+              from: fromSq,
+              to: toSq,
+              color: finalColor,
+              isKnightL: isKnightJumpGeometry(fromSq, toSq),
+            },
+          ];
+        });
+      }
+    },
+    [],
+  );
+
   const isRightDragging = rightDragPreview !== null;
   useEffect(() => {
     if (!isRightDragging) return;
-    const handleWindowMouseUp = () => {
+    const handleWindowMouseMove = (ev: MouseEvent) => {
+      const fromSq = rightDragFromRef.current;
+      if (!fromSq) return;
+      const targetSq = resolveSquareFromClientPoint(ev.clientX, ev.clientY);
+      if (!targetSq) return;
+      const hasMod = ev.shiftKey || ev.altKey || ev.ctrlKey || ev.metaKey;
+      const color = hasMod ? resolveRightClickColor(ev) : rightDragColorRef.current;
+      setRightDragPreview((prev) =>
+        prev && prev.from === fromSq && prev.to === targetSq && prev.color === color
+          ? prev
+          : { from: fromSq, to: targetSq, color },
+      );
+    };
+    const handleWindowMouseUp = (ev: MouseEvent) => {
+      const fromSq = rightDragFromRef.current;
+      if (!fromSq) {
+        setRightDragPreview(null);
+        return;
+      }
+      const hasMod = ev.shiftKey || ev.altKey || ev.ctrlKey || ev.metaKey;
+      const finalColor = hasMod ? resolveRightClickColor(ev) : rightDragColorRef.current;
+      const targetSq = resolveSquareFromClientPoint(ev.clientX, ev.clientY);
       rightDragFromRef.current = null;
       setRightDragPreview(null);
+      if (targetSq) {
+        commitRightClickAnnotation(fromSq, targetSq, finalColor);
+      }
     };
+    window.addEventListener('mousemove', handleWindowMouseMove);
     window.addEventListener('mouseup', handleWindowMouseUp);
     return () => {
+      window.removeEventListener('mousemove', handleWindowMouseMove);
       window.removeEventListener('mouseup', handleWindowMouseUp);
     };
-  }, [isRightDragging]);
+  }, [commitRightClickAnnotation, isRightDragging, resolveSquareFromClientPoint]);
 
   const { emptyTargets, captureTargets, castleRookTargets } = useMemo(() => {
     if (!selectedSquare || !interactive || canPremove) {
@@ -929,6 +1027,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
 
   return (
     <div
+      ref={boardContainerRef}
       onContextMenu={(e) => {
         e.preventDefault();
         if (!rightDragFromRef.current && (queuedPremove || premoveSelectedSquare)) {
@@ -936,7 +1035,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
           setPremoveSelectedSquare(null);
         }
       }}
-      className={`relative aspect-square select-none overflow-hidden rounded-[4px] shadow-[0_10px_28px_rgba(0,0,0,0.48)] ${resolvedSizeClass} ${className}`}
+      className={`relative aspect-square select-none touch-manipulation overflow-hidden rounded-[4px] shadow-[0_10px_28px_rgba(0,0,0,0.48)] ${resolvedSizeClass} ${className}`}
     >
       <div className="grid h-full w-full grid-cols-8 grid-rows-8">
         {orderedRanks.map((rank, rIdx) =>
@@ -983,19 +1082,25 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
               <div
                 key={sq}
                 role="button"
-                tabIndex={0}
+                tabIndex={-1}
                 aria-label={`Ô ${sq}`}
+                data-square={sq}
                 data-premove={isPremoveQueuedSq ? 'true' : undefined}
                 data-user-mark={userMarkColor}
                 style={{ backgroundColor: bgHex }}
-                onClick={() => handleSquareClick(sq)}
+                onClick={(e) => {
+                  if (e.ctrlKey && e.button === 0) return;
+                  handleSquareClick(sq);
+                }}
                 onMouseDown={(e) => {
-                  if (e.button === 0 && rightDragFromRef.current) {
+                  const isMacCtrlRightClick = e.button === 0 && e.ctrlKey && !selectedSquare;
+                  if (e.button === 0 && !isMacCtrlRightClick && rightDragFromRef.current) {
                     rightDragFromRef.current = null;
                     setRightDragPreview(null);
                     return;
                   }
-                  if (e.button === 2) {
+                  if (e.button === 2 || isMacCtrlRightClick) {
+                    e.preventDefault();
                     if (queuedPremove || premoveSelectedSquare) {
                       setQueuedPremove(null);
                       setPremoveSelectedSquare(null);
@@ -1006,7 +1111,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
                     if (selectedSquare !== null) {
                       setSelectedSquare(null);
                     }
-                    const color = resolveRightClickColor(e);
+                    const color = isMacCtrlRightClick ? 'orange' : resolveRightClickColor(e);
                     rightDragFromRef.current = sq;
                     rightDragColorRef.current = color;
                     setRightDragPreview({ from: sq, to: sq, color });
@@ -1025,52 +1130,19 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
                   }
                 }}
                 onMouseUp={(e) => {
-                  if (e.button === 2 && rightDragFromRef.current) {
+                  if ((e.button === 2 || (e.button === 0 && e.ctrlKey)) && rightDragFromRef.current) {
+                    e.stopPropagation();
                     const fromSq = rightDragFromRef.current;
                     const hasMod = e.shiftKey || e.altKey || e.ctrlKey || e.metaKey;
-                    const finalColor = hasMod
-                      ? resolveRightClickColor(e)
-                      : rightDragColorRef.current;
+                    const finalColor =
+                      e.button === 0 && e.ctrlKey && !e.shiftKey && !e.altKey
+                        ? 'orange'
+                        : hasMod
+                          ? resolveRightClickColor(e)
+                          : rightDragColorRef.current;
                     rightDragFromRef.current = null;
                     setRightDragPreview(null);
-                    if (fromSq === sq) {
-                      setUserMarkedSquares((prev) => {
-                        const next = { ...prev };
-                        if (next[sq] === finalColor) {
-                          delete next[sq];
-                        } else {
-                          next[sq] = finalColor;
-                        }
-                        return next;
-                      });
-                    } else {
-                      setUserArrows((prev) => {
-                        const existingIdx = prev.findIndex(
-                          (a) => a.from === fromSq && a.to === sq,
-                        );
-                        if (existingIdx >= 0) {
-                          const existingColor = prev[existingIdx].color ?? 'orange';
-                          if (existingColor === finalColor) {
-                            return prev.filter((_, idx) => idx !== existingIdx);
-                          }
-                          const next = [...prev];
-                          next[existingIdx] = {
-                            ...next[existingIdx],
-                            color: finalColor,
-                          };
-                          return next;
-                        }
-                        return [
-                          ...prev,
-                          {
-                            from: fromSq,
-                            to: sq,
-                            color: finalColor,
-                            isKnightL: isKnightJumpGeometry(fromSq, sq),
-                          },
-                        ];
-                      });
-                    }
+                    commitRightClickAnnotation(fromSq, sq, finalColor);
                   }
                 }}
                 onDragOver={(e) => {

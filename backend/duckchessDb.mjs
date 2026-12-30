@@ -49,6 +49,7 @@ import {
   generateRandomAlnum16,
   getVietnamDateYmd,
   hasConflictingDualSepayMemos,
+  isExtensionVipOnlySepayPayload,
   LUFFY_WIN_REWARD_GEMS,
   mapVoiceChestHistoryRow,
   normalizeSepayBankAccount,
@@ -1978,6 +1979,17 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
         granted: false,
         status: 'ambiguous_dual_memo',
         reason: 'ambiguous_dual_memo',
+        gemsAwarded: 0,
+      };
+    }
+
+    if (isExtensionVipOnlySepayPayload(payload)) {
+      return {
+        success: true,
+        duplicate: false,
+        granted: false,
+        status: 'ignored_ext_billing',
+        reason: 'ignored_ext_billing',
         gemsAwarded: 0,
       };
     }

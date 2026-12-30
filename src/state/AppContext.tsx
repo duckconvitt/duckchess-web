@@ -26,6 +26,7 @@ import {
   apiUpdateAccountMeta,
   apiUpgradeGuestAccount,
   clearAllClientSessionStorage,
+  getStoredSessionToken,
   hasActiveSessionAuth,
   type CreateMatchPayload,
   type LoginPayload,
@@ -622,9 +623,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const endpoint = options?.forceFormSync
           ? '/api/voice/status?syncForm=1'
           : '/api/voice/status';
+        const bearerToken = getStoredSessionToken();
         const res = await fetch(endpoint, {
           method: 'GET',
           credentials: 'same-origin',
+          headers: {
+            Accept: 'application/json',
+            'X-DuckChess-Client': 'web-v1',
+            ...(bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {}),
+          },
         });
         if (!res.ok) {
           setVoiceStatusResolvedUserId(activeUserId);

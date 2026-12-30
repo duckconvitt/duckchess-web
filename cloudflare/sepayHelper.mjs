@@ -326,8 +326,27 @@ export function hasConflictingDualSepayMemos(payloadOrText) {
   const stripped = upper.replace(/DCGEM[\s._-]*(?:DC[\s._-]*)?[0-9A-Z]{6}(?![0-9A-Z])/gi, ' ');
   const hasExtVipCode =
     /\b(?:DUCK|DC)[\s._-]*\d{5,8}\b/.test(stripped) ||
-    /\bDUCK[\s._-]*[A-Z0-9]{4,16}\b/.test(stripped);
+    /\bDUCK[\s._-]*(?=[A-Z0-9]{4,16}\b)[A-Z0-9]*\d[A-Z0-9]*\b/.test(stripped);
   return hasExtVipCode;
+}
+
+/**
+ * Returns `true` when a transfer memo belongs exclusively to DuckChess Chrome Extension VIP
+ * (`DUCK123456` / `O5CH...-DUCK...`) with NO `DCGEM...` Web Gem Donate token, so the Web Gem
+ * webhook cleanly ignores it without logging a false-alarm `unmatched_user` row.
+ */
+export function isExtensionVipOnlySepayPayload(payloadOrText) {
+  const combined =
+    typeof payloadOrText === 'string'
+      ? payloadOrText
+      : [payloadOrText?.code, payloadOrText?.content, payloadOrText?.description]
+          .filter(Boolean)
+          .map((v) => String(v))
+          .join(' ');
+  const upper = combined.toUpperCase();
+  const hasGemCode = /DCGEM[\s._-]*(?:DC[\s._-]*)?[0-9A-Z]{6}(?![0-9A-Z])/i.test(upper);
+  if (hasGemCode) return false;
+  return /\bDUCK[\s._-]*\d{4,10}\b/.test(upper) || /-[\s._]*DUCK[0-9A-Z]{4,12}\b/.test(upper);
 }
 
 /**

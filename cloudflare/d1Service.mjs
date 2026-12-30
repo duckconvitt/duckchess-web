@@ -36,6 +36,7 @@ import {
   extractPublicCodeFromSepayPayload,
   getVietnamDateYmd,
   hasConflictingDualSepayMemos,
+  isExtensionVipOnlySepayPayload,
   LUFFY_WIN_REWARD_GEMS,
   mapVoiceChestHistoryRow,
   normalizeSepayBankAccount,
@@ -3081,6 +3082,18 @@ export function createCloudflareD1Service(d1) {
         granted: false,
         status: 'ambiguous_dual_memo',
         reason: 'ambiguous_dual_memo',
+        gemsAwarded: 0,
+      };
+    }
+
+    // Ignore Chrome Extension VIP transfers sharing the same SePay VA (`DUCKxxxxxx`) so they don't pollute `sepay_webhook_logs`
+    if (isExtensionVipOnlySepayPayload(payload)) {
+      return {
+        success: true,
+        duplicate: false,
+        granted: false,
+        status: 'ignored_ext_billing',
+        reason: 'ignored_ext_billing',
         gemsAwarded: 0,
       };
     }

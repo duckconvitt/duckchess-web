@@ -326,9 +326,32 @@ export const SettingsView: React.FC = () => {
               1. Chọn Giọng Huấn Luyện Viên
             </h2>
           </div>
-          <span className="text-xs font-semibold text-[#9E9B95]">
-            Áp dụng đồng bộ cho Học Vượt Ải, Đấu Bot, Định Vị Elo & Phân Tích Ván
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-[#9E9B95]">
+              Giọng đã mở khóa gắn vĩnh viễn với tài khoản · Đổi qua lại 1 chạm không mất
+            </span>
+            <button
+              type="button"
+              data-testid="sync-owned-voices-btn"
+              disabled={reviewCheckLoading}
+              onClick={async () => {
+                setReviewCheckLoading(true);
+                try {
+                  await refreshVoiceStatus({ forceFormSync: true });
+                  setUnlockFeedback({
+                    ok: true,
+                    text: 'Đã đồng bộ toàn bộ giọng đọc gắn với tài khoản của bạn từ máy chủ!',
+                  });
+                } finally {
+                  setReviewCheckLoading(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#3E3B36] bg-[#1C1B18] px-2.5 py-1 text-[11px] font-bold text-[#D5D2CC] transition hover:border-[#81B64C]/60 hover:text-white disabled:opacity-50"
+            >
+              <RotateCcw className={`h-3 w-3 text-[#81B64C] ${reviewCheckLoading ? 'animate-spin' : ''}`} />
+              <span>Đồng bộ giọng đã sở hữu</span>
+            </button>
+          </div>
         </div>
 
         {/* Unlocked Internal Voice Cards (Only visible to accounts with redeemed invite codes!) */}

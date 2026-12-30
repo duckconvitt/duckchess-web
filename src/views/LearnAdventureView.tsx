@@ -1318,8 +1318,15 @@ export const LearnAdventureView: React.FC<LearnAdventureViewProps> = () => {
               )}
             </div>
 
-            <div className="rounded-xl border border-[#3B3936] bg-[#21201D] p-3.5 text-center text-xs text-[#A7A6A2]">
-              Kéo hoặc bấm chọn quân cờ trên bàn cờ bên trái để giải ải. Hỗ trợ kéo Vua thẳng lên Xe để Nhập thành.
+            <div className="rounded-xl border border-[#3B3936] bg-[#21201D] p-3 text-center text-xs text-[#A7A6A2] space-y-1">
+              <div>
+                Kéo hoặc bấm chọn quân cờ trên bàn cờ bên trái để giải ải. Hỗ trợ kéo Vua thẳng lên Xe để Nhập thành.
+              </div>
+              {activeLesson?.stageId === 'stage-0' && (
+                <div className="text-[11px] font-semibold text-[#9FD367]">
+                  Chuẩn bàn cờ Quốc tế FIDE: Ô sáng luôn ở góc phải (h1 / a8) · Hậu đứng đúng màu ô (Hậu Trắng d1 ô sáng, Hậu Đen d8 ô tối).
+                </div>
+              )}
             </div>
           </div>
         )}

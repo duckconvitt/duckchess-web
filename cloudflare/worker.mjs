@@ -827,7 +827,8 @@ export default {
     if (request.method === 'GET' && url.pathname === '/api/voice/status') {
       try {
         enforceMemoryRateLimit(`voice_status:${clientIp}`, 30, 60_000);
-        const token = extractSessionToken(request);
+        const sessionExtract = extractSessionTokenFromHeaders((h) => request.headers.get(h));
+        const token = sessionExtract.token;
         if (!token) {
           return jsonResponse({ ok: true, unlocked: false, unlockedVoices: [], grants: {} });
         }
@@ -861,6 +862,9 @@ export default {
         const grants = {};
         const unlockedVoices = [];
         const setCookies = [];
+        if (sessionExtract.source === 'bearer') {
+          setCookies.push(buildSessionSetCookieHeader(token, isSecure));
+        }
         for (const item of unlocks) {
           if (isInternalVoiceId(item.voiceId)) {
             unlockedVoices.push(item.voiceId);
