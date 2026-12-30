@@ -88,7 +88,7 @@ ctx.onmessage = (ev: MessageEvent<EngineWorkerRequest>) => {
       } catch {
         evalAfterCp = 0;
       }
-      const analysis = analyzeSingleMoveWithCoach(req.fenBefore, req.uci);
+      const analysis = analyzeSingleMoveWithCoach(req.fenBefore, req.uci, 95);
       ctx.postMessage({
         id: req.id,
         type: 'analyzeMove',

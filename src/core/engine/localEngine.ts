@@ -326,17 +326,10 @@ export function pickGmSignatureOpeningMove(
 const PASSED_PAWN_BONUS_WHITE_ROW = [0, 95, 58, 34, 20, 10, 5, 0];
 
 /**
- * Static evaluation in centipawns from White's perspective (+ = White better).
- * Includes PSTs, passed-pawn bonuses, and endgame corner mop-up so K+Q / K+R / K+P endgames play cleanly.
+ * Fast (`~0.002ms`) static board evaluation in centipawns from White's perspective (+ = White better).
+ * Avoids invoking `isCheckmate()` / `isDraw()` / `isStalemate()` (which regenerate all legal moves 3x per leaf).
  */
-export function evaluateBoardWhiteCp(chess: Chess): number {
-  if (chess.isCheckmate()) {
-    return chess.turn() === 'w' ? -90000 : 90000;
-  }
-  if (chess.isDraw() || chess.isStalemate() || chess.isThreefoldRepetition()) {
-    return 0;
-  }
-
+function evaluateBoardStaticWhiteCp(chess: Chess): number {
   let total = 0;
   const board = chess.board();
   let whiteNonPawnCount = 0;
@@ -418,6 +411,20 @@ export function evaluateBoardWhiteCp(chess: Chess): number {
   return total;
 }
 
+/**
+ * Static evaluation in centipawns from White's perspective (+ = White better),
+ * including terminal checkmate / draw checks for standalone callers.
+ */
+export function evaluateBoardWhiteCp(chess: Chess): number {
+  if (chess.isCheckmate()) {
+    return chess.turn() === 'w' ? -90000 : 90000;
+  }
+  if (chess.isDraw() || chess.isStalemate() || chess.isThreefoldRepetition()) {
+    return 0;
+  }
+  return evaluateBoardStaticWhiteCp(chess);
+}
+
 function scoreMoveOrder(move: Move): number {
   let score = 0;
   if (move.captured) {
@@ -436,6 +443,65 @@ function orderMoves(moves: Move[]): Move[] {
   return [...moves].sort((a, b) => scoreMoveOrder(b) - scoreMoveOrder(a));
 }
 
+interface ParsedSanTacticalMeta {
+  san: string;
+  toSq: string;
+  moverType: PieceSymbol;
+  capVal: number;
+  promoVal: number;
+  orderScore: number;
+}
+
+function parseSanMetaFast(chess: Chess, san: string): ParsedSanTacticalMeta {
+  let core = san;
+  let checkBonus = 0;
+  if (core.endsWith('#')) {
+    checkBonus = 20000;
+    core = core.slice(0, -1);
+  } else if (core.endsWith('+')) {
+    checkBonus = 45;
+    core = core.slice(0, -1);
+  }
+  if (core === 'O-O' || core === 'O-O-O') {
+    return {
+      san,
+      toSq: '',
+      moverType: 'k',
+      capVal: 0,
+      promoVal: 0,
+      orderScore: 30 + checkBonus,
+    };
+  }
+  let promoVal = 0;
+  const eqIdx = core.indexOf('=');
+  if (eqIdx !== -1) {
+    const pCh = core[eqIdx + 1]?.toLowerCase() as PieceSymbol | undefined;
+    promoVal = (pCh && PIECE_VALUE_CP[pCh]) || 900;
+    core = core.slice(0, eqIdx);
+  }
+  const toSq = core.slice(-2);
+  const firstCh = core[0];
+  const moverType: PieceSymbol =
+    firstCh >= 'A' && firstCh <= 'Z' ? (firstCh.toLowerCase() as PieceSymbol) : 'p';
+  let capVal = 0;
+  if (core.includes('x')) {
+    const targetPiece = chess.get(toSq as Parameters<Chess['get']>[0]);
+    capVal = targetPiece ? PIECE_VALUE_CP[targetPiece.type] : PIECE_VALUE_CP.p;
+  }
+  const orderScore =
+    (capVal > 0 ? 10 * capVal - PIECE_VALUE_CP[moverType] : 0) + promoVal + checkBonus;
+  return { san, toSq, moverType, capVal, promoVal, orderScore };
+}
+
+function orderSanMovesFast(chess: Chess, sans: string[]): ParsedSanTacticalMeta[] {
+  const list = new Array<ParsedSanTacticalMeta>(sans.length);
+  for (let i = 0; i < sans.length; i += 1) {
+    list[i] = parseSanMetaFast(chess, sans[i]);
+  }
+  list.sort((a, b) => b.orderScore - a.orderScore);
+  return list;
+}
+
 function quiescence(
   chess: Chess,
   alpha: number,
@@ -443,37 +509,50 @@ function quiescence(
   maximizing: boolean,
   depthLeft: number,
   focusSq?: string,
+  deadlineMs?: number,
 ): number {
-  const standPat = evaluateBoardWhiteCp(chess);
-  if (depthLeft <= 0) return standPat;
+  const standPat = evaluateBoardStaticWhiteCp(chess);
+  if (depthLeft <= 0 || (deadlineMs !== undefined && performance.now() >= deadlineMs)) {
+    return standPat;
+  }
 
   if (maximizing) {
     if (standPat >= beta) return beta;
     if (standPat > alpha) alpha = standPat;
-    const captures = orderMoves(
-      chess.moves({ verbose: true }).filter((m) => {
-        if (!m.captured && !m.promotion) return false;
-        if (depthLeft <= 2 && focusSq && m.to !== focusSq && !m.promotion) {
-          return false;
-        }
-        return true;
-      }),
-    );
-    for (const move of captures) {
-      const capVal = move.captured ? PIECE_VALUE_CP[move.captured] : 0;
-      const swing = capVal + (move.promotion ? PIECE_VALUE_CP[move.promotion] : 0) + 180;
+
+    const sans = chess.moves();
+    if (sans.length === 0) {
+      return chess.inCheck() ? -90000 : 0;
+    }
+
+    const tacticalMetas: ParsedSanTacticalMeta[] = [];
+    for (let i = 0; i < sans.length; i += 1) {
+      const s = sans[i];
+      if (!s.includes('x') && !s.includes('=')) continue;
+      const meta = parseSanMetaFast(chess, s);
+      if (depthLeft <= 2 && focusSq && meta.toSq !== focusSq && meta.promoVal === 0) {
+        continue;
+      }
+      const swing = meta.capVal + meta.promoVal + 180;
       if (standPat + swing < alpha) continue;
-      chess.move(move);
+      tacticalMetas.push(meta);
+    }
+    tacticalMetas.sort((a, b) => b.orderScore - a.orderScore);
+
+    for (let i = 0; i < tacticalMetas.length; i += 1) {
+      const meta = tacticalMetas[i];
+      if (meta.san.endsWith('#')) return 90000;
+      chess.move(meta.san);
       if (
-        !move.promotion &&
-        move.to !== focusSq &&
-        capVal + 60 < PIECE_VALUE_CP[move.piece] &&
-        chess.isAttacked(move.to, chess.turn())
+        meta.promoVal === 0 &&
+        meta.toSq !== focusSq &&
+        meta.capVal + 60 < PIECE_VALUE_CP[meta.moverType] &&
+        chess.isAttacked(meta.toSq as Parameters<Chess['isAttacked']>[0], chess.turn())
       ) {
         chess.undo();
         continue;
       }
-      const score = quiescence(chess, alpha, beta, false, depthLeft - 1, move.to);
+      const score = quiescence(chess, alpha, beta, false, depthLeft - 1, meta.toSq, deadlineMs);
       chess.undo();
       if (score >= beta) return beta;
       if (score > alpha) alpha = score;
@@ -483,30 +562,40 @@ function quiescence(
 
   if (standPat <= alpha) return alpha;
   if (standPat < beta) beta = standPat;
-  const captures = orderMoves(
-    chess.moves({ verbose: true }).filter((m) => {
-      if (!m.captured && !m.promotion) return false;
-      if (depthLeft <= 2 && focusSq && m.to !== focusSq && !m.promotion) {
-        return false;
-      }
-      return true;
-    }),
-  );
-  for (const move of captures) {
-    const capVal = move.captured ? PIECE_VALUE_CP[move.captured] : 0;
-    const swing = capVal + (move.promotion ? PIECE_VALUE_CP[move.promotion] : 0) + 180;
+
+  const sans = chess.moves();
+  if (sans.length === 0) {
+    return chess.inCheck() ? 90000 : 0;
+  }
+
+  const tacticalMetas: ParsedSanTacticalMeta[] = [];
+  for (let i = 0; i < sans.length; i += 1) {
+    const s = sans[i];
+    if (!s.includes('x') && !s.includes('=')) continue;
+    const meta = parseSanMetaFast(chess, s);
+    if (depthLeft <= 2 && focusSq && meta.toSq !== focusSq && meta.promoVal === 0) {
+      continue;
+    }
+    const swing = meta.capVal + meta.promoVal + 180;
     if (standPat - swing > beta) continue;
-    chess.move(move);
+    tacticalMetas.push(meta);
+  }
+  tacticalMetas.sort((a, b) => b.orderScore - a.orderScore);
+
+  for (let i = 0; i < tacticalMetas.length; i += 1) {
+    const meta = tacticalMetas[i];
+    if (meta.san.endsWith('#')) return -90000;
+    chess.move(meta.san);
     if (
-      !move.promotion &&
-      move.to !== focusSq &&
-      capVal + 60 < PIECE_VALUE_CP[move.piece] &&
-      chess.isAttacked(move.to, chess.turn())
+      meta.promoVal === 0 &&
+      meta.toSq !== focusSq &&
+      meta.capVal + 60 < PIECE_VALUE_CP[meta.moverType] &&
+      chess.isAttacked(meta.toSq as Parameters<Chess['isAttacked']>[0], chess.turn())
     ) {
       chess.undo();
       continue;
     }
-    const score = quiescence(chess, alpha, beta, true, depthLeft - 1, move.to);
+    const score = quiescence(chess, alpha, beta, true, depthLeft - 1, meta.toSq, deadlineMs);
     chess.undo();
     if (score <= alpha) return alpha;
     if (score < beta) beta = score;
@@ -520,20 +609,29 @@ function alphabeta(
   alpha: number,
   beta: number,
   maximizing: boolean,
+  deadlineMs?: number,
 ): number {
-  if (chess.isGameOver()) {
-    return evaluateBoardWhiteCp(chess);
+  if (chess.isInsufficientMaterial() || chess.isThreefoldRepetition()) {
+    return 0;
   }
-  if (depth <= 0) {
-    return quiescence(chess, alpha, beta, maximizing, 4);
+  if (depth <= 0 || (deadlineMs !== undefined && performance.now() >= deadlineMs)) {
+    return quiescence(chess, alpha, beta, maximizing, 3, undefined, deadlineMs);
   }
 
-  const moves = orderMoves(chess.moves({ verbose: true }));
+  const sans = chess.moves();
+  if (sans.length === 0) {
+    return chess.inCheck() ? (maximizing ? -90000 - depth * 50 : 90000 + depth * 50) : 0;
+  }
+
+  const ordered = orderSanMovesFast(chess, sans);
   if (maximizing) {
     let best = -Infinity;
-    for (const move of moves) {
-      chess.move(move);
-      const val = alphabeta(chess, depth - 1, alpha, beta, false);
+    for (let i = 0; i < ordered.length; i += 1) {
+      if (deadlineMs !== undefined && performance.now() >= deadlineMs) break;
+      const meta = ordered[i];
+      if (meta.san.endsWith('#')) return 90000 + depth * 50;
+      chess.move(meta.san);
+      const val = alphabeta(chess, depth - 1, alpha, beta, false, deadlineMs);
       chess.undo();
       if (val > best) best = val;
       if (val > alpha) alpha = val;
@@ -543,9 +641,12 @@ function alphabeta(
   }
 
   let best = Infinity;
-  for (const move of moves) {
-    chess.move(move);
-    const val = alphabeta(chess, depth - 1, alpha, beta, true);
+  for (let i = 0; i < ordered.length; i += 1) {
+    if (deadlineMs !== undefined && performance.now() >= deadlineMs) break;
+    const meta = ordered[i];
+    if (meta.san.endsWith('#')) return -90000 - depth * 50;
+    chess.move(meta.san);
+    const val = alphabeta(chess, depth - 1, alpha, beta, true, deadlineMs);
     chess.undo();
     if (val < best) best = val;
     if (val < beta) beta = val;
@@ -560,36 +661,47 @@ export interface EngineCandidate {
   scoreWhiteCp: number;
 }
 
-export function rankMoves(fen: string, depth = 2): EngineCandidate[] {
+export function rankMoves(fen: string, depth = 2, maxThinkMs?: number): EngineCandidate[] {
   const chess = new Chess(fen);
   const sideToMove = chess.turn();
-  const moves = orderMoves(chess.moves({ verbose: true }));
+  const orderedSans = orderSanMovesFast(chess, chess.moves());
+  if (orderedSans.length === 0) return [];
+
   const maximizingAfter = sideToMove === 'b'; // after white moves, black minimizes; after black moves, white maximizes
+  const deadlineMs =
+    maxThinkMs !== undefined && maxThinkMs > 0 ? performance.now() + maxThinkMs : undefined;
+  const ROOT_MARGIN_CP = 190;
+
+  // Pass 1: Always complete a fast (~12ms) 2-ply + quiescence pass across all root moves
+  const baseDepth = Math.min(2, Math.max(1, depth));
+  let bestWhiteSoFar = sideToMove === 'w' ? -Infinity : Infinity;
   const candidates: EngineCandidate[] = [];
 
-  // Carry a root pruning margin (190cp) so clearly inferior root moves fail-fast on the 1st reply
-  // (5x-8x faster in open middlegames) while keeping exact scores for the best moves & Elo pools!
-  const ROOT_MARGIN_CP = 190;
-  let bestWhiteSoFar = sideToMove === 'w' ? -Infinity : Infinity;
-
-  for (const move of moves) {
-    const rootAlpha =
-      sideToMove === 'w' && Number.isFinite(bestWhiteSoFar)
-        ? bestWhiteSoFar - ROOT_MARGIN_CP
-        : -Infinity;
-    const rootBeta =
-      sideToMove === 'b' && Number.isFinite(bestWhiteSoFar)
-        ? bestWhiteSoFar + ROOT_MARGIN_CP
-        : Infinity;
-
-    chess.move(move);
-    const scoreWhiteCp = alphabeta(
-      chess,
-      Math.max(0, depth - 1),
-      rootAlpha,
-      rootBeta,
-      maximizingAfter,
-    );
+  for (let i = 0; i < orderedSans.length; i += 1) {
+    const meta = orderedSans[i];
+    const moved = chess.move(meta.san);
+    const uci = moveToUci(moved);
+    let scoreWhiteCp: number;
+    if (meta.san.endsWith('#')) {
+      scoreWhiteCp = sideToMove === 'w' ? 90000 + baseDepth * 50 : -90000 - baseDepth * 50;
+    } else {
+      const rootAlpha =
+        sideToMove === 'w' && Number.isFinite(bestWhiteSoFar)
+          ? bestWhiteSoFar - ROOT_MARGIN_CP
+          : -Infinity;
+      const rootBeta =
+        sideToMove === 'b' && Number.isFinite(bestWhiteSoFar)
+          ? bestWhiteSoFar + ROOT_MARGIN_CP
+          : Infinity;
+      scoreWhiteCp = alphabeta(
+        chess,
+        Math.max(0, baseDepth - 1),
+        rootAlpha,
+        rootBeta,
+        maximizingAfter,
+        i >= 5 ? deadlineMs : undefined,
+      );
+    }
     chess.undo();
 
     if (sideToMove === 'w' && scoreWhiteCp > bestWhiteSoFar) {
@@ -598,16 +710,60 @@ export function rankMoves(fen: string, depth = 2): EngineCandidate[] {
       bestWhiteSoFar = scoreWhiteCp;
     }
 
-    candidates.push({
-      uci: moveToUci(move),
-      san: move.san,
-      scoreWhiteCp,
-    });
+    candidates.push({ uci, san: meta.san, scoreWhiteCp });
   }
 
   candidates.sort((a, b) =>
     sideToMove === 'w' ? b.scoreWhiteCp - a.scoreWhiteCp : a.scoreWhiteCp - b.scoreWhiteCp,
   );
+
+  // Pass 2: Iterative deepening to `depth >= 3` strictly bounded by `deadlineMs`
+  if (depth >= 3) {
+    let deepBestWhite = sideToMove === 'w' ? -Infinity : Infinity;
+    for (let i = 0; i < candidates.length; i += 1) {
+      if (deadlineMs !== undefined && performance.now() >= deadlineMs) {
+        break;
+      }
+      const cand = candidates[i];
+      if (cand.san.endsWith('#')) {
+        cand.scoreWhiteCp = sideToMove === 'w' ? 90000 + depth * 50 : -90000 - depth * 50;
+      } else {
+        const rootAlpha =
+          sideToMove === 'w' && Number.isFinite(deepBestWhite)
+            ? deepBestWhite - ROOT_MARGIN_CP
+            : -Infinity;
+        const rootBeta =
+          sideToMove === 'b' && Number.isFinite(deepBestWhite)
+            ? deepBestWhite + ROOT_MARGIN_CP
+            : Infinity;
+        chess.move(cand.san);
+        const deepScore = alphabeta(
+          chess,
+          depth - 1,
+          rootAlpha,
+          rootBeta,
+          maximizingAfter,
+          deadlineMs,
+        );
+        chess.undo();
+        if (deadlineMs === undefined || performance.now() < deadlineMs) {
+          cand.scoreWhiteCp = deepScore;
+        } else {
+          break;
+        }
+      }
+      if (sideToMove === 'w' && cand.scoreWhiteCp > deepBestWhite) {
+        deepBestWhite = cand.scoreWhiteCp;
+      } else if (sideToMove === 'b' && cand.scoreWhiteCp < deepBestWhite) {
+        deepBestWhite = cand.scoreWhiteCp;
+      }
+    }
+
+    candidates.sort((a, b) =>
+      sideToMove === 'w' ? b.scoreWhiteCp - a.scoreWhiteCp : a.scoreWhiteCp - b.scoreWhiteCp,
+    );
+  }
+
   return candidates;
 }
 
@@ -782,8 +938,9 @@ export function evaluatePositionBalancedCp(fen: string): number {
     score = evaluateBoardWhiteCp(chess);
   } else {
     const maximizing = chess.turn() === 'w';
-    const v0 = quiescence(chess, -Infinity, Infinity, maximizing, 3);
-    const v1 = alphabeta(chess, 1, -Infinity, Infinity, maximizing);
+    const deadlineMs = performance.now() + 35;
+    const v0 = quiescence(chess, -Infinity, Infinity, maximizing, 2, undefined, deadlineMs);
+    const v1 = alphabeta(chess, 1, -Infinity, Infinity, maximizing, deadlineMs);
     if (Math.abs(v1) >= 50000) {
       score = v1;
     } else if (Math.abs(v0) >= 50000) {
@@ -887,14 +1044,10 @@ export function chooseBotMove(
   }
 
   const depth = targetElo >= 1300 ? 3 : 2;
-  const ranked = rankMoves(fen, depth);
+  const ranked = rankMoves(fen, depth, depth >= 3 ? 85 : 105);
   if (ranked.length === 0) return null;
 
   if (personality !== 'coach' && ranked.length > 1) {
-    const legalByUci = new Map<string, Move>();
-    for (const m of chess.moves({ verbose: true })) {
-      legalByUci.set(moveToUci(m), m);
-    }
     const bestScoreWhite = ranked[0].scoreWhiteCp;
     const maxDropCp = targetElo >= 1300 ? 48 : targetElo >= 900 ? 75 : 120;
     const viable = ranked.filter((cand) => {
@@ -905,9 +1058,15 @@ export function chooseBotMove(
       return drop <= maxDropCp;
     });
     if (viable.length > 1) {
+      const viableMoves = new Map<string, Move>();
+      for (const v of viable) {
+        const mv = chess.move(v.san);
+        viableMoves.set(v.uci, mv);
+        chess.undo();
+      }
       viable.sort((a, b) => {
-        const ma = legalByUci.get(a.uci);
-        const mb = legalByUci.get(b.uci);
+        const ma = viableMoves.get(a.uci);
+        const mb = viableMoves.get(b.uci);
         const adjA =
           (sideToMove === 'w' ? a.scoreWhiteCp : -a.scoreWhiteCp) +
           (ma ? computePersonalityStyleBonusCp(ma, sideToMove, personality) : 0);

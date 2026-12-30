@@ -9,7 +9,10 @@ export interface StockfishPositionEval {
 
 interface UciTransport {
   send: (cmd: string) => void;
-  setLineHandler: (handler: ((line: string) => void) | null) => void;
+  setLineHandler: (
+    handler: ((line: string) => void) | null,
+    onError?: ((err: Error) => void) | null,
+  ) => void;
   setIdle: (idle: boolean) => void;
   dispose: () => void;
 }
@@ -29,14 +32,44 @@ const NODE_SF_BOOTSTRAP =
   'vm.runInThisContext("(function(exports,require,module,__filename,__dirname){"+c+"\\n})",{filename:f})(m.exports,req,m,f,d);' +
   'const e=m.exports();rl.createInterface({input:process.stdin,crlfDelay:Infinity}).on("line",(l)=>{const s=l.trim();if(!s)return;e.processCommand(s);if(s==="quit")process.exit(0);});';
 
-let activeTransport: UciTransport | null = null;
-let initPromise: Promise<UciTransport> | null = null;
-let requestQueue: Promise<unknown> = Promise.resolve();
+interface StockfishLaneState {
+  activeTransport: UciTransport | null;
+  initPromise: Promise<UciTransport> | null;
+  requestQueue: Promise<unknown>;
+  currentMultiPv: 1 | 2;
+  failedUntilMs: number;
+}
 
-async function createTransport(): Promise<UciTransport> {
+const analysisLane: StockfishLaneState = {
+  activeTransport: null,
+  initPromise: null,
+  requestQueue: Promise.resolve(),
+  currentMultiPv: 2,
+  failedUntilMs: 0,
+};
+
+const botLane: StockfishLaneState = {
+  activeTransport: null,
+  initPromise: null,
+  requestQueue: Promise.resolve(),
+  currentMultiPv: 2,
+  failedUntilMs: 0,
+};
+
+function selectLaneState(lane?: 'analysis' | 'bot'): StockfishLaneState {
+  // In browser Web Workers, isolate Bot moves into a dedicated Stockfish Worker so Game Review / Coach
+  // analysis NEVER blocks bot replies; in Node.js test runners, reuse one child process cleanly.
+  if (lane === 'bot' && typeof window !== 'undefined' && typeof Worker !== 'undefined') {
+    return botLane;
+  }
+  return analysisLane;
+}
+
+async function createTransport(laneState: StockfishLaneState): Promise<UciTransport> {
   if (typeof window !== 'undefined' && typeof Worker !== 'undefined') {
-    const worker = new Worker('/stockfish/stockfish-19-lite-single.js');
+    const worker = new Worker('/stockfish/stockfish-19-lite-single.js?v=20261230c');
     let lineHandler: ((line: string) => void) | null = null;
+    let errorHandler: ((err: Error) => void) | null = null;
     worker.onmessage = (ev: MessageEvent<unknown>) => {
       const text = typeof ev.data === 'string' ? ev.data : String(ev.data ?? '');
       for (const raw of text.split(/\r?\n/)) {
@@ -44,12 +77,27 @@ async function createTransport(): Promise<UciTransport> {
         if (line && lineHandler) lineHandler(line);
       }
     };
-    worker.onerror = () => { activeTransport = null; initPromise = null; };
+    worker.onerror = (ev) => {
+      ev.preventDefault?.();
+      laneState.activeTransport = null;
+      laneState.initPromise = null;
+      laneState.failedUntilMs = Date.now() + 20_000;
+      const eh = errorHandler;
+      lineHandler = null;
+      errorHandler = null;
+      try { worker.terminate(); } catch { /* ignore */ }
+      eh?.(new Error('Stockfish WASM Worker error'));
+    };
     return {
       send: (cmd) => worker.postMessage(cmd),
-      setLineHandler: (h) => { lineHandler = h; },
+      setLineHandler: (h, onErr = null) => {
+        lineHandler = h;
+        errorHandler = onErr;
+      },
       setIdle: () => {},
       dispose: () => {
+        lineHandler = null;
+        errorHandler = null;
         try { worker.postMessage('quit'); } catch { /* ignore */ }
         worker.terminate();
       },
@@ -87,7 +135,7 @@ async function createTransport(): Promise<UciTransport> {
       if (line && lineHandler) lineHandler(line);
     }
   });
-  child.on('exit', () => { activeTransport = null; initPromise = null; });
+  child.on('exit', () => { laneState.activeTransport = null; laneState.initPromise = null; });
 
   return {
     send: (cmd) => { child.stdin?.write?.(`${cmd}\n`); },
@@ -113,37 +161,64 @@ function waitForToken(t: UciTransport, cmds: string[], token: string, timeoutMs:
       t.setLineHandler(null);
       reject(new Error(`Stockfish timed out waiting for ${token}`));
     }, timeoutMs);
-    t.setLineHandler((line) => {
-      if (line === token || line.startsWith(`${token} `)) {
+    t.setLineHandler(
+      (line) => {
+        if (line === token || line.startsWith(`${token} `)) {
+          clearTimeout(timer);
+          t.setLineHandler(null);
+          resolve();
+        }
+      },
+      (err) => {
         clearTimeout(timer);
         t.setLineHandler(null);
-        resolve();
-      }
-    });
+        reject(err);
+      },
+    );
     for (const cmd of cmds) t.send(cmd);
   });
 }
 
-async function ensureReadyEngine(): Promise<UciTransport> {
-  if (activeTransport) return activeTransport;
-  if (!initPromise) {
-    initPromise = (async () => {
-      const t = await createTransport();
-      t.setIdle(false);
-      await waitForToken(t, ['uci'], 'uciok', 4000);
-      await waitForToken(
-        t,
-        ['setoption name Threads value 1', 'setoption name Hash value 32', 'setoption name MultiPV value 2', 'isready'],
-        'readyok',
-        3000,
-      );
-      activeTransport = t;
-      return t;
-    })().catch((err) => {
-      initPromise = null; activeTransport = null; throw err;
-    });
+async function ensureReadyEngine(
+  laneState: StockfishLaneState,
+  initialMultiPv: 1 | 2 = 2,
+): Promise<UciTransport> {
+  if (laneState.activeTransport) return laneState.activeTransport;
+  if (laneState.failedUntilMs > Date.now()) {
+    throw new Error('Stockfish WASM temporarily backed off');
   }
-  return initPromise;
+  if (!laneState.initPromise) {
+    laneState.initPromise = (async () => {
+      let t: UciTransport | null = null;
+      try {
+        t = await createTransport(laneState);
+        t.setIdle(false);
+        await waitForToken(t, ['uci'], 'uciok', 2200);
+        await waitForToken(
+          t,
+          [
+            'setoption name Threads value 1',
+            'setoption name Hash value 32',
+            `setoption name MultiPV value ${initialMultiPv}`,
+            'isready',
+          ],
+          'readyok',
+          1800,
+        );
+        laneState.currentMultiPv = initialMultiPv;
+        laneState.failedUntilMs = 0;
+        laneState.activeTransport = t;
+        return t;
+      } catch (err) {
+        t?.dispose();
+        laneState.initPromise = null;
+        laneState.activeTransport = null;
+        laneState.failedUntilMs = Date.now() + 20_000;
+        throw err;
+      }
+    })();
+  }
+  return laneState.initPromise;
 }
 
 function searchSingleFen(
@@ -180,38 +255,52 @@ function searchSingleFen(
       }, 80);
     }, 2500);
 
-    t.setLineHandler((line) => {
-      if (line.startsWith('info ') && line.includes(' score ') && line.includes(' pv ')) {
-        const dMatch = /\bdepth\s+(\d+)/.exec(line);
-        const mpvMatch = /\bmultipv\s+(\d+)/.exec(line);
-        const sMatch = /\bscore\s+(cp|mate)\s+(-?\d+)/.exec(line);
-        const pvMatch = /\bpv\s+([a-h][1-8][a-h][1-8][qrbn]?(?:\s+[a-h][1-8][a-h][1-8][qrbn]?)*)/.exec(line);
-        if (!dMatch || !sMatch || !pvMatch) return;
-        const infoDepth = Number(dMatch[1]);
-        const slot = mpvMatch ? Number(mpvMatch[1]) : 1;
-        if (slot !== 1 && slot !== 2) return;
-        const isBound = line.includes('upperbound') || line.includes('lowerbound');
-        const prev = slot === 1 ? pv1 : pv2;
-        if (prev && (infoDepth < prev.depth || (isBound && infoDepth === prev.depth))) return;
+    t.setLineHandler(
+      (line) => {
+        if (line.startsWith('info ') && line.includes(' score ') && line.includes(' pv ')) {
+          const dMatch = /\bdepth\s+(\d+)/.exec(line);
+          const mpvMatch = /\bmultipv\s+(\d+)/.exec(line);
+          const sMatch = /\bscore\s+(cp|mate)\s+(-?\d+)/.exec(line);
+          const pvMatch = /\bpv\s+([a-h][1-8][a-h][1-8][qrbn]?(?:\s+[a-h][1-8][a-h][1-8][qrbn]?)*)/.exec(line);
+          if (!dMatch || !sMatch || !pvMatch) return;
+          const infoDepth = Number(dMatch[1]);
+          const slot = mpvMatch ? Number(mpvMatch[1]) : 1;
+          if (slot !== 1 && slot !== 2) return;
+          const isBound = line.includes('upperbound') || line.includes('lowerbound');
+          const prev = slot === 1 ? pv1 : pv2;
+          if (prev && (infoDepth < prev.depth || (isBound && infoDepth === prev.depth))) return;
 
-        const rawVal = Number(sMatch[2]);
-        const pvMoves = pvMatch[1].trim().split(/\s+/);
-        const mateWhite = sMatch[1] === 'mate' ? sign * rawVal : null;
-        const scoreWhiteCp = sMatch[1] === 'mate'
-          ? rawVal === 0 ? (turn === 'w' ? -90000 : 90000) : mateMovesToWhiteCp(mateWhite!)
-          : sign * rawVal;
-        const parsed: StockfishPvLine = { uci: pvMoves[0], scoreWhiteCp, mateWhite, depth: infoDepth, pv: pvMoves };
-        if (slot === 1) pv1 = parsed; else pv2 = parsed;
-      } else if (line.startsWith('bestmove ')) {
-        finish(line.split(/\s+/)[1] ?? '');
-      }
-    });
+          const rawVal = Number(sMatch[2]);
+          const pvMoves = pvMatch[1].trim().split(/\s+/);
+          const mateWhite = sMatch[1] === 'mate' ? sign * rawVal : null;
+          const scoreWhiteCp = sMatch[1] === 'mate'
+            ? rawVal === 0 ? (turn === 'w' ? -90000 : 90000) : mateMovesToWhiteCp(mateWhite!)
+            : sign * rawVal;
+          const parsed: StockfishPvLine = { uci: pvMoves[0], scoreWhiteCp, mateWhite, depth: infoDepth, pv: pvMoves };
+          if (slot === 1) pv1 = parsed; else pv2 = parsed;
+        } else if (line.startsWith('bestmove ')) {
+          finish(line.split(/\s+/)[1] ?? '');
+        }
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(hardTimer);
+        t.setLineHandler(null);
+        reject(err);
+      },
+    );
 
     t.send(`position fen ${fen}`);
-    const goCmd =
-      maxNodes > 0
-        ? `go depth ${depth} nodes ${maxNodes}`
-        : `go depth ${depth} movetime ${moveTimeMs ?? 125}`;
+    let goCmd = `go depth ${depth}`;
+    if (maxNodes > 0) {
+      goCmd += ` nodes ${maxNodes}`;
+    }
+    if (moveTimeMs !== undefined && moveTimeMs > 0) {
+      goCmd += ` movetime ${moveTimeMs}`;
+    } else if (maxNodes <= 0) {
+      goCmd += ' movetime 125';
+    }
     t.send(goCmd);
   });
 }
@@ -224,6 +313,8 @@ export async function evaluatePositionsWithStockfish(
     moveTimeMs?: number;
     resetHash?: boolean;
     reverseTraversal?: boolean;
+    lane?: 'analysis' | 'bot';
+    multiPv?: 1 | 2;
     onPositionDone?: (idx: number, total: number) => void;
   },
 ): Promise<StockfishPositionEval[]> {
@@ -232,15 +323,22 @@ export async function evaluatePositionsWithStockfish(
   const moveTimeMs = options?.moveTimeMs;
   const resetHash = options?.resetHash ?? true;
   const reverseTraversal = options?.reverseTraversal ?? fens.length > 2;
-  const job = requestQueue.then(async () => {
-    const t = await ensureReadyEngine();
+  const targetMultiPv: 1 | 2 = options?.multiPv ?? 2;
+  const laneState = selectLaneState(options?.lane);
+  const job = laneState.requestQueue.then(async () => {
+    const t = await ensureReadyEngine(laneState, targetMultiPv);
     t.setIdle(false);
     try {
-      if (resetHash) {
-        await waitForToken(t, ['ucinewgame', 'isready'], 'readyok', 2500);
-      } else {
-        await waitForToken(t, ['isready'], 'readyok', 1500);
+      const prepCmds: string[] = [];
+      if (laneState.currentMultiPv !== targetMultiPv) {
+        prepCmds.push(`setoption name MultiPV value ${targetMultiPv}`);
+        laneState.currentMultiPv = targetMultiPv;
       }
+      if (resetHash) {
+        prepCmds.push('ucinewgame');
+      }
+      prepCmds.push('isready');
+      await waitForToken(t, prepCmds, 'readyok', resetHash ? 2500 : 1500);
       const results = new Array<StockfishPositionEval>(fens.length);
       let completedCount = 0;
       const indices = reverseTraversal
@@ -276,12 +374,15 @@ export async function evaluatePositionsWithStockfish(
       t.setIdle(true);
     }
   });
-  requestQueue = job.catch(() => undefined);
+  laneState.requestQueue = job.catch(() => undefined);
   return job;
 }
 
 export function shutdownStockfishAdapter(): void {
-  activeTransport?.dispose();
-  activeTransport = null;
-  initPromise = null;
+  for (const lane of [analysisLane, botLane]) {
+    lane.activeTransport?.dispose();
+    lane.activeTransport = null;
+    lane.initPromise = null;
+    lane.failedUntilMs = 0;
+  }
 }

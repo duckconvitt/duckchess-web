@@ -721,23 +721,35 @@ export async function apiPlayLuffyBossMove(params: {
   isDraw: boolean;
   pliesCount: number;
 }> {
-  const data = await apiFetch<{
-    ok: true;
-    attemptId: string;
-    playerMoveSan: string;
-    bossMoveUci: string | null;
-    bossMoveSan: string | null;
-    fenAfter: string;
-    evalAfterCp: number;
-    isCheckmateByPlayer: boolean;
-    isBossCheckmate: boolean;
-    isDraw: boolean;
-    pliesCount: number;
-  }>('/api/db/boss/luffy/move', {
-    method: 'POST',
-    body: JSON.stringify(params),
-  });
-  return data;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 4500) : null;
+  try {
+    const data = await apiFetch<{
+      ok: true;
+      attemptId: string;
+      playerMoveSan: string;
+      bossMoveUci: string | null;
+      bossMoveSan: string | null;
+      fenAfter: string;
+      evalAfterCp: number;
+      isCheckmateByPlayer: boolean;
+      isBossCheckmate: boolean;
+      isDraw: boolean;
+      pliesCount: number;
+    }>('/api/db/boss/luffy/move', {
+      method: 'POST',
+      body: JSON.stringify(params),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    return data;
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('Máy chủ Boss Luffy phản hồi quá thời gian — vui lòng đi lại nước vừa rồi nhé.');
+    }
+    throw err;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
 }
 
 export async function apiCompleteLuffyBossChallenge(params: {

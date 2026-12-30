@@ -523,12 +523,13 @@ export function buildCoachMoveNarrative(params: {
 export function analyzeSingleMoveWithCoach(
   fenBefore: string,
   moveSanOrUci: string,
+  maxThinkMs?: number,
 ): CoachMoveAnalysis | null {
   const beforeRef = new Chess(fenBefore);
   const afterChess = new Chess(fenBefore);
   const side = afterChess.turn();
 
-  const ranked = rankMoves(fenBefore, 2);
+  const ranked = rankMoves(fenBefore, 2, maxThinkMs);
   if (ranked.length === 0) return null;
 
   const best = ranked[0];

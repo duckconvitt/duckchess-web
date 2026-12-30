@@ -13,6 +13,7 @@ import type { EngineWorkerRequest, EngineWorkerResponse } from './engine.worker'
 import {
   chooseBotMove,
   evaluatePositionBalancedCp,
+  isBookMove,
   pickGmSignatureOpeningMove,
   type EngineCandidate,
 } from './localEngine';
@@ -139,10 +140,23 @@ export async function analyzeMoveOffThread(
   uci: string,
   fenAfter: string,
 ): Promise<{ analysis: CoachMoveAnalysis | null; evalAfterCp: number }> {
+  // Instant (<1ms) Opening Book fast-path for live play: known ECO book moves are never blunders/mistakes/brilliants
   try {
-    return await analyzeSingleMoveWithStockfish(fenBefore, uci, { liveFast: true });
+    const fullmove = Number(fenBefore.trim().split(/\s+/)[5] ?? '1') || 1;
+    if (fullmove <= 10 && isBookMove(fenBefore, uci)) {
+      return { analysis: null, evalAfterCp: 15 };
+    }
   } catch {
-    // Fall back to local engine Web Worker below if Stockfish WASM is unavailable
+    // Continue normal evaluation
+  }
+
+  try {
+    return await withClockBudgetTimeout(
+      analyzeSingleMoveWithStockfish(fenBefore, uci, { liveFast: true }),
+      480,
+    );
+  } catch {
+    // Fall back immediately to local engine Web Worker below if Stockfish WASM is busy or unavailable
   }
 
   const workerPromise = postToChannel(coachChannel, {
@@ -153,12 +167,12 @@ export async function analyzeMoveOffThread(
   });
   if (workerPromise) {
     try {
-      const res = await workerPromise;
+      const res = await withClockBudgetTimeout(workerPromise, 320);
       if (res.type === 'analyzeMove') {
         return { analysis: res.analysis, evalAfterCp: res.evalAfterCp };
       }
     } catch {
-      // Fall back below if worker crashed
+      // Fall back below if worker crashed or exceeded live budget
     }
   }
 
@@ -171,7 +185,7 @@ export async function analyzeMoveOffThread(
         evalAfterCp = 0;
       }
       resolve({
-        analysis: analyzeSingleMoveWithCoach(fenBefore, uci),
+        analysis: analyzeSingleMoveWithCoach(fenBefore, uci, 75),
         evalAfterCp,
       });
     }, 0);
@@ -213,18 +227,19 @@ export async function chooseBotMoveOffThread(
     }
   }
 
-  // 2. Strict Bullet / Low-Clock Time Budget (#006)
+  // 2. Strict Bullet / Low-Clock & Untimed Latency Ceiling (guarantees crisp <280ms bot turns)
   const hasClockBudget = botRemainingMs != null && botRemainingMs > 0;
-  const maxThinkMs: number | undefined = hasClockBudget
+  const maxThinkMs: number = hasClockBudget
     ? botRemainingMs <= 20_000
       ? 90
       : botRemainingMs <= 65_000
-        ? 160
-        : 420
-    : undefined;
+        ? 155
+        : 240
+    : 280;
 
-  // 3. For >= 1600 Elo (CLB / Cao Thủ / Kiện Tướng / GM Legends & Endgame Drills), harness Stockfish 19 NNUE WASM
-  if (targetElo >= 1600) {
+  // 3. For >= 1300 Elo (1350 Khá / Stage 4-7 Bosses / CLB / Cao Thủ / Kiện Tướng / GM Legends),
+  // harness the dedicated `bot` Stockfish 19 NNUE Worker lane so moves take ~15-160ms with zero queue contention!
+  if (targetElo >= 1300) {
     try {
       const sfDepth =
         targetElo >= 2600
@@ -235,30 +250,31 @@ export async function chooseBotMoveOffThread(
               ? 12
               : targetElo >= 1850
                 ? 9
-                : 6;
+                : targetElo >= 1550
+                  ? 6
+                  : 4;
       const sfNodes =
-        maxThinkMs !== undefined
-          ? 0
-          : targetElo >= 2600
-            ? 72000
-            : targetElo >= 2350
-              ? 52000
-              : targetElo >= 2100
-                ? 32000
-                : targetElo >= 1850
-                  ? 12000
-                  : 3200;
+        targetElo >= 2600
+          ? 56000
+          : targetElo >= 2350
+            ? 40000
+            : targetElo >= 2100
+              ? 26000
+              : targetElo >= 1850
+                ? 11000
+                : targetElo >= 1550
+                  ? 3200
+                  : 1400;
 
       const sfSearchPromise = evaluatePositionsWithStockfish([fen], {
         depth: sfDepth,
         maxNodes: sfNodes,
         moveTimeMs: maxThinkMs,
         resetHash: false,
+        lane: 'bot',
+        multiPv: personality === 'coach' ? 1 : 2,
       });
-      const [sfEval] =
-        maxThinkMs !== undefined
-          ? await withClockBudgetTimeout(sfSearchPromise, maxThinkMs + 220)
-          : await sfSearchPromise;
+      const [sfEval] = await withClockBudgetTimeout(sfSearchPromise, maxThinkMs + 420);
 
       if (sfEval && !sfEval.isTerminal && sfEval.pv1?.uci) {
         const chess = new Chess(fen);

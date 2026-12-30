@@ -13,9 +13,10 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { ChessPieceSvg } from '@/components/ChessPieces';
 import { GameIcon } from '@/components/GameIcon';
-import { BOARD_THEMES, buildMahiruFeedbackFormUrl } from '@/shared/constants';
-import type { BoardThemeId, VoiceGender } from '@/shared/types';
+import { BOARD_THEMES, buildMahiruFeedbackFormUrl, PIECE_THEMES } from '@/shared/constants';
+import type { BoardThemeId, PieceThemeId, VoiceGender } from '@/shared/types';
 import { useApp } from '@/state/AppContext';
 import { playMoveSound } from '@/utils/chessSounds';
 import {
@@ -71,6 +72,8 @@ export const SettingsView: React.FC = () => {
   const {
     boardTheme,
     setBoardTheme,
+    pieceTheme,
+    setPieceTheme,
     voiceGender,
     setVoiceGender,
     voiceVolume,
@@ -1119,48 +1122,24 @@ export const SettingsView: React.FC = () => {
         )}
       </section>
 
-      {/* Section 2: Volume, Speed & Live Voice Playground */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <section className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg space-y-5 lg:col-span-5">
-          <div className="flex items-center gap-2">
-            <Gauge className="h-4 w-4 text-[#81B64C]" />
-            <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
-              2. Âm Lượng & Tốc Độ Đọc
-            </h2>
+      {/* Unified Vertical Game Settings List (LoL / Chess.com style — no fragmented multi-column cards) */}
+      <div
+        data-testid="settings-vertical-list"
+        className="divide-y divide-[#312F2B] rounded-2xl border border-[#383531] bg-[#24221F] px-5 sm:px-6 shadow-lg"
+      >
+        {/* Row 1: Âm Lượng Lời Giảng */}
+        <div className="flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-0.5 sm:max-w-sm">
+            <div className="flex items-center gap-2 text-sm font-extrabold text-white">
+              <Gauge className="h-4 w-4 text-[#81B64C]" />
+              <span>Âm lượng lời giảng</span>
+            </div>
+            <p className="text-xs text-[#9E9B95]">
+              Điều chỉnh độ lớn giọng bình luận của Huấn luyện viên AI trong ván đấu.
+            </p>
           </div>
 
-          <div className="space-y-2 rounded-xl border border-[#32302C] bg-[#1C1B19] p-3.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#CFCBC4]">Âm lượng lời giảng</span>
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-xs font-extrabold text-[#9FD367]">
-                  {volumePct}%
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!effectivelyMuted) stopSpeech();
-                    toggleVoiceMute();
-                  }}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition ${
-                    effectivelyMuted
-                      ? 'bg-[#FA412D]/20 text-[#FF7E70]'
-                      : 'bg-[#2C2A27] text-[#CFCBC4] hover:text-white'
-                  }`}
-                >
-                  {effectivelyMuted ? (
-                    <>
-                      <VolumeX className="h-3.5 w-3.5" /> Đang tắt
-                    </>
-                  ) : (
-                    <>
-                      <Volume2 className="h-3.5 w-3.5 text-[#81B64C]" /> Đang bật
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
+          <div className="flex w-full items-center gap-3 sm:max-w-md">
             <input
               type="range"
               min={0}
@@ -1168,55 +1147,87 @@ export const SettingsView: React.FC = () => {
               step={1}
               value={volumePct}
               onChange={handleVolumeInput}
-              className="h-2 w-full cursor-pointer accent-[#81B64C]"
+              className="h-2 flex-1 cursor-pointer accent-[#81B64C]"
             />
+            <span className="w-10 text-right font-mono text-xs font-extrabold text-[#9FD367]">
+              {volumePct}%
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                if (!effectivelyMuted) stopSpeech();
+                toggleVoiceMute();
+              }}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                effectivelyMuted
+                  ? 'bg-[#FA412D]/20 text-[#FF7E70]'
+                  : 'bg-[#1A1917] text-[#CFCBC4] hover:text-white'
+              }`}
+            >
+              {effectivelyMuted ? (
+                <>
+                  <VolumeX className="h-3.5 w-3.5" /> Đang tắt
+                </>
+              ) : (
+                <>
+                  <Volume2 className="h-3.5 w-3.5 text-[#81B64C]" /> Đang bật
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Row 2: Tốc Độ Phát Giọng */}
+        <div className="flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-0.5 sm:max-w-sm">
+            <div className="text-sm font-extrabold text-white">Tốc độ phát giọng</div>
+            <p className="text-xs text-[#9E9B95]">
+              {isCustomVoiceSelected
+                ? 'Khuyên dùng 1.0x để giữ nguyên chất giọng nhân vật tự nhiên nhất.'
+                : 'Khuyên dùng 1.3x cho nhịp huấn luyện cờ nhanh rõ ràng.'}
+            </p>
           </div>
 
-          <div className="space-y-2.5 rounded-xl border border-[#32302C] bg-[#1C1B19] p-3.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#CFCBC4]">Tốc độ phát giọng</span>
-              <span className="text-[11px] font-semibold text-[#9FD367]">
-                {isCustomVoiceSelected ? 'Khuyên dùng: 1.0x' : 'Khuyên dùng: 1.3x'}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-5 gap-1.5">
-              {SPEED_OPTIONS.map((opt) => {
-                const active = Math.abs(voiceRate - opt.value) < 0.03;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setVoiceRate(opt.value)}
-                    title={opt.hint}
-                    className={`flex flex-col items-center rounded-xl border py-2 text-xs font-extrabold transition ${
-                      active
-                        ? 'border-[#81B64C] bg-[#81B64C]/20 text-white'
-                        : 'border-[#2E2C28] bg-[#252320] text-[#9E9B95] hover:text-white'
-                    }`}
-                  >
-                    <span className="font-mono">{opt.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+          <div className="grid grid-cols-5 gap-1.5 sm:w-[340px]">
+            {SPEED_OPTIONS.map((opt) => {
+              const active = Math.abs(voiceRate - opt.value) < 0.03;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setVoiceRate(opt.value)}
+                  title={opt.hint}
+                  className={`rounded-lg border py-1.5 font-mono text-xs font-extrabold transition ${
+                    active
+                      ? 'border-[#81B64C] bg-[#81B64C]/20 text-white'
+                      : 'border-[#32302C] bg-[#1A1917] text-[#9E9B95] hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
-        </section>
+        </div>
 
-        <section className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg space-y-4 lg:col-span-7">
+        {/* Row 3: Nghe Thử Lời Giảng Mẫu */}
+        <div className="space-y-3.5 py-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Volume2 className="h-4 w-4 text-[#81B64C]" />
-              <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
-                Nghe Thử Lời Giảng Mẫu
-              </h2>
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 text-sm font-extrabold text-white">
+                <Volume2 className="h-4 w-4 text-[#81B64C]" />
+                <span>Nghe thử lời giảng mẫu</span>
+              </div>
+              <p className="text-xs text-[#9E9B95]">
+                Bấm vào từng câu thoại hoặc nhập ký hiệu cờ vua (Qxf7#, Rxf2!!, O-O) để kiểm tra giọng đọc.
+              </p>
             </div>
-            <span className="rounded-lg bg-[#1A1917] px-2.5 py-1 text-[11px] font-bold text-[#CFCBC4]">
+            <span className="text-xs font-bold text-[#CFCBC4]">
               Giọng hiện tại: <span className="text-[#9FD367]">{currentVoiceLabel}</span>
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="divide-y divide-[#2C2A26] overflow-hidden rounded-xl border border-[#302E2A] bg-[#1B1A18]">
             {SAMPLE_LINES.map((item) => {
               const playingThis = isSpeaking && activePreviewId === item.id;
               return (
@@ -1224,86 +1235,75 @@ export const SettingsView: React.FC = () => {
                   key={item.id}
                   type="button"
                   onClick={() => handlePlayLine(item.id, item.text, item.mood)}
-                  className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition ${
-                    playingThis
-                      ? 'border-[#81B64C] bg-[#252A20]'
-                      : 'border-[#32302C] bg-[#1C1B19] hover:border-[#4A4741] hover:bg-[#22201D]'
+                  className={`flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition ${
+                    playingThis ? 'bg-[#252B1F]' : 'hover:bg-[#22201D]'
                   }`}
                 >
-                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#2C2A26] text-[#9FD367]">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#2A2824] text-[#9FD367]">
                     {playingThis ? (
                       <Square className="h-3.5 w-3.5 fill-current" />
                     ) : (
                       <Play className="h-3.5 w-3.5 fill-current" />
                     )}
                   </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-extrabold text-[#9FD367]">{item.badge}</div>
-                    <div className="line-clamp-2 text-xs text-[#D5D2CC]">{item.text}</div>
-                  </div>
+                  <span className="w-24 shrink-0 text-xs font-extrabold text-[#9FD367]">
+                    {item.badge}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-xs text-[#D5D2CC]">
+                    {item.text}
+                  </span>
                 </button>
               );
             })}
           </div>
 
-          <div className="space-y-2 rounded-xl border border-[#32302C] bg-[#1C1B19] p-3.5">
-            <label
-              htmlFor="custom-voice-test-input"
-              className="block text-xs font-bold text-[#CFCBC4]"
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              id="custom-voice-test-input"
+              type="text"
+              aria-label="Thử câu tình huống cờ vua"
+              value={customPrompt}
+              onChange={(e) => setCustomPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  handlePlayLine('custom', customPrompt, 'happy');
+                }
+              }}
+              placeholder="Nhập tình huống cờ vua muốn nghe thử (hỗ trợ Qxf7#, Rxf2!!, O-O)..."
+              className="flex-1 rounded-xl border border-[#34312D] bg-[#161513] px-3.5 py-2 text-xs sm:text-sm text-white placeholder-[#6F6C66] focus:border-[#81B64C] focus:outline-none"
+            />
+            <button
+              type="button"
+              data-testid="settings-play-custom-btn"
+              onClick={() => handlePlayLine('custom', customPrompt, 'happy')}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#81B64C] px-4 py-2 text-xs font-extrabold text-[#141E0D] shadow transition hover:bg-[#91C859]"
             >
-              Thử câu tình huống cờ vua (hỗ trợ ký hiệu như Qxf7#, Rxf2!!, O-O):
-            </label>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                id="custom-voice-test-input"
-                type="text"
-                value={customPrompt}
-                onChange={(e) => setCustomPrompt(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    handlePlayLine('custom', customPrompt, 'happy');
-                  }
-                }}
-                placeholder="Nhập tình huống cờ vua muốn nghe thử..."
-                className="flex-1 rounded-xl border border-[#383531] bg-[#141311] px-3.5 py-2 text-xs sm:text-sm text-white placeholder-[#6F6C66] focus:border-[#81B64C] focus:outline-none"
-              />
-              <button
-                type="button"
-                data-testid="settings-play-custom-btn"
-                onClick={() => handlePlayLine('custom', customPrompt, 'happy')}
-                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#81B64C] px-4 py-2 text-xs font-extrabold text-[#141E0D] shadow transition hover:bg-[#91C859]"
-              >
-                {isSpeaking && activePreviewId === 'custom' ? (
-                  <>
-                    <Square className="h-3.5 w-3.5 fill-current" /> Dừng đọc
-                  </>
-                ) : (
-                  <>
-                    <Play className="h-3.5 w-3.5 fill-current" /> Đọc thử ngay
-                  </>
-                )}
-              </button>
-            </div>
+              {isSpeaking && activePreviewId === 'custom' ? (
+                <>
+                  <Square className="h-3.5 w-3.5 fill-current" /> Dừng đọc
+                </>
+              ) : (
+                <>
+                  <Play className="h-3.5 w-3.5 fill-current" /> Đọc thử ngay
+                </>
+              )}
+            </button>
           </div>
-        </section>
-      </div>
+        </div>
 
-      {/* Section 3: Board Color Theme & Wooden Sound Effects */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <section className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg space-y-3.5 lg:col-span-7">
+        {/* Row 4: Màu Sắc Bàn Cờ */}
+        <div className="space-y-3 py-5">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 text-sm font-extrabold text-white">
               <Palette className="h-4 w-4 text-[#81B64C]" />
-              <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
-                3. Màu Sắc Bàn Cờ
-              </h2>
+              <span>Mẫu bàn cờ</span>
             </div>
-            <span className="text-xs font-semibold text-[#9E9B95]">
+            <span className="text-xs font-semibold text-[#9FD367]">
               {BOARD_THEMES[boardTheme].labelVi}
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
             {(Object.keys(BOARD_THEMES) as BoardThemeId[]).map((id) => {
               const t = BOARD_THEMES[id];
               const active = boardTheme === id;
@@ -1313,56 +1313,90 @@ export const SettingsView: React.FC = () => {
                   type="button"
                   data-testid={`settings-board-theme-${id}`}
                   onClick={() => setBoardTheme(id)}
-                  className={`flex items-center gap-2.5 rounded-xl border-2 p-2.5 text-left transition ${
+                  className={`flex items-center gap-2.5 rounded-xl border p-2 text-left transition ${
                     active
-                      ? 'border-[#81B64C] bg-[#2A2D25] text-white'
-                      : 'border-[#34312D] bg-[#1C1B19] text-[#A7A6A2] hover:border-[#4D4943] hover:text-white'
+                      ? 'border-[#81B64C] bg-[#282C22] text-white'
+                      : 'border-[#32302C] bg-[#1A1917] text-[#A7A6A2] hover:border-[#4A4741] hover:text-white'
                   }`}
                 >
-                  <div className="grid h-9 w-9 shrink-0 grid-cols-2 overflow-hidden rounded-lg shadow">
+                  <div className="grid h-7 w-7 shrink-0 grid-cols-2 overflow-hidden rounded-md shadow-sm">
                     <div style={{ backgroundColor: t.lightHex }} />
                     <div style={{ backgroundColor: t.darkHex }} />
                     <div style={{ backgroundColor: t.darkHex }} />
                     <div style={{ backgroundColor: t.lightHex }} />
                   </div>
                   <div className="min-w-0">
-                    <div className="truncate text-xs font-extrabold text-white">{t.labelVi}</div>
-                    <div className="truncate font-mono text-[10px] text-[#8E8C88]">
-                      {t.shortVi} · {t.darkHex}
-                    </div>
+                    <div className="truncate text-xs font-extrabold text-white">{t.shortVi}</div>
+                    <div className="truncate font-mono text-[10px] text-[#8E8C88]">{t.darkHex}</div>
                   </div>
                 </button>
               );
             })}
           </div>
-        </section>
+        </div>
 
-        <section className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg space-y-3.5 lg:col-span-5">
+        {/* Row 5: Quân Cờ */}
+        <div className="space-y-3 py-5">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <GameIcon name="crossed-swords" className="h-4 w-4 text-[#81B64C]" />
-              <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
-                Âm Thanh Quân Cờ
-              </h2>
+            <div className="flex items-center gap-2 text-sm font-extrabold text-white">
+              <GameIcon name="chess-knight" className="h-4 w-4 text-[#81B64C]" />
+              <span>Quân cờ</span>
             </div>
-            <button
-              type="button"
-              data-testid="settings-toggle-sfx-btn"
-              onClick={toggleSfxMute}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
-                !sfxMuted
-                  ? 'bg-[#81B64C]/20 text-[#A7DC74] ring-1 ring-[#81B64C]/50 hover:bg-[#81B64C]/30'
-                  : 'bg-[#33302C] text-[#A7A6A2] hover:text-white'
-              }`}
-            >
-              {sfxMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-              {sfxMuted ? 'Đang tắt tiếng cờ' : 'Đang bật tiếng cờ'}
-            </button>
+            <span className="text-xs font-semibold text-[#9FD367]">
+              {PIECE_THEMES[pieceTheme].labelVi}
+            </span>
           </div>
-          <p className="text-xs leading-relaxed text-[#A7A6A2]">
-            Tách biệt hoàn toàn với Giọng đọc Huấn luyện viên: bạn có thể tắt tiếng gõ quân cờ gỗ hoặc giữ tiếng gõ cờ thực chiến khi tắt giọng bình luận.
-          </p>
-          <div className="grid grid-cols-2 gap-2 pt-1">
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+            {(Object.keys(PIECE_THEMES) as PieceThemeId[]).map((id) => {
+              const p = PIECE_THEMES[id];
+              const active = pieceTheme === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`settings-piece-theme-${id}`}
+                  onClick={() => setPieceTheme(id)}
+                  className={`flex items-center gap-2.5 rounded-xl border p-2 text-left transition ${
+                    active
+                      ? 'border-[#81B64C] bg-[#282C22] text-white'
+                      : 'border-[#32302C] bg-[#1A1917] text-[#A7A6A2] hover:border-[#4A4741] hover:text-white'
+                  }`}
+                >
+                  <div
+                    className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-md shadow-sm"
+                    style={{ backgroundColor: p.previewBgHex }}
+                  >
+                    <ChessPieceSvg
+                      color="w"
+                      type="n"
+                      themeOverride={id}
+                      className="h-5 w-5"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-extrabold text-white">{p.shortVi}</div>
+                    <div className="truncate text-[10px] text-[#8E8C88]">{p.labelVi}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Row 6: Âm Thanh Quân Cờ */}
+        <div className="flex flex-col gap-3.5 py-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="space-y-0.5 lg:max-w-md">
+            <div className="flex items-center gap-2 text-sm font-extrabold text-white">
+              <GameIcon name="crossed-swords" className="h-4 w-4 text-[#81B64C]" />
+              <span>Âm thanh quân cờ</span>
+            </div>
+            <p className="text-xs leading-relaxed text-[#9E9B95]">
+              Tách biệt hoàn toàn với Giọng đọc Huấn luyện viên: bật hoặc tắt tiếng gõ quân cờ gỗ thực chiến.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
             {(
               [
                 { kind: 'move', labelVi: 'Đi quân' },
@@ -1376,29 +1410,39 @@ export const SettingsView: React.FC = () => {
                 type="button"
                 disabled={sfxMuted}
                 onClick={() => playMoveSound(btn.kind)}
-                className="flex items-center justify-center gap-1.5 rounded-xl border border-[#34312D] bg-[#1C1B19] px-3 py-2 text-xs font-bold text-[#E5E4E2] transition hover:border-[#81B64C]/60 hover:text-white disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#32302C] bg-[#1A1917] px-3 py-1.5 text-xs font-bold text-[#E5E4E2] transition hover:border-[#81B64C]/60 hover:text-white disabled:opacity-40"
               >
                 <Volume2 className="h-3.5 w-3.5 text-[#81B64C]" />
                 {btn.labelVi}
               </button>
             ))}
-          </div>
-        </section>
-      </div>
 
-      {/* Section 4: Permanent Feedback & Bug Report Card */}
-      <section
-        data-testid="settings-feedback-card"
-        className="rounded-2xl border border-[#383531] bg-[#24221F] p-5 shadow-lg"
-      >
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="settings-toggle-sfx-btn"
+              onClick={toggleSfxMute}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-extrabold transition ${
+                !sfxMuted
+                  ? 'bg-[#81B64C]/20 text-[#A7DC74] ring-1 ring-[#81B64C]/50 hover:bg-[#81B64C]/30'
+                  : 'bg-[#33302C] text-[#A7A6A2] hover:text-white'
+              }`}
+            >
+              {sfxMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+              {sfxMuted ? 'Đang tắt tiếng cờ' : 'Đang bật tiếng cờ'}
+            </button>
+          </div>
+        </div>
+
+        {/* Row 7: Đóng Góp Ý Kiến & Báo Lỗi DuckChess */}
+        <div
+          data-testid="settings-feedback-card"
+          className="flex flex-col gap-3.5 py-5 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="space-y-1 sm:max-w-xl">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2 text-sm font-extrabold text-white">
                 <GameIcon name="quill-ink" className="h-4 w-4 text-[#81B64C]" />
-                <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-white">
-                  4. Đóng Góp Ý Kiến & Báo Lỗi DuckChess
-                </h2>
+                <span>Đóng góp ý kiến & Báo lỗi DuckChess</span>
               </div>
               {isMahiruUnlocked ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#81B64C]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#A7DC74] ring-1 ring-[#81B64C]/40">
@@ -1412,28 +1456,24 @@ export const SettingsView: React.FC = () => {
                 </span>
               )}
             </div>
-            <p className="text-xs leading-relaxed text-[#A7A6A2]">
-              Mọi ý kiến đóng góp, đề xuất tính năng hoặc báo lỗi của bạn đều giúp học viện cờ vua
-              DuckChess hoàn thiện hơn mỗi ngày. Mã định danh tài khoản của bạn được điền sẵn trên
-              biểu mẫu.
+            <p className="text-xs leading-relaxed text-[#9E9B95]">
+              Mọi ý kiến đóng góp, đề xuất tính năng hoặc báo lỗi đều giúp DuckChess hoàn thiện hơn mỗi ngày. Mã định danh tài khoản được điền sẵn trên biểu mẫu.
             </p>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <a
-              href={buildMahiruFeedbackFormUrl(user)}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="settings-feedback-form-link"
-              className="inline-flex items-center gap-2 rounded-xl bg-[#81B64C] px-4 py-2.5 text-xs font-extrabold text-[#141E0D] shadow transition hover:bg-[#91C859]"
-            >
-              <GameIcon name="quill-ink" className="h-4 w-4" />
-              <span>Mở biểu mẫu góp ý & Báo lỗi</span>
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          </div>
+          <a
+            href={buildMahiruFeedbackFormUrl(user)}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="settings-feedback-form-link"
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#81B64C] px-4 py-2.5 text-xs font-extrabold text-[#141E0D] shadow transition hover:bg-[#91C859]"
+          >
+            <GameIcon name="quill-ink" className="h-4 w-4" />
+            <span>Mở biểu mẫu góp ý & Báo lỗi</span>
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
         </div>
-      </section>
+      </div>
 
       <p className="pt-1 text-center text-[11px] text-[#787570]">
         Biểu tượng trò chơi: Game-Icons.net (CC BY 3.0)

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
+  ChevronDown,
   ChevronRight,
   ExternalLink,
   Loader2,
@@ -9,14 +10,16 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { ChessPieceSvg } from './components/ChessPieces';
 import { GameIcon, type GameIconName } from './components/GameIcon';
 import { GemBalancePill, GemHubModal, type GemHubTabId } from './components/GemHubModal';
-import { BOARD_THEMES, buildMahiruFeedbackFormUrl } from './shared/constants';
+import { BOARD_THEMES, buildMahiruFeedbackFormUrl, PIECE_THEMES } from './shared/constants';
 import type {
   AppTab,
   BoardThemeId,
   BotPersonalityId,
   ExternalSparringRequest,
+  PieceThemeId,
 } from './shared/types';
 import { useApp } from './state/AppContext';
 import { stopSpeech, syncSpeechPreferences } from './utils/speech';
@@ -59,6 +62,8 @@ export function App() {
     user,
     boardTheme,
     setBoardTheme,
+    pieceTheme,
+    setPieceTheme,
     voiceVolume,
     voiceMuted,
     voiceGender,
@@ -96,6 +101,7 @@ export function App() {
   const [externalSparringReq, setExternalSparringReq] =
     useState<ExternalSparringRequest | null>(null);
   const [reviewFabDismissed, setReviewFabDismissed] = useState(false);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const lastUserIdRef = useRef<string | null>(user?.id ?? null);
 
   useEffect(() => {
@@ -325,53 +331,143 @@ export function App() {
             </button>
           </nav>
 
-          {/* Compact Board Theme & Board SFX Switcher */}
-          <div className="rounded-xl border border-[#2A2825] bg-[#1F1D1B] p-2.5">
-            <div className="mb-2 flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#8E8C88]">
-                <Palette className="h-3 w-3 text-[#81B64C]" />
-                Màu Bàn Cờ
-              </div>
+          {/* Collapsible "Giao Diện" Drawer (Board Theme + Piece Style + Quick SFX) */}
+          <div
+            data-testid="sidebar-appearance-widget"
+            className="rounded-xl border border-[#2A2825] bg-[#1F1D1B] transition-colors"
+          >
+            <div className="flex items-center justify-between gap-1.5 px-2.5 py-2">
+              <button
+                type="button"
+                data-testid="sidebar-appearance-toggle"
+                aria-expanded={appearanceOpen}
+                onClick={() => setAppearanceOpen((prev) => !prev)}
+                className="group flex min-w-0 flex-1 items-center justify-between gap-2 text-left focus:outline-none"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.06] bg-white/[0.03] text-[#81B64C] transition group-hover:border-[#81B64C]/40 group-hover:bg-[#81B64C]/12">
+                    <Palette className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-[13px] font-bold text-[#D6D4CF] transition group-hover:text-white">
+                      Giao Diện
+                    </div>
+                    <div className="truncate text-[10px] font-medium text-[#8E8C88]">
+                      {BOARD_THEMES[boardTheme].shortVi} · Quân {PIECE_THEMES[pieceTheme].shortVi}
+                    </div>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`h-4 w-4 shrink-0 text-[#8E8C88] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:text-white ${
+                    appearanceOpen ? 'rotate-180 text-[#9FD367]' : ''
+                  }`}
+                />
+              </button>
+
               <button
                 type="button"
                 onClick={toggleSfxMute}
                 title={sfxMuted ? 'Bật tiếng gõ quân cờ' : 'Tắt tiếng gõ quân cờ'}
-                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold transition ${
+                className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-bold transition ${
                   !sfxMuted
-                    ? 'bg-[#81B64C]/15 text-[#9fd367]'
-                    : 'bg-[#2A2825] text-[#787570]'
+                    ? 'bg-[#81B64C]/15 text-[#9fd367] hover:bg-[#81B64C]/25'
+                    : 'bg-[#2A2825] text-[#787570] hover:text-white'
                 }`}
               >
                 {sfxMuted ? <VolumeX className="h-3 w-3" /> : <Volume2 className="h-3 w-3" />}
                 SFX
               </button>
             </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(Object.keys(BOARD_THEMES) as BoardThemeId[]).map((id) => {
-                const t = BOARD_THEMES[id];
-                const active = boardTheme === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setBoardTheme(id)}
-                    title={t.labelVi}
-                    className={`flex flex-col items-center gap-1 rounded-lg border p-1 text-[10px] font-bold transition ${
-                      active
-                        ? 'border-[#81B64C] bg-[#2D2B28] text-white'
-                        : 'border-transparent bg-[#252320] text-[#8E8C88] hover:text-white'
-                    }`}
-                  >
-                    <div className="grid h-4 w-4 grid-cols-2 overflow-hidden rounded-[2px]">
-                      <div style={{ backgroundColor: t.lightHex }} />
-                      <div style={{ backgroundColor: t.darkHex }} />
-                      <div style={{ backgroundColor: t.darkHex }} />
-                      <div style={{ backgroundColor: t.lightHex }} />
+
+            <div
+              className={`grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                appearanceOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+              }`}
+            >
+              <div className="overflow-hidden">
+                <div className="space-y-2.5 border-t border-[#2A2825] px-2.5 pb-2.5 pt-2">
+                  {/* 1. Mẫu Bàn Cờ */}
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#8E8C88]">
+                      <span>Mẫu Bàn Cờ</span>
+                      <span className="font-semibold normal-case text-[#A7A6A2]">
+                        {BOARD_THEMES[boardTheme].shortVi}
+                      </span>
                     </div>
-                    <span className="max-w-full truncate">{t.shortVi}</span>
-                  </button>
-                );
-              })}
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(Object.keys(BOARD_THEMES) as BoardThemeId[]).map((id) => {
+                        const t = BOARD_THEMES[id];
+                        const active = boardTheme === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            data-testid={`sidebar-board-theme-${id}`}
+                            onClick={() => setBoardTheme(id)}
+                            title={t.labelVi}
+                            className={`flex flex-col items-center gap-1 rounded-lg border p-1 text-[10px] font-bold transition ${
+                              active
+                                ? 'border-[#81B64C] bg-[#2D2B28] text-white'
+                                : 'border-transparent bg-[#252320] text-[#8E8C88] hover:text-white'
+                            }`}
+                          >
+                            <div className="grid h-4 w-4 grid-cols-2 overflow-hidden rounded-[2px]">
+                              <div style={{ backgroundColor: t.lightHex }} />
+                              <div style={{ backgroundColor: t.darkHex }} />
+                              <div style={{ backgroundColor: t.darkHex }} />
+                              <div style={{ backgroundColor: t.lightHex }} />
+                            </div>
+                            <span className="max-w-full truncate">{t.shortVi}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 2. Quân Cờ */}
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#8E8C88]">
+                      <span>Quân Cờ</span>
+                      <span className="font-semibold normal-case text-[#A7A6A2]">
+                        {PIECE_THEMES[pieceTheme].shortVi}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(Object.keys(PIECE_THEMES) as PieceThemeId[]).map((id) => {
+                        const p = PIECE_THEMES[id];
+                        const active = pieceTheme === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            data-testid={`sidebar-piece-theme-${id}`}
+                            onClick={() => setPieceTheme(id)}
+                            title={p.labelVi}
+                            className={`flex flex-col items-center gap-1 rounded-lg border p-1 text-[10px] font-bold transition ${
+                              active
+                                ? 'border-[#81B64C] bg-[#2D2B28] text-white'
+                                : 'border-transparent bg-[#252320] text-[#8E8C88] hover:text-white'
+                            }`}
+                          >
+                            <div
+                              className="flex h-5 w-5 items-center justify-center overflow-hidden rounded-[3px]"
+                              style={{ backgroundColor: p.previewBgHex }}
+                            >
+                              <ChessPieceSvg
+                                color="w"
+                                type="n"
+                                themeOverride={id}
+                                className="h-4 w-4"
+                              />
+                            </div>
+                            <span className="max-w-full truncate">{p.shortVi}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>

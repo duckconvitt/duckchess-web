@@ -10,6 +10,7 @@ import type {
   GmLegendId,
   GmLegendPreset,
   MoveQuality,
+  PieceThemeId,
   SparringTimeControlId,
   SparringTimeControlSpec,
 } from './types';
@@ -54,6 +55,7 @@ export const STORAGE_KEYS = {
   INTERNAL_VOICE_CODE: 'duckchess_internal_voice_code_v1',
   INTERNAL_VOICE_GRANTS: 'duckchess_internal_voice_grants_v2',
   BOARD_SFX_MUTED: 'duckchess_board_sfx_muted_v1',
+  PIECE_THEME: 'duckchess_piece_theme_v1',
 } as const;
 
 export interface BoardThemeSpec {
@@ -127,6 +129,52 @@ export const BOARD_THEMES: Record<BoardThemeId, BoardThemeSpec> = {
     lastLightHex: '#F7EA7E',
     lastDarkHex: '#969F3E',
     selectedHex: '#81B64C',
+  },
+};
+
+export interface PieceThemeSpec {
+  id: PieceThemeId;
+  labelVi: string;
+  shortVi: string;
+  previewBgHex: string;
+}
+
+export const PIECE_THEMES: Record<PieceThemeId, PieceThemeSpec> = {
+  neo: {
+    id: 'neo',
+    labelVi: 'Neo Hiện Đại',
+    shortVi: 'Neo',
+    previewBgHex: '#769656',
+  },
+  classic: {
+    id: 'classic',
+    labelVi: 'Cổ Điển Giải Đấu',
+    shortVi: 'Cổ Điển',
+    previewBgHex: '#5C6470',
+  },
+  wood: {
+    id: 'wood',
+    labelVi: 'Gỗ Chạm Hoàng Gia',
+    shortVi: 'Gỗ',
+    previewBgHex: '#8B5A2B',
+  },
+  merida: {
+    id: 'merida',
+    labelVi: 'Merida Sách Cờ',
+    shortVi: 'Merida',
+    previewBgHex: '#6A7B53',
+  },
+  crystal: {
+    id: 'crystal',
+    labelVi: 'Băng Tinh Pha Lê',
+    shortVi: 'Băng',
+    previewBgHex: '#4B7399',
+  },
+  minimal: {
+    id: 'minimal',
+    labelVi: 'Tối Giản Rõ Nét',
+    shortVi: 'Rõ Nét',
+    previewBgHex: '#47505B',
   },
 };
 

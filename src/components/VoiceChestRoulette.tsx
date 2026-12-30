@@ -976,31 +976,6 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
               ))}
             </div>
           </div>
-
-          {/* 6. Inline Recent Chest History Preview right below Case Contents */}
-          {displayedHistory.length > 0 && (
-            <div
-              data-testid="chest-inline-recent-history"
-              className="space-y-2 border-t border-white/[0.07] pt-3"
-            >
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-slate-300">
-                  <History className="h-3.5 w-3.5 text-[#F59E0B]" />
-                  Lịch Sử Mở Rương Gần Đây
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSubView('history')}
-                  className="text-[11px] font-bold text-[#C4B5FD] transition hover:text-white"
-                >
-                  Xem tất cả ({displayedHistory.length}) →
-                </button>
-              </div>
-              <div className="space-y-1.5">
-                {displayedHistory.slice(0, 3).map((item) => renderHistoryRow(item, true))}
-              </div>
-            </div>
-          )}
         </>
       )}
     </div>

@@ -35,14 +35,17 @@ import {
   BOARD_THEMES,
   CONSENT_VERSION_VN,
   getTierByElo,
+  PIECE_THEMES,
   STORAGE_KEYS,
 } from '@/shared/constants';
+import { setActivePieceTheme } from '@/components/ChessPieces';
 import { isBoardSfxMuted, setBoardSfxMuted } from '@/utils/chessSounds';
 import { speakVietnamese, syncSpeechPreferences } from '@/utils/speech';
 import type {
   BoardThemeId,
   EloPlacementResult,
   GemWalletStatus,
+  PieceThemeId,
   SpecialVoiceId,
   UserProfile,
   VoiceChestOpenResult,
@@ -59,6 +62,8 @@ interface AppContextValue {
   authLoading: boolean;
   boardTheme: BoardThemeId;
   setBoardTheme: (theme: BoardThemeId) => void;
+  pieceTheme: PieceThemeId;
+  setPieceTheme: (theme: PieceThemeId) => void;
   voiceVolume: number;
   voiceMuted: boolean;
   voiceGender: VoiceGender;
@@ -330,6 +335,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setBoardThemeState(theme);
     try {
       localStorage.setItem(STORAGE_KEYS.BOARD_THEME, theme);
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  const [pieceTheme, setPieceThemeState] = useState<PieceThemeId>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.PIECE_THEME);
+      if (saved && Object.prototype.hasOwnProperty.call(PIECE_THEMES, saved)) {
+        setActivePieceTheme(saved as PieceThemeId);
+        return saved as PieceThemeId;
+      }
+    } catch {
+      // Ignore
+    }
+    setActivePieceTheme('neo');
+    return 'neo';
+  });
+
+  const setPieceTheme = useCallback((theme: PieceThemeId) => {
+    setPieceThemeState(theme);
+    setActivePieceTheme(theme);
+    try {
+      localStorage.setItem(STORAGE_KEYS.PIECE_THEME, theme);
     } catch {
       // Ignore
     }
@@ -1526,6 +1555,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       authLoading,
       boardTheme,
       setBoardTheme,
+      pieceTheme,
+      setPieceTheme,
       voiceVolume,
       voiceMuted,
       voiceGender,
@@ -1584,6 +1615,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       authLoading,
       boardTheme,
       setBoardTheme,
+      pieceTheme,
+      setPieceTheme,
       voiceVolume,
       voiceMuted,
       voiceGender,

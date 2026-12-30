@@ -732,6 +732,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
 
   // Pre-evaluate current position while it is the player's turn so mistake/blunder detection takes ~40ms!
   useEffect(() => {
+    if (luffyRaidRef.current) return;
     try {
       const c = new Chess(fen);
       if (!c.isGameOver() && c.turn() === playerColor && !botThinking) {
@@ -765,6 +766,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
     overridePersonality?: BotPersonalityId,
     overrideGmId?: GmLegendId | null,
     overrideTimeControl?: SparringTimeControlId,
+    precomputedBotPromise?: ReturnType<typeof chooseBotMoveOffThread>,
   ) => {
     const checkChess = new Chess(currentFen);
     if (checkChess.isGameOver() || checkChess.turn() === activeSide) return;
@@ -807,7 +809,8 @@ export const SparringView: React.FC<SparringViewProps> = ({
 
     const raidMoveUci = raid ? lastPlayerRaidUciRef.current : '';
     const botComputePromise =
-      raid && raidMoveUci
+      precomputedBotPromise ??
+      (raid && raidMoveUci
         ? apiPlayLuffyBossMove({
             attemptId: raid.attemptId,
             moveUci: raidMoveUci,
@@ -827,13 +830,15 @@ export const SparringView: React.FC<SparringViewProps> = ({
             effectivePers,
             effectiveGmId,
             botRemainingMs,
-          );
-    const delayPromise = new Promise<void>((resolve) => {
-      botTimerRef.current = window.setTimeout(() => {
-        botTimerRef.current = null;
-        resolve();
-      }, uiDelayMs);
-    });
+          ));
+    const delayPromise = precomputedBotPromise
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+          botTimerRef.current = window.setTimeout(() => {
+            botTimerRef.current = null;
+            resolve();
+          }, uiDelayMs);
+        });
 
     Promise.all([botComputePromise, delayPromise])
       .then(([{ candidate, evalAfterCp }]) => {
@@ -1354,12 +1359,43 @@ export const SparringView: React.FC<SparringViewProps> = ({
       }
     }
     setBotThinking(true);
+    // Start computing the bot's reply IMMEDIATELY in parallel even when Blunder Shield is active,
+    // so non-blunder moves play instantaneously as soon as Coach check finishes!
+    const precomputedShieldBotPromise = effectiveShield
+      ? chooseBotMoveOffThread(
+          nextFen,
+          selectedGmId ? GM_BOT_PRESETS[selectedGmId].elo : botElo,
+          botPersonality,
+          selectedGmId,
+          null,
+        )
+      : undefined;
     if (!effectiveShield) {
       triggerBotTurn(nextFen, seq);
     }
 
+    let shieldBotLaunched = false;
+    const launchShieldBotOnce = () => {
+      if (shieldBotLaunched || !effectiveShield || seq !== matchSeqRef.current) return;
+      shieldBotLaunched = true;
+      triggerBotTurn(
+        nextFen,
+        seq,
+        playerColor,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        precomputedShieldBotPromise,
+      );
+    };
+    const shieldMaxWaitTimer = effectiveShield
+      ? window.setTimeout(launchShieldBotOnce, 460)
+      : null;
+
     analyzeMoveOffThread(fenBefore, uci, nextFen)
       .then(({ analysis, evalAfterCp }) => {
+        if (shieldMaxWaitTimer !== null) window.clearTimeout(shieldMaxWaitTimer);
         if (recordedMatchRef.current) return;
         if (seq === matchSeqRef.current) {
           setEvalCp(evalAfterCp);
@@ -1384,7 +1420,8 @@ export const SparringView: React.FC<SparringViewProps> = ({
           }
           speakCoach(analysis.coachSpeechVi, false);
 
-          if (effectiveShield && seq === matchSeqRef.current) {
+          if (effectiveShield && !shieldBotLaunched && seq === matchSeqRef.current) {
+            shieldBotLaunched = true;
             setBotThinking(false);
             setPendingBlunderWarning({
               fenBefore,
@@ -1411,14 +1448,11 @@ export const SparringView: React.FC<SparringViewProps> = ({
           speakCoach(analysis.coachSpeechVi, false);
         }
 
-        if (effectiveShield && seq === matchSeqRef.current) {
-          triggerBotTurn(nextFen, seq);
-        }
+        launchShieldBotOnce();
       })
       .catch(() => {
-        if (effectiveShield && seq === matchSeqRef.current) {
-          triggerBotTurn(nextFen, seq);
-        }
+        if (shieldMaxWaitTimer !== null) window.clearTimeout(shieldMaxWaitTimer);
+        launchShieldBotOnce();
       });
   };
 
