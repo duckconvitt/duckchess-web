@@ -73,7 +73,7 @@ describe('Community 130-Review 5-Pillar Upgrade Verification', () => {
     const startFen = new Chess().fen();
     for (const gm of gmIds) {
       const preset = GM_BOT_PRESETS[gm];
-      expect(preset.avatarSrc).toBe(`/assets/gms/${gm}.jpg`);
+      expect(preset.avatarSrc).toBe(`/assets/gms/${gm}.webp`);
       expect(preset.nameVi).toContain(' '); // Full proper Grandmaster name
       const whiteFirst = chooseBotMove(startFen, preset.elo, preset.basePersonality, gm);
       expect(whiteFirst).not.toBeNull();

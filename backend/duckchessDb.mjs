@@ -47,6 +47,7 @@ import {
   evaluateCurriculumCompletion,
   extractPublicCodeFromSepayPayload,
   generateRandomAlnum16,
+  getShopPieceThemeSpec,
   getVietnamDateYmd,
   hasConflictingDualSepayMemos,
   isExtensionVipOnlySepayPayload,
@@ -228,6 +229,8 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     CREATE TABLE IF NOT EXISTS puzzle_daily_themed_solves (user_id TEXT NOT NULL, day_key TEXT NOT NULL, puzzle_id TEXT NOT NULL, PRIMARY KEY (user_id, day_key, puzzle_id));
     CREATE TABLE IF NOT EXISTS puzzle_period_settlements (period_type TEXT NOT NULL, period_key TEXT NOT NULL, metric TEXT NOT NULL DEFAULT 'blitz_3m', settled_at TEXT NOT NULL, winners_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (period_type, period_key, metric));
     CREATE TABLE IF NOT EXISTS puzzle_reward_grants (id INTEGER PRIMARY KEY AUTOINCREMENT, period_type TEXT NOT NULL, period_key TEXT NOT NULL, metric TEXT NOT NULL DEFAULT 'blitz_3m', rank INTEGER NOT NULL, user_id TEXT NOT NULL, reward_kind TEXT NOT NULL, gem_amount INTEGER NOT NULL DEFAULT 0, chosen_voice_id TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL, claimed_at TEXT, UNIQUE(period_type, period_key, metric, user_id));
+    CREATE TABLE IF NOT EXISTS user_owned_piece_themes (user_id TEXT NOT NULL, theme_id TEXT NOT NULL, spent_gems INTEGER NOT NULL DEFAULT 10, purchased_at TEXT NOT NULL, PRIMARY KEY (user_id, theme_id), FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE);
+    CREATE INDEX IF NOT EXISTS idx_owned_piece_themes_user ON user_owned_piece_themes(user_id, purchased_at ASC);
     CREATE INDEX IF NOT EXISTS idx_matches_user_played ON matches(user_id, played_at DESC);
     CREATE INDEX IF NOT EXISTS idx_friendships_req ON friendships(requester_id);
     CREATE INDEX IF NOT EXISTS idx_friendships_addr ON friendships(addressee_id);
@@ -923,7 +926,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
           : vid === 'rem'
             ? 'Hầu Gái Rem'
             : vid === 'aatrox'
-              ? 'Quỷ Kiếm Aatrox'
+              ? 'Quỷ Kiếm Darking'
               : vid === 'dopamine'
                 ? 'Full Thanh Đôpamine'
                 : 'Trợ Lý Mahiru';
@@ -1554,6 +1557,15 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       )
       .all(uid);
 
+    const ownedThemeRows = db
+      .prepare(
+        'SELECT theme_id FROM user_owned_piece_themes WHERE user_id = ? ORDER BY purchased_at ASC',
+      )
+      .all(uid);
+    const ownedPieceThemes = ownedThemeRows
+      .map((r) => String(r?.theme_id || '').trim().toLowerCase())
+      .filter((id) => Boolean(getShopPieceThemeSpec(id)));
+
     const vaultSecret = envLike?.VOICE_GRANT_HMAC_SECRET || '';
     const resolvedChestHistory = chestRows.map((row) => {
       if (row?.outcome_type !== 'duplicate_code' || !row?.gift_code) {
@@ -1606,7 +1618,118 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
         createdAt: String(t.created_at),
       })),
       chestHistory: resolvedChestHistory,
+      ownedPieceThemes,
       donate: buildSepayDonateClientConfig(envLike, userRow.public_code),
+    };
+  }
+
+  function getOwnedPieceThemes(userId) {
+    const uid = String(userId || '').trim();
+    if (!uid) return [];
+    return db
+      .prepare('SELECT theme_id FROM user_owned_piece_themes WHERE user_id = ? ORDER BY purchased_at ASC')
+      .all(uid)
+      .map((r) => String(r?.theme_id || '').trim().toLowerCase())
+      .filter((id) => Boolean(getShopPieceThemeSpec(id)));
+  }
+
+  function purchasePieceTheme(userId, rawThemeId, envLike = process.env, nowMs = Date.now()) {
+    const uid = String(userId || '').trim();
+    const userRow = db
+      .prepare('SELECT id, provider, password_hash FROM users WHERE id = ? LIMIT 1')
+      .get(uid);
+    if (!userRow) {
+      const err = new Error('Không tìm thấy tài khoản người dùng.');
+      err.statusCode = 404;
+      throw err;
+    }
+    assertIdentifiedUserForGemEconomy(userRow);
+
+    const spec = getShopPieceThemeSpec(rawThemeId);
+    if (!spec) {
+      const err = new Error('Giao diện quân cờ không tồn tại trong Cửa hàng.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    ensureUserGemWalletRow(uid, nowIso);
+
+    const existing = db
+      .prepare('SELECT theme_id FROM user_owned_piece_themes WHERE user_id = ? AND theme_id = ? LIMIT 1')
+      .get(uid, spec.themeId);
+    if (existing) {
+      const status = getGemWalletStatus(uid, envLike, nowMs);
+      return {
+        themeId: spec.themeId,
+        themeNameVi: spec.nameVi,
+        alreadyOwned: true,
+        spentGems: 0,
+        ownedPieceThemes: status.ownedPieceThemes || [spec.themeId],
+        status,
+        messageVi: `Bạn đã sở hữu giao diện quân cờ ${spec.nameVi} rồi — có thể trang bị ngay!`,
+      };
+    }
+
+    const idemKey = `shop_piece:${uid}:${spec.themeId}`;
+    const txNoteVi = `Mua giao diện quân cờ ${spec.nameVi} (-${spec.costGems} Gems)`;
+
+    try {
+      runAtomicTx(() => {
+        const deductRes = db
+          .prepare(
+            'UPDATE gem_wallets SET balance = balance - ?, updated_at = ? WHERE user_id = ? AND balance >= ?',
+          )
+          .run(spec.costGems, nowIso, uid, spec.costGems);
+        if (Number(deductRes?.changes ?? 0) !== 1) {
+          const wRow = db
+            .prepare('SELECT balance FROM gem_wallets WHERE user_id = ? LIMIT 1')
+            .get(uid);
+          const err = new Error(
+            `Số dư hiện tại của bạn là ${Number(wRow?.balance || 0)} Gems — cần đủ ${spec.costGems} Gems để mua giao diện ${spec.nameVi}.`,
+          );
+          err.statusCode = 400;
+          throw err;
+        }
+
+        db.prepare(
+          'INSERT INTO user_owned_piece_themes (user_id, theme_id, spent_gems, purchased_at) VALUES (?, ?, ?, ?)',
+        ).run(uid, spec.themeId, spec.costGems, nowIso);
+
+        const wAfter = db
+          .prepare('SELECT balance FROM gem_wallets WHERE user_id = ? LIMIT 1')
+          .get(uid);
+        const balanceAfter = Number(wAfter?.balance || 0);
+
+        db.prepare(
+          'INSERT INTO gem_transactions (user_id, idempotency_key, kind, delta_gems, balance_after, note_vi, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ).run(uid, idemKey, 'shop_piece_theme', -spec.costGems, balanceAfter, txNoteVi, nowIso);
+      });
+    } catch (txErr) {
+      if (String(txErr?.message || txErr).toUpperCase().includes('UNIQUE')) {
+        const status = getGemWalletStatus(uid, envLike, nowMs);
+        return {
+          themeId: spec.themeId,
+          themeNameVi: spec.nameVi,
+          alreadyOwned: true,
+          spentGems: 0,
+          ownedPieceThemes: status.ownedPieceThemes || [spec.themeId],
+          status,
+          messageVi: `Bạn đã sở hữu giao diện quân cờ ${spec.nameVi} rồi — có thể trang bị ngay!`,
+        };
+      }
+      throw txErr;
+    }
+
+    const status = getGemWalletStatus(uid, envLike, nowMs);
+    return {
+      themeId: spec.themeId,
+      themeNameVi: spec.nameVi,
+      alreadyOwned: false,
+      spentGems: spec.costGems,
+      ownedPieceThemes: status.ownedPieceThemes || [spec.themeId],
+      status,
+      messageVi: `Đã mua và mở khóa vĩnh viễn bộ quân cờ ${spec.nameVi}!`,
     };
   }
 
@@ -2743,7 +2866,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     respondFriendRequest, getFriendshipOverview, recordMatch, listMatches,
     getVoiceUnlocksForUser, getVoiceUnlockForUser, redeemVoiceInviteCode, grantVoiceFromFormSubmission,
     getLuffyBossStatus, startLuffyBossChallenge, playLuffyBossMove, completeLuffyBossChallenge,
-    getGemWalletStatus, claimDailyGemCheckin, claimGemMilestone, isValidChestGiftCodeHash, openVoiceChest, processSepayWebhook,
+    getGemWalletStatus, claimDailyGemCheckin, claimGemMilestone, isValidChestGiftCodeHash, openVoiceChest, getOwnedPieceThemes, purchasePieceTheme, processSepayWebhook,
     recordVerifiedPuzzleRun, settleCompletedPuzzlePeriods, claimPuzzleTop1VoiceReward, getPuzzleLeaderboard,
   };
 }

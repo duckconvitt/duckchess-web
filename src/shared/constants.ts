@@ -56,6 +56,7 @@ export const STORAGE_KEYS = {
   INTERNAL_VOICE_GRANTS: 'duckchess_internal_voice_grants_v2',
   BOARD_SFX_MUTED: 'duckchess_board_sfx_muted_v1',
   PIECE_THEME: 'duckchess_piece_theme_v1',
+  OWNED_PIECE_THEMES_HINT: 'duckchess_owned_piece_themes_v1',
 } as const;
 
 export interface BoardThemeSpec {
@@ -137,6 +138,12 @@ export interface PieceThemeSpec {
   labelVi: string;
   shortVi: string;
   previewBgHex: string;
+  shopPriceGems?: number;
+  badgeSrc?: string;
+  subtitleVi?: string;
+  showcaseLightHex?: string;
+  showcaseDarkHex?: string;
+  autoBoardTheme?: BoardThemeId;
 }
 
 export const PIECE_THEMES: Record<PieceThemeId, PieceThemeSpec> = {
@@ -175,6 +182,30 @@ export const PIECE_THEMES: Record<PieceThemeId, PieceThemeSpec> = {
     labelVi: 'Tối Giản Rõ Nét',
     shortVi: 'Rõ Nét',
     previewBgHex: '#47505B',
+  },
+  sweet: {
+    id: 'sweet',
+    labelVi: 'Bánh Ngọt',
+    shortVi: 'Bánh Ngọt',
+    previewBgHex: '#8C3860',
+    shopPriceGems: 10,
+    badgeSrc: '/pieces/sweet/logo.png',
+    subtitleVi: 'Tiệc trà kem dâu & binh đoàn cacao',
+    showcaseLightHex: '#F0D9B5',
+    showcaseDarkHex: '#B58863',
+    autoBoardTheme: 'lichess',
+  },
+  wizard: {
+    id: 'wizard',
+    labelVi: 'Phù Thuỷ',
+    shortVi: 'Phù Thuỷ',
+    previewBgHex: '#7E2632',
+    shopPriceGems: 10,
+    badgeSrc: '/pieces/wizard/logo.png',
+    subtitleVi: 'Học viện phép thuật & hắc ám',
+    showcaseLightHex: '#DEE3E6',
+    showcaseDarkHex: '#8CA2AD',
+    autoBoardTheme: 'ice',
   },
 };
 
@@ -253,7 +284,7 @@ export const GM_BOT_PRESETS: Record<GmLegendId, GmLegendPreset> = {
     nameVi: 'Magnus Carlsen',
     shortNameVi: 'Magnus Carlsen',
     titleVi: 'Vua Cờ Tàn Cuộc & Ép Vị Trí',
-    avatarSrc: '/assets/gms/magnus.jpg',
+    avatarSrc: '/assets/gms/magnus.webp',
     elo: 2850,
     basePersonality: 'coach',
     accentHex: '#F5C563',
@@ -277,7 +308,7 @@ export const GM_BOT_PRESETS: Record<GmLegendId, GmLegendPreset> = {
     nameVi: 'Hikaru Nakamura',
     shortNameVi: 'Hikaru Nakamura',
     titleVi: 'Vua Cờ Chớp & Phản Công Thực Chiến',
-    avatarSrc: '/assets/gms/hikaru.jpg',
+    avatarSrc: '/assets/gms/hikaru.webp',
     elo: 2800,
     basePersonality: 'tricky',
     accentHex: '#A855F7',
@@ -301,7 +332,7 @@ export const GM_BOT_PRESETS: Record<GmLegendId, GmLegendPreset> = {
     nameVi: 'Mikhail Tal',
     shortNameVi: 'Mikhail Tal',
     titleVi: 'Phù Thủy Riga — Bão Thí Quân',
-    avatarSrc: '/assets/gms/tal.jpg',
+    avatarSrc: '/assets/gms/tal.webp',
     elo: 2700,
     basePersonality: 'aggressive',
     accentHex: '#EF4444',
@@ -324,7 +355,7 @@ export const GM_BOT_PRESETS: Record<GmLegendId, GmLegendPreset> = {
     nameVi: 'Anatoly Karpov',
     shortNameVi: 'Anatoly Karpov',
     titleVi: 'Bậc Thầy Siết Chặt Không Gian',
-    avatarSrc: '/assets/gms/karpov.jpg',
+    avatarSrc: '/assets/gms/karpov.webp',
     elo: 2750,
     basePersonality: 'solid',
     accentHex: '#3B82F6',

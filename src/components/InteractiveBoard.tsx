@@ -22,7 +22,11 @@ import type {
   BoardThemeId,
 } from '@/shared/types';
 import { useApp } from '@/state/AppContext';
-import { playMoveSound } from '@/utils/chessSounds';
+import {
+  playMoveSound,
+  playPieceSpawnCascadeSound,
+  stopPieceSpawnCascadeSound,
+} from '@/utils/chessSounds';
 import { ChessPieceSvg } from './ChessPieces';
 import { MoveQualityIcon } from './MoveQualityIcon';
 
@@ -70,6 +74,12 @@ interface InteractiveBoardProps {
   solvedCelebration?: SolvedCelebration | null;
   levelCompleteBanner?: LevelCompleteBanner | null;
   onAttemptMove?: (from: Square, to: Square, promotion?: PieceSymbol) => void;
+  /**
+   * Optional pre-move FEN (`activeMove.fenBefore`) in Game Review so the player can ALSO grab and drag
+   * pieces of the side that just moved to test an alternative move on the spot (e.g. even on Stalemate/Checkmate).
+   */
+  alternateOriginFen?: string | null;
+  onAttemptAlternateMove?: (from: Square, to: Square, promotion?: PieceSymbol) => void;
   /** Optional raw square click callback used by Coordinate Vision 60s drills */
   onRawSquareClick?: (sq: Square) => void;
   /** Hide pieces while keeping board & coordinates visible (optional blindfold/coordinate mode) */
@@ -79,6 +89,10 @@ interface InteractiveBoardProps {
   allowPremove?: boolean;
   playerColor?: 'w' | 'b';
   onPremoveStateChange?: (premove: { from: Square; to: Square } | null) => void;
+  /** Incremented by parent views on explicit "Ván mới" / "Đổi bên" / new challenge resets */
+  spawnNonce?: number;
+  /** Suppress automatic majorPositionReset spawn during active timed Blitz puzzle sprints */
+  disableAutoResetSpawn?: boolean;
   useViewportSizing?: boolean;
   sizeClassName?: string;
   className?: string;
@@ -139,6 +153,76 @@ const USER_MARK_HEX: Record<UserMarkColor, string> = {
   red: '#EB5B4B',
 };
 
+export interface PieceSpawnScheduleItem {
+  sq: Square;
+  delayMs: number;
+}
+
+export function isAnimatedShopPieceTheme(themeId: string | undefined | null): themeId is 'sweet' | 'wizard' {
+  return themeId === 'sweet' || themeId === 'wizard';
+}
+
+/**
+ * Computes Chess-in-the-Park diagonal wave spawn delays (`a1 -> a2/b1 -> b2/c1 ... -> h7`)
+ * across all occupied squares of `fen` for the given `orientation`.
+ */
+export function computePieceSpawnSchedule(
+  fen: string,
+  orientation: 'white' | 'black' = 'white',
+): PieceSpawnScheduleItem[] {
+  let board: Chess;
+  try {
+    board = new Chess(fen);
+  } catch {
+    board = new Chess();
+  }
+
+  const raw: Array<{ sq: Square; wave: number }> = [];
+  for (const rank of RANKS) {
+    for (const file of FILES) {
+      const sq = `${file}${rank}` as Square;
+      if (!board.get(sq)) continue;
+      const { col, row } = squareToGrid(sq, orientation);
+      // Player's bottom half sweeps from bottom-left (col=0,row=7) up-and-right;
+      // Opponent's top half sweeps left-to-right 1.35 beats later so all 32 pieces pop in ~650ms.
+      const wave =
+        row >= 4 ? col + (7 - row) * 0.72 : col + row * 0.72 + 1.35;
+      raw.push({ sq, wave });
+    }
+  }
+
+  if (raw.length === 0) return [];
+  raw.sort((a, b) => a.wave - b.wave);
+  const minWave = raw[0].wave;
+  return raw.map((item) => ({
+    sq: item.sq,
+    delayMs: Math.round((item.wave - minWave) * 72),
+  }));
+}
+
+function countDifferingBoardSquares(fenA: string | null, fenB: string): number {
+  if (!fenA) return 64;
+  if (fenA.split(' ')[0] === fenB.split(' ')[0]) return 0;
+  try {
+    const a = new Chess(fenA);
+    const b = new Chess(fenB);
+    let diff = 0;
+    for (const rank of RANKS) {
+      for (const file of FILES) {
+        const sq = `${file}${rank}` as Square;
+        const pa = a.get(sq);
+        const pb = b.get(sq);
+        const ka = pa ? `${pa.color}${pa.type}` : '';
+        const kb = pb ? `${pb.color}${pb.type}` : '';
+        if (ka !== kb) diff += 1;
+      }
+    }
+    return diff;
+  } catch {
+    return 64;
+  }
+}
+
 function resolveRightClickColor(e: {
   shiftKey: boolean;
   altKey: boolean;
@@ -169,22 +253,37 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
   solvedCelebration = null,
   levelCompleteBanner = null,
   onAttemptMove,
+  alternateOriginFen = null,
+  onAttemptAlternateMove,
   onRawSquareClick,
   hidePieces = false,
   enablePromotionPicker = true,
   allowPremove = false,
   playerColor,
   onPremoveStateChange,
+  spawnNonce = 0,
+  disableAutoResetSpawn = false,
   useViewportSizing = true,
   sizeClassName,
   className = '',
 }) => {
-  const { boardTheme } = useApp();
+  const { boardTheme, pieceTheme, pieceSpawnNonce } = useApp();
   const theme = BOARD_THEMES[themeOverride ?? boardTheme];
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
+  const [selectedOriginMode, setSelectedOriginMode] = useState<'primary' | 'alt'>('primary');
   const [premoveSelectedSquare, setPremoveSelectedSquare] = useState<Square | null>(null);
   const [queuedPremove, setQueuedPremove] = useState<{ from: Square; to: Square } | null>(null);
   const [dragFrom, setDragFrom] = useState<Square | null>(null);
+  const [pointerSessionActive, setPointerSessionActive] = useState<boolean>(false);
+  const [activePieceDrag, setActivePieceDrag] = useState<{
+    from: Square;
+    color: 'w' | 'b';
+    type: PieceSymbol;
+    mode: 'primary' | 'alt' | 'premove';
+    xPx: number;
+    yPx: number;
+    hoverSq: Square | null;
+  } | null>(null);
   const [userArrows, setUserArrows] = useState<BoardArrowAnnotation[]>([]);
   const [userMarkedSquares, setUserMarkedSquares] = useState<Record<string, UserMarkColor>>({});
   const [rightDragPreview, setRightDragPreview] = useState<{
@@ -196,10 +295,24 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
     from: Square;
     to: Square;
     color: 'w' | 'b';
+    mode?: 'primary' | 'alt';
   } | null>(null);
   const rightDragFromRef = useRef<Square | null>(null);
   const rightDragColorRef = useRef<UserMarkColor>('orange');
   const boardContainerRef = useRef<HTMLDivElement | null>(null);
+  const pointerSessionRef = useRef<{
+    pointerId: number;
+    from: Square;
+    color: 'w' | 'b';
+    type: PieceSymbol;
+    mode: 'primary' | 'alt' | 'premove';
+    startClientX: number;
+    startClientY: number;
+    wasAlreadySelected: boolean;
+    dragging: boolean;
+  } | null>(null);
+  const justPointerSelectedRef = useRef<{ sq: Square; wasAlreadySelected: boolean } | null>(null);
+  const suppressClickAfterDragRef = useRef<boolean>(false);
 
   const pieceRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const trailSvgRef = useRef<SVGSVGElement | null>(null);
@@ -208,6 +321,25 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
   const trailGradRef = useRef<SVGLinearGradientElement | null>(null);
   const trailGradIdRef = useRef<string>(`ct-trail-grad-${Math.random().toString(36).slice(2, 9)}`);
   const lastAnimatedMoveRef = useRef<string | null>(null);
+  const prevSpawnSnapshotRef = useRef<{
+    mounted: boolean;
+    fen: string;
+    pieceTheme: string;
+    pieceSpawnNonce: number;
+    spawnNonce: number;
+  }>({
+    mounted: false,
+    fen,
+    pieceTheme,
+    pieceSpawnNonce,
+    spawnNonce,
+  });
+
+  useEffect(() => {
+    return () => {
+      stopPieceSpawnCascadeSound();
+    };
+  }, []);
   const premoveExecTimerRef = useRef<number | null>(null);
   const onPremoveStateChangeRef = useRef(onPremoveStateChange);
   onPremoveStateChangeRef.current = onPremoveStateChange;
@@ -234,10 +366,33 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
     }
   }, [fen]);
 
+  const altChess = useMemo(() => {
+    if (!alternateOriginFen) return null;
+    try {
+      return new Chess(alternateOriginFen);
+    } catch {
+      return null;
+    }
+  }, [alternateOriginFen]);
+
   const resolvedPlayerColor: 'w' | 'b' = playerColor ?? (orientation === 'black' ? 'b' : 'w');
   const isPlayerTurn = chess.turn() === resolvedPlayerColor;
   const isGameOver = chess.isGameOver();
   const canPremove = Boolean(allowPremove) && !isPlayerTurn && !isGameOver;
+
+  const isAltMovableSquare = useCallback(
+    (sq: Square): boolean => {
+      if (!interactive || canPremove || !altChess || !onAttemptAlternateMove) return false;
+      const pMain = chess.get(sq);
+      const pAlt = altChess.get(sq);
+      if (!pMain || !pAlt) return false;
+      if (pMain.color !== pAlt.color || pMain.type !== pAlt.type) return false;
+      if (pAlt.color !== altChess.turn() || pMain.color === chess.turn()) return false;
+      const t = getLegalTargetsFromSquare(altChess, sq);
+      return t.emptyTargets.size > 0 || t.captureTargets.size > 0 || t.castleRookTargets.size > 0;
+    },
+    [altChess, canPremove, chess, interactive, onAttemptAlternateMove],
+  );
 
   useEffect(() => {
     onPremoveStateChangeRef.current?.(queuedPremove);
@@ -390,8 +545,33 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
         castleRookTargets: new Set<string>(),
       };
     }
+    if (selectedOriginMode === 'alt' && altChess && isAltMovableSquare(selectedSquare)) {
+      const rawAlt = getLegalTargetsFromSquare(altChess, selectedSquare);
+      const mappedEmpty = new Set<string>();
+      const mappedCapture = new Set<string>();
+      for (const sqName of [...rawAlt.emptyTargets, ...rawAlt.captureTargets]) {
+        if (chess.get(sqName as Square)) {
+          mappedCapture.add(sqName);
+        } else {
+          mappedEmpty.add(sqName);
+        }
+      }
+      return {
+        emptyTargets: mappedEmpty,
+        captureTargets: mappedCapture,
+        castleRookTargets: rawAlt.castleRookTargets,
+      };
+    }
     return getLegalTargetsFromSquare(chess, selectedSquare);
-  }, [canPremove, chess, interactive, selectedSquare]);
+  }, [
+    altChess,
+    canPremove,
+    chess,
+    interactive,
+    isAltMovableSquare,
+    selectedOriginMode,
+    selectedSquare,
+  ]);
 
   const premoveTargets = useMemo(
     () =>
@@ -412,6 +592,97 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
     if (!kingCrownColor) return null;
     return getKingSquare(chess, kingCrownColor);
   }, [chess, kingCrownColor]);
+
+  // Chess-in-the-Park diagonal piece pop-drop cascade + tactile pop-tok audio for purchased sets ('sweet' & 'wizard')
+  useLayoutEffect(() => {
+    const prev = prevSpawnSnapshotRef.current;
+    const isFirstMount = !prev.mounted;
+    const themeChangedToShop = prev.pieceTheme !== pieceTheme && isAnimatedShopPieceTheme(pieceTheme);
+    const explicitNonceBumped =
+      prev.pieceSpawnNonce !== pieceSpawnNonce || prev.spawnNonce !== spawnNonce;
+    const majorPositionReset =
+      !disableAutoResetSpawn &&
+      !isFirstMount &&
+      !lastMoveUci &&
+      prev.fen.split(' ')[0] !== fen.split(' ')[0] &&
+      countDifferingBoardSquares(prev.fen, fen) >= 6;
+
+    prevSpawnSnapshotRef.current = {
+      mounted: true,
+      fen,
+      pieceTheme,
+      pieceSpawnNonce,
+      spawnNonce,
+    };
+
+    if (hidePieces || !isAnimatedShopPieceTheme(pieceTheme)) return;
+    if (!interactive && !useViewportSizing) return;
+
+    const shouldSpawn =
+      isFirstMount || themeChangedToShop || explicitNonceBumped || majorPositionReset;
+    if (!shouldSpawn) return;
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const schedule = computePieceSpawnSchedule(fen, orientation);
+    if (schedule.length === 0) return;
+
+    if (!reducedMotion) {
+      for (const item of schedule) {
+        const el = pieceRefs.current[item.sq];
+        if (!el || typeof el.animate !== 'function') continue;
+        if (typeof el.getAnimations === 'function') {
+          el.getAnimations().forEach((a) => a.cancel());
+        }
+        el.animate(
+          [
+            {
+              opacity: 0,
+              transform: 'translate3d(0, -44%, 0) scale3d(0.3, 0.3, 1)',
+            },
+            {
+              opacity: 1,
+              transform: 'translate3d(0, 5.5%, 0) scale3d(1.13, 0.88, 1)',
+              offset: 0.48,
+            },
+            {
+              opacity: 1,
+              transform: 'translate3d(0, -2.5%, 0) scale3d(0.96, 1.04, 1)',
+              offset: 0.76,
+            },
+            {
+              opacity: 1,
+              transform: 'translate3d(0, 0, 0) scale3d(1, 1, 1)',
+            },
+          ],
+          {
+            duration: 235,
+            delay: item.delayMs,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+            fill: 'backwards',
+          },
+        );
+      }
+    }
+
+    // Align audio pop-toks with exact board-contact offset (~108ms after each piece drop begins)
+    const impactOffsetsSec = schedule.map((item) => (item.delayMs + 108) / 1000);
+    playPieceSpawnCascadeSound(impactOffsetsSec, pieceTheme);
+  }, [
+    disableAutoResetSpawn,
+    fen,
+    hidePieces,
+    interactive,
+    lastMoveUci,
+    orientation,
+    pieceSpawnNonce,
+    pieceTheme,
+    spawnNonce,
+    useViewportSizing,
+  ]);
 
   // Pure GPU-compositor piece glide + soft landing cushion + imperative SVG motion trail (ZERO extra React re-renders!)
   useLayoutEffect(() => {
@@ -562,10 +833,17 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
   const orderedFiles = orientation === 'white' ? FILES : [...FILES].reverse();
   const orderedRanks = orientation === 'white' ? RANKS : [...RANKS].reverse();
 
-  const executeMoveWithSound = (from: Square, to: Square, promoPiece?: PieceSymbol) => {
-    if (!onAttemptMove) return;
-    const isCapture = Boolean(chess.get(to));
-    const clone = new Chess(chess.fen());
+  const executeMoveWithSound = (
+    from: Square,
+    to: Square,
+    promoPiece?: PieceSymbol,
+    mode: 'primary' | 'alt' = 'primary',
+  ) => {
+    const sourceChess = mode === 'alt' && altChess ? altChess : chess;
+    const handler = mode === 'alt' ? onAttemptAlternateMove : onAttemptMove;
+    if (!handler) return;
+    const isCapture = Boolean(sourceChess.get(to));
+    const clone = new Chess(sourceChess.fen());
     try {
       const m = clone.move({ from, to, promotion: promoPiece });
       if (m) {
@@ -578,23 +856,30 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
     } catch {
       // Ignore audio check
     }
-    onAttemptMove(from, to, promoPiece);
+    handler(from, to, promoPiece);
   };
 
-  const tryMove = (from: Square, to: Square, explicitPromotion?: PieceSymbol) => {
-    if (!onAttemptMove) return;
-    const movingPiece = chess.get(from);
+  const tryMove = (
+    from: Square,
+    to: Square,
+    explicitPromotion?: PieceSymbol,
+    mode: 'primary' | 'alt' = 'primary',
+  ) => {
+    const sourceChess = mode === 'alt' && altChess ? altChess : chess;
+    const handler = mode === 'alt' ? onAttemptAlternateMove : onAttemptMove;
+    if (!handler) return;
+    const movingPiece = sourceChess.get(from);
     const isPromotion =
       movingPiece?.type === 'p' &&
       ((movingPiece.color === 'w' && to[1] === '8') ||
         (movingPiece.color === 'b' && to[1] === '1'));
 
     if (isPromotion && enablePromotionPicker && !explicitPromotion) {
-      const testClone = new Chess(chess.fen());
+      const testClone = new Chess(sourceChess.fen());
       try {
         const legal = testClone.move({ from, to, promotion: 'q' });
         if (legal) {
-          setPendingPromotion({ from, to, color: movingPiece.color });
+          setPendingPromotion({ from, to, color: movingPiece.color, mode });
           return;
         }
       } catch {
@@ -602,9 +887,113 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
       }
     }
 
-    executeMoveWithSound(from, to, isPromotion ? (explicitPromotion ?? 'q') : undefined);
+    executeMoveWithSound(from, to, isPromotion ? (explicitPromotion ?? 'q') : undefined, mode);
   };
-  tryMoveRef.current = tryMove;
+  tryMoveRef.current = (from: Square, to: Square) => tryMove(from, to, undefined, 'primary');
+
+  // 60fps Pointer-Event Piece Dragging (Mouse + Mobile Touch) matching Chess.com
+  useEffect(() => {
+    if (!pointerSessionActive) return;
+
+    const handleWindowPointerMove = (ev: PointerEvent) => {
+      const session = pointerSessionRef.current;
+      if (!session || ev.pointerId !== session.pointerId) return;
+      const dist = Math.hypot(
+        ev.clientX - session.startClientX,
+        ev.clientY - session.startClientY,
+      );
+      if (!session.dragging && dist < 5) return;
+      session.dragging = true;
+      const el = boardContainerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const xPx = Math.max(0, Math.min(rect.width, ev.clientX - rect.left));
+      const yPx = Math.max(0, Math.min(rect.height, ev.clientY - rect.top));
+      const hoverSq = resolveSquareFromClientPoint(ev.clientX, ev.clientY);
+      setActivePieceDrag({
+        from: session.from,
+        color: session.color,
+        type: session.type,
+        mode: session.mode,
+        xPx,
+        yPx,
+        hoverSq,
+      });
+    };
+
+    const finishPointerSession = (ev: PointerEvent, cancelled: boolean) => {
+      const session = pointerSessionRef.current;
+      if (!session || ev.pointerId !== session.pointerId) return;
+      pointerSessionRef.current = null;
+      setPointerSessionActive(false);
+      setActivePieceDrag(null);
+      setDragFrom(null);
+
+      if (!session.dragging) {
+        justPointerSelectedRef.current = {
+          sq: session.from,
+          wasAlreadySelected: session.wasAlreadySelected,
+        };
+        return;
+      }
+
+      suppressClickAfterDragRef.current = true;
+      window.setTimeout(() => {
+        suppressClickAfterDragRef.current = false;
+      }, 40);
+
+      if (cancelled) return;
+      const toSq = resolveSquareFromClientPoint(ev.clientX, ev.clientY);
+      if (!toSq || toSq === session.from) return;
+
+      if (session.mode === 'premove') {
+        const targets = getPremoveTargetsFromSquare(fen, session.from, resolvedPlayerColor);
+        if (targets.has(toSq)) {
+          const effectiveTo = normalizePremoveTargetSquare(
+            fen,
+            resolvedPlayerColor,
+            session.from,
+            toSq,
+          );
+          setQueuedPremove({ from: session.from, to: effectiveTo });
+          setPremoveSelectedSquare(null);
+          playMoveSound('move');
+        }
+        return;
+      }
+
+      const sourceChess = session.mode === 'alt' && altChess ? altChess : chess;
+      const targets = getLegalTargetsFromSquare(sourceChess, session.from);
+      if (
+        targets.emptyTargets.has(toSq) ||
+        targets.captureTargets.has(toSq) ||
+        targets.castleRookTargets.has(toSq)
+      ) {
+        const effectiveTo = normalizeCastleTargetSquare(sourceChess, session.from, toSq);
+        tryMove(session.from, effectiveTo, undefined, session.mode);
+        setSelectedSquare(null);
+      }
+    };
+
+    const handleWindowPointerUp = (ev: PointerEvent) => finishPointerSession(ev, false);
+    const handleWindowPointerCancel = (ev: PointerEvent) => finishPointerSession(ev, true);
+
+    window.addEventListener('pointermove', handleWindowPointerMove);
+    window.addEventListener('pointerup', handleWindowPointerUp);
+    window.addEventListener('pointercancel', handleWindowPointerCancel);
+    return () => {
+      window.removeEventListener('pointermove', handleWindowPointerMove);
+      window.removeEventListener('pointerup', handleWindowPointerUp);
+      window.removeEventListener('pointercancel', handleWindowPointerCancel);
+    };
+  }, [
+    altChess,
+    chess,
+    fen,
+    pointerSessionActive,
+    resolveSquareFromClientPoint,
+    resolvedPlayerColor,
+  ]);
 
   // Automatic premove execution when player's turn arrives
   useEffect(() => {
@@ -653,21 +1042,39 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
     setUserMarkedSquares({});
     setRightDragPreview(null);
     setPendingPromotion(null);
+    setSelectedSquare(null);
+    setActivePieceDrag(null);
+    setPointerSessionActive(false);
+    pointerSessionRef.current = null;
+    justPointerSelectedRef.current = null;
     rightDragFromRef.current = null;
-  }, [fen]);
+  }, [fen, alternateOriginFen]);
 
   const handleSquareClick = (sq: Square) => {
+    if (suppressClickAfterDragRef.current) {
+      suppressClickAfterDragRef.current = false;
+      return;
+    }
+    const pointerTapInfo = justPointerSelectedRef.current;
+    justPointerSelectedRef.current = null;
+
     if (userArrows.length > 0 || Object.keys(userMarkedSquares).length > 0) {
       setUserArrows([]);
       setUserMarkedSquares({});
     }
     if (onRawSquareClick) {
       onRawSquareClick(sq);
-      if (!onAttemptMove) return;
+      if (!onAttemptMove && !onAttemptAlternateMove) return;
     }
     const piece = chess.get(sq);
 
     if (canPremove) {
+      if (pointerTapInfo && pointerTapInfo.sq === sq) {
+        if (pointerTapInfo.wasAlreadySelected) {
+          setPremoveSelectedSquare(null);
+        }
+        return;
+      }
       if (premoveSelectedSquare) {
         if (premoveSelectedSquare === sq) {
           setPremoveSelectedSquare(null);
@@ -707,17 +1114,24 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
     if (!interactive) return;
     if (selectedSquare) {
       if (selectedSquare === sq) {
-        setSelectedSquare(null);
+        if (!pointerTapInfo || pointerTapInfo.wasAlreadySelected) {
+          setSelectedSquare(null);
+        }
         return;
       }
       if (emptyTargets.has(sq) || captureTargets.has(sq) || castleRookTargets.has(sq)) {
-        const effectiveTo = normalizeCastleTargetSquare(chess, selectedSquare, sq);
-        tryMove(selectedSquare, effectiveTo);
+        const sourceChess = selectedOriginMode === 'alt' && altChess ? altChess : chess;
+        const effectiveTo = normalizeCastleTargetSquare(sourceChess, selectedSquare, sq);
+        tryMove(selectedSquare, effectiveTo, undefined, selectedOriginMode);
         setSelectedSquare(null);
         return;
       }
     }
     if (piece && piece.color === chess.turn()) {
+      setSelectedOriginMode('primary');
+      setSelectedSquare(sq);
+    } else if (isAltMovableSquare(sq)) {
+      setSelectedOriginMode('alt');
       setSelectedSquare(sq);
     } else {
       setSelectedSquare(null);
@@ -1092,6 +1506,70 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
                   if (e.ctrlKey && e.button === 0) return;
                   handleSquareClick(sq);
                 }}
+                onPointerDown={(e) => {
+                  if (!e.isPrimary || e.button !== 0 || (e.ctrlKey && !selectedSquare)) return;
+                  // If tapping a valid target square of an already-selected piece, let onClick execute the move!
+                  if (
+                    canPremove &&
+                    premoveSelectedSquare &&
+                    premoveSelectedSquare !== sq &&
+                    premoveTargets.has(sq)
+                  ) {
+                    return;
+                  }
+                  if (
+                    !canPremove &&
+                    selectedSquare &&
+                    selectedSquare !== sq &&
+                    (emptyTargets.has(sq) || captureTargets.has(sq) || castleRookTargets.has(sq))
+                  ) {
+                    return;
+                  }
+
+                  let dragMode: 'primary' | 'alt' | 'premove' | null = null;
+                  if (canPremove && piece && piece.color === resolvedPlayerColor) {
+                    dragMode = 'premove';
+                  } else if (interactive && piece && piece.color === chess.turn()) {
+                    dragMode = 'primary';
+                  } else if (piece && isAltMovableSquare(sq)) {
+                    dragMode = 'alt';
+                  }
+                  if (!dragMode || !piece) return;
+
+                  if (e.pointerType === 'mouse') {
+                    e.preventDefault();
+                  }
+                  if (userArrows.length > 0 || Object.keys(userMarkedSquares).length > 0) {
+                    setUserArrows([]);
+                    setUserMarkedSquares({});
+                  }
+
+                  const wasAlreadySelected =
+                    dragMode === 'premove'
+                      ? premoveSelectedSquare === sq
+                      : selectedSquare === sq;
+
+                  if (dragMode === 'premove') {
+                    setPremoveSelectedSquare(sq);
+                    setQueuedPremove(null);
+                  } else {
+                    setSelectedOriginMode(dragMode);
+                    setSelectedSquare(sq);
+                  }
+                  setDragFrom(sq);
+                  pointerSessionRef.current = {
+                    pointerId: e.pointerId,
+                    from: sq,
+                    color: piece.color,
+                    type: piece.type,
+                    mode: dragMode,
+                    startClientX: e.clientX,
+                    startClientY: e.clientY,
+                    wasAlreadySelected,
+                    dragging: false,
+                  };
+                  setPointerSessionActive(true);
+                }}
                 onMouseDown={(e) => {
                   const isMacCtrlRightClick = e.button === 0 && e.ctrlKey && !selectedSquare;
                   if (e.button === 0 && !isMacCtrlRightClick && rightDragFromRef.current) {
@@ -1170,14 +1648,18 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
                     setDragFrom(null);
                     return;
                   }
-                  const targets = getLegalTargetsFromSquare(chess, dragFrom);
+                  const dropMode: 'primary' | 'alt' = isAltMovableSquare(dragFrom)
+                    ? 'alt'
+                    : 'primary';
+                  const dropChess = dropMode === 'alt' && altChess ? altChess : chess;
+                  const targets = getLegalTargetsFromSquare(dropChess, dragFrom);
                   if (
                     targets.emptyTargets.has(sq) ||
                     targets.captureTargets.has(sq) ||
                     targets.castleRookTargets.has(sq)
                   ) {
-                    const effectiveTo = normalizeCastleTargetSquare(chess, dragFrom, sq);
-                    tryMove(dragFrom, effectiveTo);
+                    const effectiveTo = normalizeCastleTargetSquare(dropChess, dragFrom, sq);
+                    tryMove(dragFrom, effectiveTo, undefined, dropMode);
                   }
                   setDragFrom(null);
                   setSelectedSquare(null);
@@ -1186,8 +1668,17 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
                   interactive || canPremove || Boolean(onRawSquareClick)
                     ? 'cursor-pointer'
                     : 'cursor-default'
+                } ${
+                  piece &&
+                  ((interactive && (piece.color === chess.turn() || isAltMovableSquare(sq))) ||
+                    (canPremove && piece.color === resolvedPlayerColor))
+                    ? 'touch-none cursor-grab active:cursor-grabbing'
+                    : ''
                 }`}
               >
+                {activePieceDrag?.hoverSq === sq && (
+                  <div className="pointer-events-none absolute inset-0 z-[15] ring-[3px] ring-inset ring-white/65" />
+                )}
                 {userMarkColor && (
                   <div
                     className="pointer-events-none absolute inset-0 z-[4]"
@@ -1263,26 +1754,10 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
                     ref={(el) => {
                       pieceRefs.current[sq] = el;
                     }}
-                    draggable={
-                      (interactive && piece.color === chess.turn()) ||
-                      (canPremove && piece.color === resolvedPlayerColor)
-                    }
-                    onDragStart={() => {
-                      if (canPremove && piece.color === resolvedPlayerColor) {
-                        setDragFrom(sq);
-                        setPremoveSelectedSquare(sq);
-                        setQueuedPremove(null);
-                        return;
-                      }
-                      if (interactive && piece.color === chess.turn()) {
-                        setDragFrom(sq);
-                        setSelectedSquare(sq);
-                      }
-                    }}
-                    onDragEnd={() => {
-                      setDragFrom(null);
-                    }}
-                    className="relative z-10 flex h-full w-full items-center justify-center will-change-transform"
+                    draggable={false}
+                    className={`relative z-10 flex h-full w-full items-center justify-center will-change-transform transition-opacity duration-75 ${
+                      activePieceDrag?.from === sq ? 'opacity-30' : 'opacity-100'
+                    }`}
                   >
                     <ChessPieceSvg color={piece.color} type={piece.type} />
                   </div>
@@ -1418,6 +1893,19 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
       {renderArrowOverlay()}
       {renderSolvedCelebrationOverlay()}
 
+      {activePieceDrag && !hidePieces && (
+        <div
+          data-testid="dragging-piece-ghost"
+          className="pointer-events-none absolute z-40 flex h-[12.5%] w-[12.5%] -translate-x-1/2 -translate-y-1/2 scale-[1.12] items-center justify-center drop-shadow-[0_10px_18px_rgba(0,0,0,0.55)] will-change-transform"
+          style={{
+            left: `${activePieceDrag.xPx}px`,
+            top: `${activePieceDrag.yPx}px`,
+          }}
+        >
+          <ChessPieceSvg color={activePieceDrag.color} type={activePieceDrag.type} />
+        </div>
+      )}
+
       {/* Chess.com-style 4-piece Promotion Picker Overlay (Hậu / Mã / Xe / Tượng) */}
       {pendingPromotion && (
         <div
@@ -1448,7 +1936,12 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
                   onClick={() => {
                     const pending = pendingPromotion;
                     setPendingPromotion(null);
-                    executeMoveWithSound(pending.from, pending.to, opt.piece);
+                    executeMoveWithSound(
+                      pending.from,
+                      pending.to,
+                      opt.piece,
+                      pending.mode ?? 'primary',
+                    );
                   }}
                   className="flex flex-col items-center gap-1 rounded-xl border border-[#3B3936] bg-[#2D2B28] px-3 py-2 transition hover:-translate-y-0.5 hover:border-[#81B64C] hover:bg-[#383632]"
                 >

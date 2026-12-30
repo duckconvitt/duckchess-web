@@ -222,6 +222,29 @@
   }
 }
 
+@keyframes ct-shop-piece-spawn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -44%, 0) scale3d(0.3, 0.3, 1);
+  }
+  48% {
+    opacity: 1;
+    transform: translate3d(0, 5.5%, 0) scale3d(1.13, 0.88, 1);
+  }
+  76% {
+    opacity: 1;
+    transform: translate3d(0, -2.5%, 0) scale3d(0.96, 1.04, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+.animate-ct-shop-piece-spawn {
+  animation: ct-shop-piece-spawn 0.235s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @keyframes ct-trail-fade {
   0% {
     opacity: 0.72;

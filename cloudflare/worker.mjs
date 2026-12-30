@@ -597,6 +597,15 @@ async function handleD1ApiRequest(request, env, url, clientIp) {
       return jsonResponse({ ok: true, ...out, ...(grant ? { grant } : {}) }, 200, {}, setCookies);
     }
 
+    if (method === 'POST' && pathname === '/api/db/gems/buy-piece-theme') {
+      enforceMemoryRateLimit(`gem_shop_ip:${clientIp}`, 25, 60_000);
+      const { user: authUser } = await requireAuthenticatedUser(request, db);
+      enforceMemoryRateLimit(`gem_shop_u:${authUser.id}`, 20, 60_000);
+      const body = await readRequestJson(request, 2048);
+      const out = await db.purchasePieceTheme(authUser.id, body?.themeId || '', env);
+      return jsonResponse({ ok: true, ...out });
+    }
+
     // 16. Puzzle Leaderboard (Daily / Monthly / All-Time aligned to Vietnam UTC+7) & Verified Run Submission
     if (method === 'GET' && pathname === '/api/db/puzzle/leaderboard') {
       enforceMemoryRateLimit(`pzl_lb_read:${clientIp}`, 60, 60_000);

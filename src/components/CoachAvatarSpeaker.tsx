@@ -122,7 +122,7 @@ const AatroxCoachPortrait: React.FC<{
       )}
       <img
         src={getProtectedCoachAssetUrl('aatrox-avatar.png', accessCode)}
-        alt="Quỷ Kiếm Aatrox Coach"
+        alt="Quỷ Kiếm Darking Coach"
         className={`h-[96%] w-[96%] object-contain object-bottom select-none drop-shadow-[0_3px_6px_rgba(0,0,0,0.65)] transition-transform duration-200 ${
           isSpeaking ? 'scale-[1.05]' : 'scale-100'
         }`}
@@ -639,7 +639,7 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
                         : voiceGender === 'rem'
                         ? 'Hầu Gái Rem'
                       : voiceGender === 'aatrox'
-                        ? 'Quỷ Kiếm Aatrox'
+                        ? 'Quỷ Kiếm Darking'
                         : voiceGender === 'dopamine'
                           ? 'Full Thanh Đôpamine'
                           : voiceGender === 'mahiru'
@@ -792,7 +792,7 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
                   : 'text-[#B5B3AE] hover:text-white'
               }`}
             >
-              Aatrox
+              Darking
             </button>
           )}
           {isDopamineUnlocked && (

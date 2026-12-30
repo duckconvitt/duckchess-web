@@ -22,7 +22,7 @@ describe('Bot Move Latency Optimization & Giao Diện Piece Themes', () => {
     setActivePieceTheme('neo');
   });
 
-  it('registers all 6 Board Themes and 6 Piece Themes and updates reactive piece theme store', () => {
+  it('registers all 6 Board Themes and 8 Piece Themes (6 free + 2 shop) and updates reactive piece theme store', () => {
     expect(Object.keys(BOARD_THEMES)).toEqual([
       'chesscom',
       'lichess',
@@ -32,7 +32,16 @@ describe('Bot Move Latency Optimization & Giao Diện Piece Themes', () => {
       'contrast',
     ]);
     const pieceIds = Object.keys(PIECE_THEMES) as PieceThemeId[];
-    expect(pieceIds).toEqual(['neo', 'classic', 'wood', 'merida', 'crystal', 'minimal']);
+    expect(pieceIds).toEqual([
+      'neo',
+      'classic',
+      'wood',
+      'merida',
+      'crystal',
+      'minimal',
+      'sweet',
+      'wizard',
+    ]);
 
     for (const id of pieceIds) {
       setActivePieceTheme(id);

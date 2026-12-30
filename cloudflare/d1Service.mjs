@@ -34,6 +34,7 @@ import {
   diffYmdDays,
   evaluateCurriculumCompletion,
   extractPublicCodeFromSepayPayload,
+  getShopPieceThemeSpec,
   getVietnamDateYmd,
   hasConflictingDualSepayMemos,
   isExtensionVipOnlySepayPayload,
@@ -372,10 +373,10 @@ export function createCloudflareD1Service(d1) {
     // Fast 1-row read check: avoids executing DDL statements on every cold isolate boot
     const existingTables = await d1
       .prepare(
-        "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('rate_limit_buckets', 'voice_chest_history', 'sepay_processed_tx')",
+        "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('rate_limit_buckets', 'voice_chest_history', 'sepay_processed_tx', 'user_owned_piece_themes')",
       )
       .first();
-    if (Number(existingTables?.cnt ?? 0) === 3) {
+    if (Number(existingTables?.cnt ?? 0) === 4) {
       const hasSeed = await d1
         .prepare('SELECT 1 AS ok FROM users WHERE id = ? LIMIT 1')
         .bind('seed_minhquan')
@@ -443,6 +444,12 @@ export function createCloudflareD1Service(d1) {
       ),
       d1.prepare(
         `CREATE TABLE IF NOT EXISTS puzzle_reward_grants (id INTEGER PRIMARY KEY AUTOINCREMENT, period_type TEXT NOT NULL, period_key TEXT NOT NULL, metric TEXT NOT NULL DEFAULT 'blitz_3m', rank INTEGER NOT NULL, user_id TEXT NOT NULL, reward_kind TEXT NOT NULL, gem_amount INTEGER NOT NULL DEFAULT 0, chosen_voice_id TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL, claimed_at TEXT, UNIQUE(period_type, period_key, metric, user_id))`,
+      ),
+      d1.prepare(
+        `CREATE TABLE IF NOT EXISTS user_owned_piece_themes (user_id TEXT NOT NULL, theme_id TEXT NOT NULL, spent_gems INTEGER NOT NULL DEFAULT 10, purchased_at TEXT NOT NULL, PRIMARY KEY (user_id, theme_id), FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE)`,
+      ),
+      d1.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_owned_piece_themes_user ON user_owned_piece_themes(user_id, purchased_at ASC)`,
       ),
       d1.prepare(`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`),
       d1.prepare(
@@ -1704,7 +1711,7 @@ export function createCloudflareD1Service(d1) {
           : vid === 'rem'
             ? 'Hầu Gái Rem'
             : vid === 'aatrox'
-              ? 'Quỷ Kiếm Aatrox'
+              ? 'Quỷ Kiếm Darking'
               : vid === 'dopamine'
                 ? 'Full Thanh Đôpamine'
                 : 'Trợ Lý Mahiru';
@@ -2571,7 +2578,7 @@ export function createCloudflareD1Service(d1) {
       });
     }
 
-    const [walletRow, txOut, claimedOut, chestOut] = await Promise.all([
+    const [walletRow, txOut, claimedOut, chestOut, ownedThemesOut] = await Promise.all([
       d1.prepare('SELECT * FROM gem_wallets WHERE user_id = ? LIMIT 1').bind(uid).first(),
       d1
         .prepare(
@@ -2594,6 +2601,12 @@ export function createCloudflareD1Service(d1) {
             WHERE h.user_id = ?
             ORDER BY CASE WHEN h.outcome_type = 'duplicate_code' AND r.user_id IS NULL THEN 0 ELSE 1 END ASC, h.id DESC
             LIMIT 30`,
+        )
+        .bind(uid)
+        .all(),
+      d1
+        .prepare(
+          'SELECT theme_id FROM user_owned_piece_themes WHERE user_id = ? ORDER BY purchased_at ASC',
         )
         .bind(uid)
         .all(),
@@ -2664,7 +2677,145 @@ export function createCloudflareD1Service(d1) {
         createdAt: String(t.created_at),
       })),
       chestHistory: resolvedChestHistory,
+      ownedPieceThemes: (ownedThemesOut?.results || [])
+        .map((r) => String(r?.theme_id || '').trim().toLowerCase())
+        .filter((id) => Boolean(getShopPieceThemeSpec(id))),
       donate: buildSepayDonateClientConfig(envLike, userRow.public_code),
+    };
+  }
+
+  async function getOwnedPieceThemes(userId) {
+    await ensureReady();
+    const uid = String(userId || '').trim();
+    if (!uid) return [];
+    const out = await d1
+      .prepare('SELECT theme_id FROM user_owned_piece_themes WHERE user_id = ? ORDER BY purchased_at ASC')
+      .bind(uid)
+      .all();
+    return (out?.results || [])
+      .map((r) => String(r?.theme_id || '').trim().toLowerCase())
+      .filter((id) => Boolean(getShopPieceThemeSpec(id)));
+  }
+
+  async function purchasePieceTheme(userId, rawThemeId, envLike = {}, nowMs = Date.now()) {
+    await ensureReady();
+    const uid = String(userId || '').trim();
+    const userRow = await d1
+      .prepare('SELECT id, provider, password_hash FROM users WHERE id = ? LIMIT 1')
+      .bind(uid)
+      .first();
+    if (!userRow || isRevokedTestAccountId(userRow.id)) {
+      const err = new Error('Không tìm thấy tài khoản người dùng.');
+      err.statusCode = 404;
+      throw err;
+    }
+    assertIdentifiedUserForGemEconomy(userRow);
+
+    const spec = getShopPieceThemeSpec(rawThemeId);
+    if (!spec) {
+      const err = new Error('Giao diện quân cờ không tồn tại trong Cửa hàng.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    await ensureUserGemWalletRow(uid, nowIso);
+
+    const existing = await d1
+      .prepare('SELECT theme_id FROM user_owned_piece_themes WHERE user_id = ? AND theme_id = ? LIMIT 1')
+      .bind(uid, spec.themeId)
+      .first();
+    if (existing) {
+      const status = await getGemWalletStatus(uid, envLike, nowMs);
+      return {
+        themeId: spec.themeId,
+        themeNameVi: spec.nameVi,
+        alreadyOwned: true,
+        spentGems: 0,
+        ownedPieceThemes: status.ownedPieceThemes || [spec.themeId],
+        status,
+        messageVi: `Bạn đã sở hữu giao diện quân cờ ${spec.nameVi} rồi — có thể trang bị ngay!`,
+      };
+    }
+
+    const walletBefore = await d1
+      .prepare('SELECT balance FROM gem_wallets WHERE user_id = ? LIMIT 1')
+      .bind(uid)
+      .first();
+    const curBal = Number(walletBefore?.balance || 0);
+    if (curBal < spec.costGems) {
+      const err = new Error(
+        `Số dư hiện tại của bạn là ${curBal} Gems — cần đủ ${spec.costGems} Gems để mua giao diện ${spec.nameVi}.`,
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const idemKey = `shop_piece:${uid}:${spec.themeId}`;
+    const txNoteVi = `Mua giao diện quân cờ ${spec.nameVi} (-${spec.costGems} Gems)`;
+
+    const deductStmt = d1
+      .prepare(
+        'UPDATE gem_wallets SET balance = balance - ?, updated_at = ? WHERE user_id = ? AND balance >= ?',
+      )
+      .bind(spec.costGems, nowIso, uid, spec.costGems);
+
+    const ownStmt = d1
+      .prepare(
+        `INSERT INTO user_owned_piece_themes (user_id, theme_id, spent_gems, purchased_at)
+         SELECT ?, ?, ?, ?
+         WHERE changes() > 0`,
+      )
+      .bind(uid, spec.themeId, spec.costGems, nowIso);
+
+    const txStmt = d1
+      .prepare(
+        `INSERT INTO gem_transactions (user_id, idempotency_key, kind, delta_gems, balance_after, note_vi, created_at)
+         SELECT ?, ?, 'shop_piece_theme', ?, (SELECT balance FROM gem_wallets WHERE user_id = ?), ?, ?
+         WHERE changes() > 0`,
+      )
+      .bind(uid, idemKey, -spec.costGems, uid, txNoteVi, nowIso);
+
+    let batchRes;
+    try {
+      batchRes = await d1.batch([deductStmt, ownStmt, txStmt]);
+    } catch (batchErr) {
+      if (String(batchErr?.message || batchErr).toUpperCase().includes('UNIQUE')) {
+        const status = await getGemWalletStatus(uid, envLike, nowMs);
+        return {
+          themeId: spec.themeId,
+          themeNameVi: spec.nameVi,
+          alreadyOwned: true,
+          spentGems: 0,
+          ownedPieceThemes: status.ownedPieceThemes || [spec.themeId],
+          status,
+          messageVi: `Bạn đã sở hữu giao diện quân cờ ${spec.nameVi} rồi — có thể trang bị ngay!`,
+        };
+      }
+      throw batchErr;
+    }
+
+    if (Number(batchRes?.[0]?.meta?.changes ?? 0) !== 1) {
+      const latestW = await d1
+        .prepare('SELECT balance FROM gem_wallets WHERE user_id = ? LIMIT 1')
+        .bind(uid)
+        .first();
+      const err = new Error(
+        `Số dư hiện tại của bạn là ${Number(latestW?.balance || 0)} Gems — cần đủ ${spec.costGems} Gems để mua giao diện ${spec.nameVi}.`,
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const status = await getGemWalletStatus(uid, envLike, nowMs);
+    return {
+      themeId: spec.themeId,
+      themeNameVi: spec.nameVi,
+      alreadyOwned: false,
+      spentGems: spec.costGems,
+      ownedPieceThemes: status.ownedPieceThemes || [spec.themeId],
+      status,
+      messageVi: `Đã mua và mở khóa vĩnh viễn bộ quân cờ ${spec.nameVi}!`,
     };
   }
 
@@ -3947,6 +4098,8 @@ export function createCloudflareD1Service(d1) {
     claimGemMilestone,
     isValidChestGiftCodeHash,
     openVoiceChest,
+    getOwnedPieceThemes,
+    purchasePieceTheme,
     processSepayWebhook,
     recordVerifiedPuzzleRun,
     settleCompletedPuzzlePeriods,

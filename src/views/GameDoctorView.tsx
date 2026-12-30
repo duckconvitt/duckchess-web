@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
+import { GitBranch, X } from 'lucide-react';
 import {
   AlertCircle,
   ArrowLeftRight,
@@ -77,6 +78,44 @@ export interface ExternalReviewRequest {
   requestId: number;
   pgn: string;
   playerSide?: 'w' | 'b';
+}
+
+interface SandboxVariationNode {
+  id: number;
+  fenBefore: string;
+  fenAfter: string;
+  uci: string;
+  san: string;
+  side: 'w' | 'b';
+  moveNumber: number;
+  evalWhiteCp: number;
+  mateWhite: number | null;
+  quality: MoveQuality | null;
+  bestReplyUci: string | null;
+  bestReplySan: string | null;
+  coachTextVi: string | null;
+}
+
+function classifyTrialMoveQuality(params: {
+  uci: string;
+  side: 'w' | 'b';
+  beforeWhiteCp: number;
+  afterWhiteCp: number;
+  beforeBestUci: string | null;
+  isCheckmateAfter: boolean;
+}): MoveQuality {
+  if (params.isCheckmateAfter) return 'best';
+  if (params.beforeBestUci && params.beforeBestUci === params.uci) return 'best';
+  const winBeforeW = winPctFromCp(params.beforeWhiteCp);
+  const winAfterW = winPctFromCp(params.afterWhiteCp);
+  const winBeforeMover = params.side === 'w' ? winBeforeW : 100 - winBeforeW;
+  const winAfterMover = params.side === 'w' ? winAfterW : 100 - winAfterW;
+  const winDrop = Math.max(0, winBeforeMover - winAfterMover);
+  if (winDrop <= 2.5) return 'great';
+  if (winDrop <= 6.5) return 'good';
+  if (winDrop <= 12.5) return 'inaccuracy';
+  if (winDrop <= 22) return 'mistake';
+  return 'blunder';
 }
 
 interface GameDoctorViewProps {
@@ -245,17 +284,15 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
   const [showExplainCard, setShowExplainCard] = useState<boolean>(false);
   const [showBestPreview, setShowBestPreview] = useState<boolean>(false);
   const [sandboxMode, setSandboxMode] = useState<boolean>(false);
-  const [sandboxFen, setSandboxFen] = useState<string | null>(null);
-  const [sandboxLastUci, setSandboxLastUci] = useState<string | null>(null);
-  const [sandboxMovesSan, setSandboxMovesSan] = useState<string[]>([]);
-  const [sandboxEvalWhiteCp, setSandboxEvalWhiteCp] = useState<number | null>(null);
-  const [sandboxMateWhite, setSandboxMateWhite] = useState<number | null>(null);
-  const [sandboxBestMoveUci, setSandboxBestMoveUci] = useState<string | null>(null);
-  const [sandboxBestMoveSan, setSandboxBestMoveSan] = useState<string | null>(null);
+  const [sandboxNodes, setSandboxNodes] = useState<SandboxVariationNode[]>([]);
+  const [sandboxCursor, setSandboxCursor] = useState<number>(-1);
+  const [sandboxAnchorPlyIndex, setSandboxAnchorPlyIndex] = useState<number | null>(null);
+  const [sandboxIsReplacement, setSandboxIsReplacement] = useState<boolean>(false);
+  const [sandboxIdleEvalWhiteCp, setSandboxIdleEvalWhiteCp] = useState<number | null>(null);
+  const [sandboxIdleMateWhite, setSandboxIdleMateWhite] = useState<number | null>(null);
+  const [sandboxIdleBestMoveUci, setSandboxIdleBestMoveUci] = useState<string | null>(null);
+  const [sandboxIdleBestMoveSan, setSandboxIdleBestMoveSan] = useState<string | null>(null);
   const [sandboxAnalyzing, setSandboxAnalyzing] = useState<boolean>(false);
-  const [, setSandboxHistory] = useState<
-    Array<{ fen: string; san: string; uci: string; evalWhiteCp: number }>
-  >([]);
   const [isBoardVisibleMobile, setIsBoardVisibleMobile] = useState<boolean>(true);
   const [isDesktopLg, setIsDesktopLg] = useState<boolean>(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -265,6 +302,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
   const [importExpanded, setImportExpanded] = useState(true);
   const analysisRunIdRef = useRef(0);
   const sandboxEvalReqIdRef = useRef(0);
+  const sandboxNodeSeqRef = useRef(0);
   const boardSectionRef = useRef<HTMLDivElement | null>(null);
   const handledExternalReqIdRef = useRef<number | null>(null);
   const lastSavedReviewKeyRef = useRef<string | null>(null);
@@ -272,6 +310,26 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
   const moveListContainerRef = useRef<HTMLDivElement | null>(null);
   const lowerStackRef = useRef<HTMLDivElement | null>(null);
   const manualSpeakTimerRef = useRef<number | null>(null);
+
+  const activeSandboxNode =
+    sandboxCursor >= 0 && sandboxCursor < sandboxNodes.length
+      ? sandboxNodes[sandboxCursor]
+      : null;
+  const sandboxFen = activeSandboxNode ? activeSandboxNode.fenAfter : null;
+  const sandboxLastUci = activeSandboxNode ? activeSandboxNode.uci : null;
+  const sandboxMovesSan = useMemo(() => sandboxNodes.map((n) => n.san), [sandboxNodes]);
+  const sandboxEvalWhiteCp = activeSandboxNode
+    ? activeSandboxNode.evalWhiteCp
+    : sandboxIdleEvalWhiteCp;
+  const sandboxMateWhite = activeSandboxNode
+    ? activeSandboxNode.mateWhite
+    : sandboxIdleMateWhite;
+  const sandboxBestMoveUci = activeSandboxNode
+    ? activeSandboxNode.bestReplyUci
+    : sandboxIdleBestMoveUci;
+  const sandboxBestMoveSan = activeSandboxNode
+    ? activeSandboxNode.bestReplySan
+    : sandboxIdleBestMoveSan;
 
   const clearPendingManualSpeech = useCallback(() => {
     if (manualSpeakTimerRef.current !== null) {
@@ -283,40 +341,26 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
   const resetSandboxVariation = useCallback(() => {
     sandboxEvalReqIdRef.current += 1;
     setSandboxMode(false);
-    setSandboxFen(null);
-    setSandboxLastUci(null);
-    setSandboxMovesSan([]);
-    setSandboxHistory([]);
-    setSandboxEvalWhiteCp(null);
-    setSandboxMateWhite(null);
-    setSandboxBestMoveUci(null);
-    setSandboxBestMoveSan(null);
+    setSandboxNodes([]);
+    setSandboxCursor(-1);
+    setSandboxAnchorPlyIndex(null);
+    setSandboxIsReplacement(false);
+    setSandboxIdleEvalWhiteCp(null);
+    setSandboxIdleMateWhite(null);
+    setSandboxIdleBestMoveUci(null);
+    setSandboxIdleBestMoveSan(null);
     setSandboxAnalyzing(false);
   }, []);
 
   const undoSandboxMove = useCallback(() => {
-    setSandboxHistory((prev) => {
-      if (prev.length <= 1) {
-        sandboxEvalReqIdRef.current += 1;
-        setSandboxFen(null);
-        setSandboxLastUci(null);
-        setSandboxMovesSan([]);
-        setSandboxEvalWhiteCp(null);
-        setSandboxMateWhite(null);
-        setSandboxBestMoveUci(null);
-        setSandboxBestMoveSan(null);
-        setSandboxAnalyzing(false);
-        return [];
-      }
-      const nextStack = prev.slice(0, -1);
-      const lastEntry = nextStack[nextStack.length - 1];
-      setSandboxFen(lastEntry.fen);
-      setSandboxLastUci(lastEntry.uci);
-      setSandboxMovesSan(nextStack.map((item) => item.san));
-      setSandboxEvalWhiteCp(lastEntry.evalWhiteCp);
-      return nextStack;
-    });
-  }, []);
+    if (sandboxNodes.length <= 1 || sandboxCursor <= 0) {
+      resetSandboxVariation();
+      playMoveSound('move');
+      return;
+    }
+    setSandboxCursor((prev) => Math.max(0, prev - 1));
+    playMoveSound('move');
+  }, [resetSandboxVariation, sandboxCursor, sandboxNodes.length]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -841,6 +885,64 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
     }
   };
 
+  const handleStepPrev = useCallback(() => {
+    if (!report) return;
+    if (sandboxNodes.length > 0 && sandboxCursor >= 0) {
+      if (sandboxCursor > 0) {
+        clearPendingManualSpeech();
+        setIsAutoPlaying(false);
+        stopSpeech();
+        setSandboxCursor(sandboxCursor - 1);
+        playMoveSound('move');
+        return;
+      }
+      resetSandboxVariation();
+      playMoveSound('move');
+      return;
+    }
+    if (selectedPlyIndex > -1) {
+      selectPly(selectedPlyIndex - 1, report, { manual: true });
+    }
+  }, [
+    clearPendingManualSpeech,
+    report,
+    resetSandboxVariation,
+    sandboxCursor,
+    sandboxNodes.length,
+    selectPly,
+    selectedPlyIndex,
+  ]);
+
+  const handleStepNext = useCallback(() => {
+    if (!report) return;
+    if (sandboxNodes.length > 0 && sandboxCursor >= 0 && sandboxCursor < sandboxNodes.length - 1) {
+      clearPendingManualSpeech();
+      setIsAutoPlaying(false);
+      stopSpeech();
+      setSandboxCursor(sandboxCursor + 1);
+      playMoveSound('move');
+      return;
+    }
+    if (selectedPlyIndex < report.moves.length - 1) {
+      selectPly(selectedPlyIndex + 1, report, { manual: true });
+    }
+  }, [
+    clearPendingManualSpeech,
+    report,
+    sandboxCursor,
+    sandboxNodes.length,
+    selectPly,
+    selectedPlyIndex,
+  ]);
+
+  const canStepPrev = Boolean(
+    (sandboxNodes.length > 0 && sandboxCursor >= 0) || selectedPlyIndex > -1,
+  );
+  const canStepNext = Boolean(
+    (sandboxNodes.length > 0 && sandboxCursor < sandboxNodes.length - 1) ||
+      (report && selectedPlyIndex < report.moves.length - 1),
+  );
+
   // Keyboard Transport Shortcuts: Home, ArrowLeft, Space (Auto-Play), ArrowRight, End
   useEffect(() => {
     if (status !== 'success' || !report || report.moves.length === 0) return;
@@ -859,22 +961,18 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
 
       if (e.key === 'Home') {
         e.preventDefault();
-        if (selectedPlyIndex > -1) {
+        if (selectedPlyIndex > -1 || sandboxNodes.length > 0) {
           selectPly(-1, report, { manual: true });
         }
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        if (selectedPlyIndex > -1) {
-          selectPly(selectedPlyIndex - 1, report, { manual: true });
-        }
+        handleStepPrev();
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        if (selectedPlyIndex < report.moves.length - 1) {
-          selectPly(selectedPlyIndex + 1, report, { manual: true });
-        }
+        handleStepNext();
       } else if (e.key === 'End') {
         e.preventDefault();
-        if (selectedPlyIndex < report.moves.length - 1) {
+        if (selectedPlyIndex < report.moves.length - 1 || sandboxNodes.length > 0) {
           selectPly(report.moves.length - 1, report, { manual: true });
         }
       } else if (e.key === ' ' || e.code === 'Space') {
@@ -888,7 +986,16 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [report, selectPly, selectedPlyIndex, status, toggleAutoPlay]);
+  }, [
+    handleStepNext,
+    handleStepPrev,
+    report,
+    sandboxNodes.length,
+    selectPly,
+    selectedPlyIndex,
+    status,
+    toggleAutoPlay,
+  ]);
 
   const activeMove =
     report && selectedPlyIndex >= 0 ? (report.moves[selectedPlyIndex] ?? null) : null;
@@ -934,16 +1041,15 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
     });
   }, [activeMove]);
 
-  // Async Stockfish 19 live evaluation & best-continuation arrow whenever Sandbox exploration is active
+  // Async Stockfish 19 live evaluation when user explicitly toggles idle `sandboxMode` before making a trial move
   useEffect(() => {
-    if (!sandboxMode && sandboxFen === null) return;
-    const fenToAnalyze = sandboxFen ?? displayFen;
-    if (!fenToAnalyze) return;
+    if (!sandboxMode || activeSandboxNode !== null) return;
+    if (!displayFen) return;
 
     const reqId = ++sandboxEvalReqIdRef.current;
     setSandboxAnalyzing(true);
 
-    evaluatePositionsWithStockfish([fenToAnalyze], {
+    evaluatePositionsWithStockfish([displayFen], {
       depth: 12,
       maxNodes: 30000,
       multiPv: 1,
@@ -954,20 +1060,20 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
         if (sandboxEvalReqIdRef.current !== reqId) return;
         const pos = evals?.[0];
         if (!pos) return;
-        setSandboxEvalWhiteCp(pos.pv1.scoreWhiteCp);
-        setSandboxMateWhite(pos.pv1.mateWhite);
+        setSandboxIdleEvalWhiteCp(pos.pv1.scoreWhiteCp);
+        setSandboxIdleMateWhite(pos.pv1.mateWhite);
         const bestUci = pos.pv1.uci || null;
-        setSandboxBestMoveUci(bestUci);
+        setSandboxIdleBestMoveUci(bestUci);
         if (bestUci) {
           try {
-            const sim = new Chess(fenToAnalyze);
+            const sim = new Chess(displayFen);
             const mv = applyUciMove(sim, bestUci);
-            setSandboxBestMoveSan(mv ? mv.san : bestUci);
+            setSandboxIdleBestMoveSan(mv ? mv.san : bestUci);
           } catch {
-            setSandboxBestMoveSan(bestUci);
+            setSandboxIdleBestMoveSan(bestUci);
           }
         } else {
-          setSandboxBestMoveSan(null);
+          setSandboxIdleBestMoveSan(null);
         }
       })
       .catch(() => {
@@ -978,7 +1084,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
           setSandboxAnalyzing(false);
         }
       });
-  }, [displayFen, sandboxFen, sandboxMode]);
+  }, [activeSandboxNode, displayFen, sandboxMode]);
 
   const activeBoardArrows = useMemo<BoardArrowAnnotation[]>(() => {
     if (sandboxFen !== null || sandboxMode) {
@@ -1082,21 +1188,19 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
   ]);
 
   const coachMoveHeader = useMemo<CoachMoveBubbleHeader | null>(() => {
-    if (sandboxFen !== null) {
-      const lastSan = sandboxMovesSan[sandboxMovesSan.length - 1] ?? '';
-      let lastMoverSide: 'w' | 'b' = 'w';
-      try {
-        lastMoverSide = new Chess(sandboxFen).turn() === 'w' ? 'b' : 'w';
-      } catch {
-        lastMoverSide = 'w';
-      }
-      const evalCp = sandboxEvalWhiteCp ?? displayEvalCp;
+    if (activeSandboxNode) {
+      const q = activeSandboxNode.quality ?? 'good';
+      const evalCp = activeSandboxNode.evalWhiteCp;
       return {
-        quality: 'good',
-        san: lastSan,
-        side: lastMoverSide,
-        verdictVi: 'Nhánh tự đi thử',
-        evalText: formatEvalPillText(evalCp, sandboxMateWhite),
+        quality: q,
+        san: activeSandboxNode.san,
+        side: activeSandboxNode.side,
+        verdictVi: activeSandboxNode.quality
+          ? `${MOVE_VERDICT_PHRASE_VI[q]} (Nhánh thử)`
+          : sandboxAnalyzing
+            ? 'Stockfish 19 đang chấm...'
+            : 'Nhánh thử',
+        evalText: formatEvalPillText(evalCp, activeSandboxNode.mateWhite),
         evalAdvantage: evalCp < 0 ? 'b' : 'w',
       };
     }
@@ -1109,16 +1213,36 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
       evalText: formatEvalPillText(activeMove.evalAfterCp, activeMove.mateIn),
       evalAdvantage: activeMove.evalAfterCp < 0 ? 'b' : 'w',
     };
-  }, [
-    activeMove,
-    displayEvalCp,
-    sandboxEvalWhiteCp,
-    sandboxFen,
-    sandboxMateWhite,
-    sandboxMovesSan,
-  ]);
+  }, [activeMove, activeSandboxNode, sandboxAnalyzing]);
 
   const activeBoardBadge = useMemo<BoardMoveQualityBadge | null>(() => {
+    if (activeSandboxNode) {
+      if (!activeSandboxNode.quality || activeSandboxNode.uci.length < 4) return null;
+      const square = activeSandboxNode.uci.slice(2, 4);
+      const isMateMove = activeSandboxNode.san.includes('#');
+      if (isMateMove) {
+        try {
+          const afterChess = new Chess(activeSandboxNode.fenAfter);
+          if (afterChess.isCheckmate()) {
+            const winnerColor = activeSandboxNode.side;
+            const matedColor = winnerColor === 'w' ? 'b' : 'w';
+            return {
+              square,
+              quality: activeSandboxNode.quality,
+              isCheckmate: true,
+              winnerKingSquare: getKingSquare(afterChess, winnerColor),
+              matedKingSquare: getKingSquare(afterChess, matedColor),
+            };
+          }
+        } catch {
+          // Fallback below
+        }
+      }
+      return {
+        square,
+        quality: activeSandboxNode.quality,
+      };
+    }
     if (!activeMove || activeMove.uci.length < 4) return null;
     const square = activeMove.uci.slice(2, 4);
     const isMateMove = activeMove.motif === 'checkmate' || activeMove.san.includes('#');
@@ -1148,7 +1272,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
       square,
       quality: activeMove.quality,
     };
-  }, [activeMove]);
+  }, [activeMove, activeSandboxNode]);
 
   const boardHighlightedSquares = useMemo(() => {
     if (hoveredSquare) return [hoveredSquare];
@@ -1162,34 +1286,22 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
     if (practiceRetryFen && retryFeedback) {
       return retryFeedback;
     }
-    if (sandboxFen !== null || sandboxMode) {
+    if (activeSandboxNode) {
+      if (activeSandboxNode.coachTextVi) {
+        return activeSandboxNode.coachTextVi;
+      }
+      return `Đang phân tích nhánh đi thử ${activeSandboxNode.moveNumber}${activeSandboxNode.side === 'w' ? '.' : '...'} ${activeSandboxNode.san} bằng Stockfish 19...`;
+    }
+    if (sandboxMode) {
       let turnLabel = 'Trắng';
-      let isCheckmate = false;
-      let isDraw = false;
       try {
-        const sim = new Chess(displayFen);
-        turnLabel = sim.turn() === 'w' ? 'Trắng' : 'Đen';
-        isCheckmate = sim.isCheckmate();
-        isDraw = !isCheckmate && sim.isGameOver();
+        turnLabel = new Chess(displayFen).turn() === 'w' ? 'Trắng' : 'Đen';
       } catch {
         // Ignore parse fallback
       }
-      if (isCheckmate) {
-        return `Chiếu hết trên nhánh tự đi thử (${sandboxMovesSan.join(' ')})! Bấm "Lùi 1 nước" hoặc "Quay lại ván gốc" để thử phương án khác.`;
-      }
-      if (isDraw) {
-        return `Thế cờ hòa trên nhánh tự đi thử (${sandboxMovesSan.join(' ')}). Bấm "Lùi 1 nước" hoặc "Quay lại ván gốc" để tiếp tục phân tích.`;
-      }
-      const lineText =
-        sandboxMovesSan.length > 0
-          ? `Nhánh đi thử: ${sandboxMovesSan.join(' ')}. `
-          : 'Đang bật chế độ Tự đi thử 2 bên. ';
-      const hintText = sandboxAnalyzing
-        ? `Stockfish 19 đang tính phản hồi tối ưu cho bên ${turnLabel}...`
-        : sandboxBestMoveSan
-          ? `Tới lượt ${turnLabel} — nước mạnh nhất máy đề xuất là ${sandboxBestMoveSan} (mũi tên xanh ngọc trên bàn cờ).`
-          : `Bạn có thể tự kéo quân cả Trắng lẫn Đen để kiểm nghiệm ý tưởng.`;
-      return `${lineText}${hintText}`;
+      return sandboxBestMoveSan
+        ? `Chế độ tự đi thử: Tới lượt ${turnLabel} — nước mạnh nhất máy đề xuất là ${sandboxBestMoveSan}. Bạn có thể kéo quân cả 2 bên trực tiếp trên bàn cờ!`
+        : 'Bạn có thể kéo hoặc chạm bất kỳ quân cờ nào trên bàn để tự thử nghiệm nhánh biến khác giống Chess.com!';
     }
     if (!activeMove) return report.summaryVi;
     return resolvePerspectiveCoachSpeech(
@@ -1200,16 +1312,14 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
     );
   }, [
     activeMove,
+    activeSandboxNode,
     displayFen,
     playerSide,
     practiceRetryFen,
     report,
     retryFeedback,
-    sandboxAnalyzing,
     sandboxBestMoveSan,
-    sandboxFen,
     sandboxMode,
-    sandboxMovesSan,
   ]);
 
   const clinicHintPieceSquare = useMemo(() => {
@@ -1317,46 +1427,208 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
     setSandboxMode(true);
   }, [clearPendingManualSpeech, resetSandboxVariation, sandboxMode, sandboxMovesSan.length]);
 
+  const commitVariationMove = useCallback(
+    (
+      originFen: string,
+      from: Square,
+      to: Square,
+      promotion?: PieceSymbol,
+      options?: { isReplacingActiveMove?: boolean },
+    ) => {
+      if (status !== 'success' || !report) return;
+      try {
+        const nextChess = new Chess(originFen);
+        const movingSide = nextChess.turn();
+        const fullMoveNumber = Number(originFen.trim().split(/\s+/)[5] ?? '1') || 1;
+        const movingPiece = nextChess.get(from);
+        const isPawnPromo =
+          movingPiece?.type === 'p' &&
+          ((movingPiece.color === 'w' && to[1] === '8') ||
+            (movingPiece.color === 'b' && to[1] === '1'));
+        const moved = nextChess.move({
+          from,
+          to,
+          ...(isPawnPromo || promotion ? { promotion: promotion ?? 'q' } : {}),
+        });
+        if (!moved) return;
+
+        const uci = `${moved.from}${moved.to}${moved.promotion ?? ''}`;
+
+        // Chess.com mainline detection: if user drags the exact move played in the actual game, advance along the mainline!
+        if (options?.isReplacingActiveMove && activeMove && uci === activeMove.uci) {
+          selectPly(selectedPlyIndex, report, { manual: true });
+          return;
+        }
+        if (sandboxNodes.length === 0 && !options?.isReplacingActiveMove) {
+          const nextMainMove = report.moves[selectedPlyIndex + 1];
+          if (nextMainMove && nextMainMove.uci === uci) {
+            selectPly(selectedPlyIndex + 1, report, { manual: true });
+            return;
+          }
+        }
+
+        clearPendingManualSpeech();
+        setIsAutoPlaying(false);
+        stopSpeech();
+        setShowBestPreview(false);
+        setShowExplainCard(false);
+
+        const nextFen = nextChess.fen();
+        const quickEvalCp = evaluatePositionBalancedCp(nextFen);
+        const isMateNow = nextChess.isCheckmate();
+        const isDrawNow = !isMateNow && nextChess.isGameOver();
+        const nodeId = ++sandboxNodeSeqRef.current;
+
+        const newNode: SandboxVariationNode = {
+          id: nodeId,
+          fenBefore: originFen,
+          fenAfter: nextFen,
+          uci,
+          san: moved.san,
+          side: movingSide,
+          moveNumber: fullMoveNumber,
+          evalWhiteCp: isMateNow ? (movingSide === 'w' ? 29000 : -29000) : isDrawNow ? 0 : quickEvalCp,
+          mateWhite: isMateNow ? 0 : null,
+          quality: isMateNow ? 'best' : null,
+          bestReplyUci: null,
+          bestReplySan: null,
+          coachTextVi: isMateNow
+            ? `Chiếu hết! Nước đi thử ${fullMoveNumber}${movingSide === 'w' ? '.' : '...'} ${moved.san} kết thúc ván cờ hoàn hảo.`
+            : isDrawNow
+              ? `Nước đi thử ${fullMoveNumber}${movingSide === 'w' ? '.' : '...'} ${moved.san} dẫn tới thế cờ Hòa (0.00).`
+              : null,
+        };
+
+        const isStartingNewBranch = sandboxNodes.length === 0 || Boolean(options?.isReplacingActiveMove);
+        const nextNodes = isStartingNewBranch
+          ? [newNode]
+          : [...sandboxNodes.slice(0, sandboxCursor + 1), newNode];
+
+        if (isStartingNewBranch) {
+          setSandboxAnchorPlyIndex(selectedPlyIndex);
+          setSandboxIsReplacement(Boolean(options?.isReplacingActiveMove));
+        }
+        setSandboxMode(true);
+        setSandboxNodes(nextNodes);
+        setSandboxCursor(nextNodes.length - 1);
+
+        if (isMateNow || isDrawNow) return;
+
+        // Async Stockfish 19 2-position evaluation to grade the user's trial move AND find the opponent's best reply!
+        const reqId = ++sandboxEvalReqIdRef.current;
+        setSandboxAnalyzing(true);
+        evaluatePositionsWithStockfish([originFen, nextFen], {
+          depth: 12,
+          maxNodes: 30000,
+          multiPv: 1,
+          resetHash: false,
+          lane: 'analysis',
+        })
+          .then((evals) => {
+            const evalBefore = evals?.[0];
+            const evalAfter = evals?.[1];
+            if (!evalBefore || !evalAfter) return;
+
+            const beforeBestUci = evalBefore.pv1.uci || null;
+            let beforeBestSan: string | null = null;
+            if (beforeBestUci) {
+              try {
+                const simB = new Chess(originFen);
+                const mvB = applyUciMove(simB, beforeBestUci);
+                beforeBestSan = mvB ? mvB.san : beforeBestUci;
+              } catch {
+                beforeBestSan = beforeBestUci;
+              }
+            }
+
+            const replyUci = evalAfter.pv1.uci || null;
+            let replySan: string | null = null;
+            if (replyUci) {
+              try {
+                const simA = new Chess(nextFen);
+                const mvA = applyUciMove(simA, replyUci);
+                replySan = mvA ? mvA.san : replyUci;
+              } catch {
+                replySan = replyUci;
+              }
+            }
+
+            const quality = classifyTrialMoveQuality({
+              uci,
+              side: movingSide,
+              beforeWhiteCp: evalBefore.pv1.scoreWhiteCp,
+              afterWhiteCp: evalAfter.pv1.scoreWhiteCp,
+              beforeBestUci,
+              isCheckmateAfter: evalAfter.isCheckmate,
+            });
+            const nextTurnVi = movingSide === 'w' ? 'Đen' : 'Trắng';
+            const moveLabel = `${fullMoveNumber}${movingSide === 'w' ? '.' : '...'} ${moved.san}`;
+            let coachTextVi = '';
+            if (quality === 'best') {
+              coachTextVi = replySan
+                ? `Chuẩn xác! ${moveLabel} chính là nước đi mạnh nhất ở thế cờ này. Phản hồi tối ưu tiếp theo của ${nextTurnVi} là ${replySan}.`
+                : `Chuẩn xác! ${moveLabel} là nước đi mạnh nhất ở thế cờ này.`;
+            } else if (quality === 'blunder' || quality === 'mistake') {
+              coachTextVi = `${moveLabel} làm suy giảm ưu thế${beforeBestSan ? ` (mạnh hơn là ${beforeBestSan})` : ''}.${replySan ? ` ${nextTurnVi} có thể khai thác ngay bằng ${replySan}!` : ''}`;
+            } else if (quality === 'inaccuracy') {
+              coachTextVi = `${moveLabel} hơi thiếu chính xác${beforeBestSan ? ` so với ${beforeBestSan}` : ''}.${replySan ? ` ${nextTurnVi} nên đáp trả bằng ${replySan}.` : ''}`;
+            } else {
+              coachTextVi = replySan
+                ? `${moveLabel} là phương án hợp lý. Nước đối phó tốt nhất tiếp theo của ${nextTurnVi} là ${replySan} (mũi tên xanh ngọc).`
+                : `Đã đi thử ${moveLabel}. Bạn có thể tiếp tục kéo quân cho cả 2 bên!`;
+            }
+
+            setSandboxNodes((prev) =>
+              prev.map((item) =>
+                item.id === nodeId
+                  ? {
+                      ...item,
+                      evalWhiteCp: evalAfter.pv1.scoreWhiteCp,
+                      mateWhite: evalAfter.pv1.mateWhite,
+                      quality,
+                      bestReplyUci: replyUci,
+                      bestReplySan: replySan,
+                      coachTextVi,
+                    }
+                  : item,
+              ),
+            );
+          })
+          .catch(() => {
+            // Keep instant heuristic fallback on worker contention
+          })
+          .finally(() => {
+            if (sandboxEvalReqIdRef.current === reqId) {
+              setSandboxAnalyzing(false);
+            }
+          });
+      } catch {
+        // Ignore illegal move attempts
+      }
+    },
+    [
+      activeMove,
+      clearPendingManualSpeech,
+      report,
+      sandboxCursor,
+      sandboxNodes,
+      selectPly,
+      selectedPlyIndex,
+      status,
+    ],
+  );
+
   const handleBoardAttemptMove = (from: Square, to: Square, promotion?: PieceSymbol) => {
     if (practiceRetryFen) {
       handleRetryAttemptMove(from, to, promotion);
       return;
     }
-    if (status !== 'success' || !report) return;
-    try {
-      const nextChess = new Chess(displayFen);
-      const movingPiece = nextChess.get(from);
-      const isPawnPromo =
-        movingPiece?.type === 'p' &&
-        ((movingPiece.color === 'w' && to[1] === '8') ||
-          (movingPiece.color === 'b' && to[1] === '1'));
-      const moved = nextChess.move({
-        from,
-        to,
-        ...(isPawnPromo || promotion ? { promotion: promotion ?? 'q' } : {}),
-      });
-      if (!moved) return;
-      clearPendingManualSpeech();
-      setIsAutoPlaying(false);
-      stopSpeech();
-      setShowBestPreview(false);
-      setShowExplainCard(false);
-      const nextFen = nextChess.fen();
-      const uci = `${moved.from}${moved.to}${moved.promotion ?? ''}`;
-      const quickEvalCp = evaluatePositionBalancedCp(nextFen);
-      setSandboxMode(true);
-      setSandboxFen(nextFen);
-      setSandboxLastUci(uci);
-      setSandboxMovesSan((prev) => [...prev, moved.san]);
-      setSandboxEvalWhiteCp(quickEvalCp);
-      setSandboxHistory((prev) => [
-        ...prev,
-        { fen: nextFen, san: moved.san, uci, evalWhiteCp: quickEvalCp },
-      ]);
-      playMoveSound(moved.captured ? 'capture' : nextChess.inCheck() ? 'check' : 'move');
-    } catch {
-      // Ignore illegal move attempts
-    }
+    commitVariationMove(displayFen, from, to, promotion, { isReplacingActiveMove: false });
+  };
+
+  const handleBoardAttemptAlternateMove = (from: Square, to: Square, promotion?: PieceSymbol) => {
+    if (practiceRetryFen || !activeMove) return;
+    commitVariationMove(activeMove.fenBefore, from, to, promotion, { isReplacingActiveMove: true });
   };
 
   const graphPointsData = useMemo(() => {
@@ -2020,6 +2292,12 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 interactive={Boolean(
                   practiceRetryFen ? !retrySolved : status === 'success' && report,
                 )}
+                alternateOriginFen={
+                  !practiceRetryFen && !activeSandboxNode && !showBestPreview && activeMove
+                    ? activeMove.fenBefore
+                    : null
+                }
+                onAttemptAlternateMove={handleBoardAttemptAlternateMove}
                 lastMoveUci={
                   practiceRetryFen
                     ? null
@@ -2032,7 +2310,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 arrows={activeBoardArrows}
                 hintPieceSquare={clinicHintPieceSquare}
                 moveQualityBadge={
-                  practiceRetryFen || sandboxFen || showBestPreview || !activeMove
+                  practiceRetryFen || showBestPreview || (!activeMove && !activeSandboxNode)
                     ? null
                     : activeBoardBadge
                 }
@@ -2051,7 +2329,25 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
             >
               {/* Compact 1-Line Current Move Verdict Header */}
               <div className="flex items-center justify-between gap-2 rounded-lg border border-[#302E2B] bg-[#1A1917] px-2.5 py-1.5">
-                {activeMove ? (
+                {activeSandboxNode ? (
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <MoveQualityIcon quality={activeSandboxNode.quality ?? 'good'} size={16} />
+                    <span className="shrink-0 font-mono text-xs font-extrabold text-white">
+                      {activeSandboxNode.moveNumber}
+                      {activeSandboxNode.side === 'w' ? '.' : '...'}{' '}
+                      <SanMoveWithFigurine
+                        san={activeSandboxNode.san}
+                        side={activeSandboxNode.side}
+                      />
+                    </span>
+                    <span className="truncate text-[11px] font-bold text-[#26C2A3]">
+                      ·{' '}
+                      {activeSandboxNode.quality
+                        ? `${MOVE_QUALITY_META[activeSandboxNode.quality].labelVi} (Thử)`
+                        : 'Nhánh thử'}
+                    </span>
+                  </div>
+                ) : activeMove ? (
                   <div className="flex min-w-0 items-center gap-1.5">
                     <MoveQualityIcon quality={activeMove.quality} size={16} />
                     <span className="shrink-0 font-mono text-xs font-extrabold text-white">
@@ -2165,9 +2461,9 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={selectedPlyIndex <= -1}
+                  disabled={!canStepPrev}
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => selectPly(selectedPlyIndex - 1, report, { manual: true })}
+                  onClick={handleStepPrev}
                   aria-label="Nước trước"
                   className="flex min-h-[42px] items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition active:bg-[#3C3A37] disabled:pointer-events-none disabled:opacity-40"
                 >
@@ -2193,9 +2489,9 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 <button
                   type="button"
                   data-testid="mobile-next-move-cta"
-                  disabled={selectedPlyIndex >= report.moves.length - 1}
+                  disabled={!canStepNext}
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => selectPly(selectedPlyIndex + 1, report, { manual: true })}
+                  onClick={handleStepNext}
                   aria-label="Nước tiếp theo"
                   className="col-span-2 flex min-h-[42px] items-center justify-center gap-1 rounded-lg bg-[#81B64C] px-2 text-xs font-extrabold text-white shadow-[0_2px_0_#557D31] transition active:bg-[#73A542] disabled:pointer-events-none disabled:opacity-40"
                 >
@@ -2310,7 +2606,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
           </div>
 
           {/* Right: Chess.com Game Review Panel + Pinned 5-Button Transport Footer */}
-          <div className="flex shrink-0 flex-col rounded-xl border border-[#3B3936] bg-[#262421] shadow-2xl chess-panel-height lg:h-[calc(var(--board-size)+78px)] chess-side-panel overflow-visible">
+          <div className="flex shrink-0 flex-col rounded-xl border border-[#3B3936] bg-[#262421] shadow-2xl chess-panel-height lg:h-[calc(var(--board-size)+78px)] chess-side-panel overflow-visible lg:overflow-hidden">
             {/* Clickable Accuracy Cards + Player Side Attribution */}
             <div className="grid grid-cols-2 gap-2.5 rounded-t-xl border-b border-[#1E1D1A] bg-[#21201D] p-3 shrink-0">
               <button
@@ -2396,7 +2692,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
               </button>
             </div>
 
-            <div className="flex flex-1 flex-col gap-2.5 p-3.5 min-h-0 overflow-visible">
+            <div className="flex flex-1 flex-col gap-2.5 p-3.5 min-h-0 overflow-visible lg:overflow-y-auto">
               {/* Interactive Chess.com-style Win% Split Area Graph */}
               <div className="relative shrink-0 rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
                 <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-bold text-[#8E8C88]">
@@ -2586,23 +2882,32 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
               <div className="relative z-30 shrink-0 space-y-2 overflow-visible">
                 <CoachDialogCard
                   title={
-                    activeMove
-                      ? `Nước ${activeMove.moveNumber}${activeMove.side === 'w' ? '.' : '...'} ${activeMove.san}`
-                      : 'Tổng quan ván đấu'
+                    activeSandboxNode
+                      ? `Nhánh thử · Nước ${activeSandboxNode.moveNumber}${activeSandboxNode.side === 'w' ? '.' : '...'} ${activeSandboxNode.san}`
+                      : activeMove
+                        ? `Nước ${activeMove.moveNumber}${activeMove.side === 'w' ? '.' : '...'} ${activeMove.san}`
+                        : 'Tổng quan ván đấu'
                   }
                   moveHeader={coachMoveHeader}
                   mood={
-                    !activeMove
-                      ? 'happy'
-                      : activeMove.quality === 'blunder' ||
-                          activeMove.quality === 'mistake' ||
-                          activeMove.quality === 'miss'
+                    activeSandboxNode
+                      ? activeSandboxNode.quality === 'blunder' ||
+                        activeSandboxNode.quality === 'mistake'
                         ? 'warning'
-                        : activeMove.quality === 'brilliant' ||
-                            activeMove.quality === 'great' ||
-                            activeMove.quality === 'tricky'
+                        : activeSandboxNode.quality === 'best'
                           ? 'celebrate'
                           : 'happy'
+                      : !activeMove
+                        ? 'happy'
+                        : activeMove.quality === 'blunder' ||
+                            activeMove.quality === 'mistake' ||
+                            activeMove.quality === 'miss'
+                          ? 'warning'
+                          : activeMove.quality === 'brilliant' ||
+                              activeMove.quality === 'great' ||
+                              activeMove.quality === 'tricky'
+                            ? 'celebrate'
+                            : 'happy'
                   }
                   messageVi={coachSpeechText}
                   onHoverSquare={setHoveredSquare}
@@ -2676,8 +2981,8 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
 
                   <button
                     type="button"
-                    disabled={selectedPlyIndex >= report.moves.length - 1}
-                    onClick={() => selectPly(selectedPlyIndex + 1, report, { manual: true })}
+                    disabled={!canStepNext}
+                    onClick={handleStepNext}
                     className="flex items-center justify-center gap-1.5 rounded-lg bg-[#81B64C] px-2.5 py-1.5 text-xs font-extrabold text-white shadow-[0_2px_0_#557D31] transition hover:bg-[#91C659] disabled:opacity-40"
                   >
                     <ArrowRight className="h-3.5 w-3.5" strokeWidth={2.7} />
@@ -2903,6 +3208,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 </div>
               ) : (
                 activeMove &&
+                !activeSandboxNode &&
                 (activeMove.quality === 'blunder' ||
                   activeMove.quality === 'mistake' ||
                   activeMove.quality === 'miss') && (
@@ -2950,7 +3256,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
               {/* Scrollable Lower Stack: Quality Breakdown Table + 2-Column Move List */}
               <div
                 ref={lowerStackRef}
-                className="flex-1 min-h-[140px] overflow-y-auto space-y-2.5 pr-0.5"
+                className="flex-1 min-h-[96px] overflow-y-auto space-y-2.5 pr-0.5"
               >
                 {/* Bảng Thống Kê Chất Lượng Nước Đi */}
                 {qualitySummary && (
@@ -3048,68 +3354,160 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                     ref={moveListContainerRef}
                     className="relative max-h-[240px] lg:max-h-none overflow-y-auto space-y-0.5 font-mono text-xs pr-0.5"
                   >
-                    {moveRows.map((row) => (
+                    {sandboxNodes.length > 0 && sandboxAnchorPlyIndex === -1 && (
                       <div
-                        key={`${row.moveNumber}-${row.wIdx ?? 0}`}
-                        className="grid grid-cols-12 items-center gap-1 rounded px-1.5 py-1 odd:bg-[#262421]"
+                        data-testid="move-list-variation-subline"
+                        className="mb-1.5 ml-2 flex flex-wrap items-center gap-1 rounded-lg border border-[#26C2A3]/45 bg-[#162724] px-2 py-1.5 text-[11px]"
                       >
-                        <span className="col-span-2 text-[#787570]">{row.moveNumber}.</span>
-                        {[
-                          { move: row.white, idx: row.wIdx },
-                          { move: row.black, idx: row.bIdx },
-                        ].map((slot, sIdx) => {
-                          if (!slot.move || slot.idx === undefined) {
-                            return <span key={sIdx} className="col-span-5" />;
-                          }
-                          const meta = MOVE_QUALITY_META[slot.move.quality];
-                          const isActive = slot.idx === selectedPlyIndex;
-                          const moveIndex = slot.idx;
-                          const highlightText =
-                            slot.move.quality === 'brilliant' ||
-                            slot.move.quality === 'great' ||
-                            slot.move.quality === 'tricky' ||
-                            slot.move.quality === 'best' ||
-                            slot.move.quality === 'inaccuracy' ||
-                            slot.move.quality === 'mistake' ||
-                            slot.move.quality === 'miss' ||
-                            slot.move.quality === 'blunder';
-                          return (
-                            <button
-                              key={slot.move.ply}
-                              ref={(el) => {
-                                moveBtnRefs.current[moveIndex] = el;
-                              }}
-                              type="button"
-                              onClick={() => selectPly(moveIndex, report, { manual: true })}
-                              className={`col-span-5 flex items-center gap-1.5 rounded px-2 py-1 text-left transition ${
-                                isActive
-                                  ? 'bg-[#3C3A37] font-bold text-white ring-1 ring-[#81B64C]'
-                                  : 'text-[#EBEBEB] hover:bg-[#33312E]'
-                              }`}
-                            >
-                              <MoveQualityIcon
-                                quality={slot.move.quality}
-                                size={14}
-                                title={meta.labelVi}
-                              />
-                              <span
-                                className="min-w-0 truncate font-bold"
-                                style={
-                                  highlightText && !isActive
-                                    ? { color: meta.colorHex }
-                                    : undefined
-                                }
-                              >
-                                <SanMoveWithFigurine
-                                  san={slot.move.san}
-                                  side={slot.move.side}
-                                />
-                              </span>
-                            </button>
-                          );
-                        })}
+                        <span className="inline-flex items-center gap-1 font-extrabold text-[#26C2A3]">
+                          <GitBranch className="h-3 w-3" />
+                          <span>Nhánh thử:</span>
+                        </span>
+                        {sandboxNodes.map((node, nIdx) => (
+                          <button
+                            key={node.id}
+                            type="button"
+                            onClick={() => {
+                              setSandboxCursor(nIdx);
+                              playMoveSound('move');
+                            }}
+                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono font-bold transition ${
+                              nIdx === sandboxCursor
+                                ? 'bg-[#26C2A3]/30 text-white ring-1 ring-[#26C2A3]'
+                                : 'text-[#BEECE4] hover:bg-[#1E3631]'
+                            }`}
+                          >
+                            {node.quality && <MoveQualityIcon quality={node.quality} size={12} />}
+                            <span>
+                              {node.moveNumber}
+                              {node.side === 'w' ? '.' : '...'}{' '}
+                              <SanMoveWithFigurine san={node.san} side={node.side} />
+                            </span>
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={resetSandboxVariation}
+                          title="Đóng nhánh thử"
+                          className="ml-auto rounded p-0.5 text-[#9CBAB4] hover:bg-[#24403A] hover:text-white"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
                       </div>
-                    ))}
+                    )}
+                    {moveRows.map((row) => {
+                      const showSublineHere =
+                        sandboxNodes.length > 0 &&
+                        sandboxAnchorPlyIndex !== null &&
+                        (row.wIdx === sandboxAnchorPlyIndex || row.bIdx === sandboxAnchorPlyIndex);
+                      return (
+                        <React.Fragment key={`${row.moveNumber}-${row.wIdx ?? 0}`}>
+                          <div className="grid grid-cols-12 items-center gap-1 rounded px-1.5 py-1 odd:bg-[#262421]">
+                            <span className="col-span-2 text-[#787570]">{row.moveNumber}.</span>
+                            {[
+                              { move: row.white, idx: row.wIdx },
+                              { move: row.black, idx: row.bIdx },
+                            ].map((slot, sIdx) => {
+                              if (!slot.move || slot.idx === undefined) {
+                                return <span key={sIdx} className="col-span-5" />;
+                              }
+                              const meta = MOVE_QUALITY_META[slot.move.quality];
+                              const isActive =
+                                slot.idx === selectedPlyIndex && activeSandboxNode === null;
+                              const moveIndex = slot.idx;
+                              const highlightText =
+                                slot.move.quality === 'brilliant' ||
+                                slot.move.quality === 'great' ||
+                                slot.move.quality === 'tricky' ||
+                                slot.move.quality === 'best' ||
+                                slot.move.quality === 'inaccuracy' ||
+                                slot.move.quality === 'mistake' ||
+                                slot.move.quality === 'miss' ||
+                                slot.move.quality === 'blunder';
+                              return (
+                                <button
+                                  key={slot.move.ply}
+                                  ref={(el) => {
+                                    moveBtnRefs.current[moveIndex] = el;
+                                  }}
+                                  type="button"
+                                  onClick={() => selectPly(moveIndex, report, { manual: true })}
+                                  className={`col-span-5 flex items-center gap-1.5 rounded px-2 py-1 text-left transition ${
+                                    isActive
+                                      ? 'bg-[#3C3A37] font-bold text-white ring-1 ring-[#81B64C]'
+                                      : 'text-[#EBEBEB] hover:bg-[#33312E]'
+                                  }`}
+                                >
+                                  <MoveQualityIcon
+                                    quality={slot.move.quality}
+                                    size={14}
+                                    title={meta.labelVi}
+                                  />
+                                  <span
+                                    className="min-w-0 truncate font-bold"
+                                    style={
+                                      highlightText && !isActive
+                                        ? { color: meta.colorHex }
+                                        : undefined
+                                    }
+                                  >
+                                    <SanMoveWithFigurine
+                                      san={slot.move.san}
+                                      side={slot.move.side}
+                                    />
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {showSublineHere && (
+                            <div
+                              data-testid="move-list-variation-subline"
+                              className="my-1 ml-3 flex flex-wrap items-center gap-1 rounded-lg border border-[#26C2A3]/45 bg-[#162724] px-2 py-1.5 text-[11px]"
+                            >
+                              <span className="inline-flex items-center gap-1 font-extrabold text-[#26C2A3]">
+                                <GitBranch className="h-3 w-3" />
+                                <span>
+                                  {sandboxIsReplacement ? 'Thử thay:' : 'Nhánh thử:'}
+                                </span>
+                              </span>
+                              {sandboxNodes.map((node, nIdx) => (
+                                <button
+                                  key={node.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setSandboxCursor(nIdx);
+                                    playMoveSound('move');
+                                  }}
+                                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono font-bold transition ${
+                                    nIdx === sandboxCursor
+                                      ? 'bg-[#26C2A3]/30 text-white ring-1 ring-[#26C2A3]'
+                                      : 'text-[#BEECE4] hover:bg-[#1E3631]'
+                                  }`}
+                                >
+                                  {node.quality && (
+                                    <MoveQualityIcon quality={node.quality} size={12} />
+                                  )}
+                                  <span>
+                                    {(nIdx === 0 || node.side === 'w') &&
+                                      `${node.moveNumber}${node.side === 'w' ? '.' : '...'} `}
+                                    <SanMoveWithFigurine san={node.san} side={node.side} />
+                                  </span>
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={resetSandboxVariation}
+                                title="Quay lại ván gốc"
+                                className="ml-auto rounded p-0.5 text-[#9CBAB4] hover:bg-[#24403A] hover:text-white"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </div>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -3131,8 +3529,8 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
 
                 <button
                   type="button"
-                  disabled={selectedPlyIndex <= -1}
-                  onClick={() => selectPly(selectedPlyIndex - 1, report, { manual: true })}
+                  disabled={!canStepPrev}
+                  onClick={handleStepPrev}
                   title="Nước trước (←)"
                   aria-label="Nước trước"
                   className="flex h-9 items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition hover:bg-[#3C3A37] hover:text-white disabled:pointer-events-none disabled:opacity-40"
@@ -3160,8 +3558,8 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
 
                 <button
                   type="button"
-                  disabled={selectedPlyIndex >= report.moves.length - 1}
-                  onClick={() => selectPly(selectedPlyIndex + 1, report, { manual: true })}
+                  disabled={!canStepNext}
+                  onClick={handleStepNext}
                   title="Nước tiếp theo (→)"
                   aria-label="Nước tiếp theo"
                   className="flex h-9 items-center justify-center rounded-lg bg-[#302E2B] text-[#D2D0CC] transition hover:bg-[#3C3A37] hover:text-white disabled:pointer-events-none disabled:opacity-40"
@@ -3192,9 +3590,9 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
               <div className="mx-auto flex max-w-lg items-center justify-between gap-2">
                 <button
                   type="button"
-                  disabled={selectedPlyIndex <= -1}
+                  disabled={!canStepPrev}
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => selectPly(selectedPlyIndex - 1, report, { manual: true })}
+                  onClick={handleStepPrev}
                   aria-label="Nước trước"
                   className="flex h-10 w-11 shrink-0 items-center justify-center rounded-lg bg-[#302E2B] text-[#E5E4E2] transition active:bg-[#3D3A37] disabled:opacity-40"
                 >
@@ -3210,17 +3608,19 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
                 >
                   <ChevronUp className="h-4 w-4 shrink-0 text-[#81B64C]" />
                   <span className="truncate">
-                    {activeMove
-                      ? `${activeMove.moveNumber}${activeMove.side === 'w' ? '.' : '...'} ${activeMove.san} · Lên bàn cờ`
-                      : 'Lên xem bàn cờ'}
+                    {activeSandboxNode
+                      ? `${activeSandboxNode.moveNumber}${activeSandboxNode.side === 'w' ? '.' : '...'} ${activeSandboxNode.san} (Thử) · Lên bàn cờ`
+                      : activeMove
+                        ? `${activeMove.moveNumber}${activeMove.side === 'w' ? '.' : '...'} ${activeMove.san} · Lên bàn cờ`
+                        : 'Lên xem bàn cờ'}
                   </span>
                 </button>
 
                 <button
                   type="button"
-                  disabled={selectedPlyIndex >= report.moves.length - 1}
+                  disabled={!canStepNext}
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => selectPly(selectedPlyIndex + 1, report, { manual: true })}
+                  onClick={handleStepNext}
                   aria-label="Nước tiếp theo"
                   className="flex h-10 shrink-0 items-center justify-center gap-1 rounded-lg bg-[#81B64C] px-3.5 text-xs font-extrabold text-white shadow-[0_2px_0_#557D31] transition active:bg-[#73A542] disabled:opacity-40"
                 >

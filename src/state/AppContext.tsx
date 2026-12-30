@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import {
   apiApplyServerProgress,
+  apiBuyPieceTheme,
   apiChangePassword,
   apiClaimDailyGemCheckin,
   apiClaimGemMilestone,
@@ -47,6 +48,8 @@ import type {
   EloPlacementResult,
   GemWalletStatus,
   PieceThemeId,
+  PieceThemePurchaseResult,
+  ShopPieceThemeId,
   SpecialVoiceId,
   UserProfile,
   VoiceChestOpenResult,
@@ -156,6 +159,14 @@ interface AppContextValue {
   }>;
   openVoiceChest: () => Promise<VoiceChestOpenResult>;
   commitChestVoiceUnlock: (voiceId: SpecialVoiceId, autoEquip?: boolean) => void;
+  ownedPieceThemes: ShopPieceThemeId[];
+  isPieceThemeOwned: (themeId: PieceThemeId) => boolean;
+  buyPieceTheme: (themeId: ShopPieceThemeId) => Promise<PieceThemePurchaseResult>;
+  pieceShopOpen: boolean;
+  openPieceShop: () => void;
+  closePieceShop: () => void;
+  pieceSpawnNonce: number;
+  triggerPieceSpawnCascade: () => void;
   upgradeGuestAccount: (params: {
     username: string;
     newPassword: string;
@@ -320,6 +331,32 @@ function writeUsersMap(map: Record<string, UserProfile>): void {
   }
 }
 
+const VALID_SHOP_PIECE_THEMES = new Set<ShopPieceThemeId>(['sweet', 'wizard']);
+
+function readOwnedPieceThemesHint(userId: string | null): ShopPieceThemeId[] {
+  if (!userId || typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(`${STORAGE_KEYS.OWNED_PIECE_THEMES_HINT}_${userId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x): x is ShopPieceThemeId =>
+      VALID_SHOP_PIECE_THEMES.has(x as ShopPieceThemeId),
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeOwnedPieceThemesHint(userId: string | null, list: ShopPieceThemeId[]): void {
+  if (!userId || typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(`${STORAGE_KEYS.OWNED_PIECE_THEMES_HINT}_${userId}`, JSON.stringify(list));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [boardTheme, setBoardThemeState] = useState<BoardThemeId>(() => {
     try {
@@ -356,19 +393,55 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return 'neo';
   });
 
-  const setPieceTheme = useCallback((theme: PieceThemeId) => {
-    setPieceThemeState(theme);
-    setActivePieceTheme(theme);
-    try {
-      localStorage.setItem(STORAGE_KEYS.PIECE_THEME, theme);
-    } catch {
-      // Ignore
-    }
-  }, []);
+  const setPieceTheme = useCallback(
+    (theme: PieceThemeId) => {
+      setPieceThemeState(theme);
+      setActivePieceTheme(theme);
+      try {
+        localStorage.setItem(STORAGE_KEYS.PIECE_THEME, theme);
+      } catch {
+        // Ignore
+      }
+      const pairedBoard = PIECE_THEMES[theme]?.autoBoardTheme;
+      if (pairedBoard && Object.prototype.hasOwnProperty.call(BOARD_THEMES, pairedBoard)) {
+        setBoardTheme(pairedBoard);
+      }
+      if (theme === 'sweet' || theme === 'wizard') {
+        if (pieceShopOpenRef.current) {
+          pendingBoardSpawnOnShopCloseRef.current = true;
+        } else {
+          setPieceSpawnNonce((n) => n + 1);
+        }
+      }
+    },
+    [setBoardTheme],
+  );
 
   const [authLoading, setAuthLoading] = useState<boolean>(false);
   const [matchHistoryVersion, setMatchHistoryVersion] = useState<number>(0);
   const [gemWalletStatus, setGemWalletStatus] = useState<GemWalletStatus | null>(null);
+  const [pieceShopOpen, setPieceShopOpen] = useState<boolean>(false);
+  const [pieceSpawnNonce, setPieceSpawnNonce] = useState<number>(0);
+  const pieceShopOpenRef = useRef<boolean>(false);
+  pieceShopOpenRef.current = pieceShopOpen;
+  const pendingBoardSpawnOnShopCloseRef = useRef<boolean>(false);
+
+  const triggerPieceSpawnCascade = useCallback(() => {
+    setPieceSpawnNonce((n) => n + 1);
+  }, []);
+
+  const openPieceShop = useCallback(() => {
+    pendingBoardSpawnOnShopCloseRef.current = false;
+    setPieceShopOpen(true);
+  }, []);
+
+  const closePieceShop = useCallback(() => {
+    setPieceShopOpen(false);
+    if (pendingBoardSpawnOnShopCloseRef.current) {
+      pendingBoardSpawnOnShopCloseRef.current = false;
+      setPieceSpawnNonce((n) => n + 1);
+    }
+  }, []);
 
   const [user, setUser] = useState<UserProfile | null>(() => {
     try {
@@ -389,6 +462,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     readUnlockedVoicesHint(user?.id ?? null),
   );
   const [voiceStatusResolvedUserId, setVoiceStatusResolvedUserId] = useState<string | null>(null);
+  const [ownedPieceThemes, setOwnedPieceThemes] = useState<ShopPieceThemeId[]>(() =>
+    readOwnedPieceThemesHint(user?.id ?? null),
+  );
+  const [gemStatusResolvedUserId, setGemStatusResolvedUserId] = useState<string | null>(null);
+
+  const isPieceThemeOwned = useCallback(
+    (themeId: PieceThemeId): boolean => {
+      const spec = PIECE_THEMES[themeId];
+      if (!spec?.shopPriceGems) return true;
+      return Boolean(user && ownedPieceThemes.includes(themeId as ShopPieceThemeId));
+    },
+    [ownedPieceThemes, user],
+  );
+
+  // Sync owned piece themes cache hint on user switch and guard against unowned localStorage override
+  useEffect(() => {
+    setOwnedPieceThemes(readOwnedPieceThemesHint(user?.id ?? null));
+    setGemStatusResolvedUserId(null);
+  }, [user?.id]);
+
+  useEffect(() => {
+    const spec = PIECE_THEMES[pieceTheme];
+    if (!spec?.shopPriceGems) return;
+    if (!user) {
+      setPieceTheme('neo');
+      return;
+    }
+    if (
+      gemStatusResolvedUserId === user.id &&
+      !ownedPieceThemes.includes(pieceTheme as ShopPieceThemeId)
+    ) {
+      setPieceTheme('neo');
+    }
+  }, [gemStatusResolvedUserId, ownedPieceThemes, pieceTheme, setPieceTheme, user]);
 
   const isMahiruUnlocked = Boolean(user && unlockedVoices.mahiru);
   const isDopamineUnlocked = Boolean(user && unlockedVoices.dopamine);
@@ -1120,39 +1227,77 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const { user: updated, messageVi } = await apiUpgradeGuestAccount(params);
       persistUserLocalOnly(updated);
       const st = await apiFetchGemWalletStatus();
-      if (st) setGemWalletStatus(st);
+      if (st) {
+        setGemWalletStatus(st);
+        const owned = (st.ownedPieceThemes ?? []).filter((x): x is ShopPieceThemeId =>
+          VALID_SHOP_PIECE_THEMES.has(x),
+        );
+        setOwnedPieceThemes(owned);
+        writeOwnedPieceThemesHint(updated.id, owned);
+      }
+      setGemStatusResolvedUserId(updated.id);
       return messageVi;
     },
     [persistUserLocalOnly],
   );
 
+  const applyServerGemStatus = useCallback(
+    (uid: string | null, st: GemWalletStatus | null) => {
+      if (st) {
+        setGemWalletStatus(st);
+        const owned = (st.ownedPieceThemes ?? []).filter((x): x is ShopPieceThemeId =>
+          VALID_SHOP_PIECE_THEMES.has(x),
+        );
+        setOwnedPieceThemes(owned);
+        writeOwnedPieceThemesHint(uid, owned);
+      }
+      if (uid) {
+        setGemStatusResolvedUserId(uid);
+      }
+    },
+    [],
+  );
+
   const refreshGemWalletStatus = useCallback(async (): Promise<GemWalletStatus | null> => {
-    if (!userRef.current) {
+    const curUid = userRef.current?.id ?? null;
+    if (!curUid) {
       setGemWalletStatus(null);
+      setOwnedPieceThemes([]);
       return null;
     }
     const st = await apiFetchGemWalletStatus();
-    if (st) {
-      setGemWalletStatus(st);
-    }
+    applyServerGemStatus(curUid, st);
     return st;
-  }, []);
+  }, [applyServerGemStatus]);
 
   useEffect(() => {
-    if (!user?.id) {
+    const uid = user?.id ?? null;
+    if (!uid) {
       setGemWalletStatus(null);
+      setOwnedPieceThemes([]);
       return;
     }
     let cancelled = false;
     void apiFetchGemWalletStatus().then((st) => {
-      if (!cancelled && st) {
-        setGemWalletStatus(st);
+      if (!cancelled) {
+        applyServerGemStatus(uid, st);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [user?.id]);
+  }, [applyServerGemStatus, user?.id]);
+
+  const buyPieceTheme = useCallback(
+    async (themeId: ShopPieceThemeId): Promise<PieceThemePurchaseResult> => {
+      const out = await apiBuyPieceTheme(themeId);
+      const curUid = userRef.current?.id ?? null;
+      applyServerGemStatus(curUid, out.status);
+      setPieceTheme(out.themeId);
+      return out;
+    },
+    [applyServerGemStatus, setPieceTheme],
+  );
 
   const claimDailyGemCheckin = useCallback(async () => {
     const out = await apiClaimDailyGemCheckin();
@@ -1263,6 +1408,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (prevId) {
       try {
         localStorage.removeItem(`${UNLOCKED_VOICES_HINT_PREFIX}${prevId}`);
+        localStorage.removeItem(`${STORAGE_KEYS.OWNED_PIECE_THEMES_HINT}_${prevId}`);
       } catch {
         // ignore
       }
@@ -1271,6 +1417,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setUnlockedVoices({ ...EMPTY_UNLOCKED_VOICES });
     setVoiceStatusResolvedUserId(null);
     setGemWalletStatus(null);
+    setOwnedPieceThemes([]);
+    setGemStatusResolvedUserId(null);
+    setPieceShopOpen(false);
+    if (PIECE_THEMES[pieceTheme]?.shopPriceGems) {
+      setPieceTheme('neo');
+    }
     syncSpeechPreferences({
       internalVoiceCode: null,
       voiceGrants: {
@@ -1617,6 +1769,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       claimGemMilestone,
       openVoiceChest,
       commitChestVoiceUnlock,
+      ownedPieceThemes,
+      isPieceThemeOwned,
+      buyPieceTheme,
+      pieceShopOpen,
+      openPieceShop,
+      closePieceShop,
+      pieceSpawnNonce,
+      triggerPieceSpawnCascade,
       upgradeGuestAccount,
     }),
     [
@@ -1677,6 +1837,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       claimGemMilestone,
       openVoiceChest,
       commitChestVoiceUnlock,
+      ownedPieceThemes,
+      isPieceThemeOwned,
+      buyPieceTheme,
+      pieceShopOpen,
+      openPieceShop,
+      closePieceShop,
+      pieceSpawnNonce,
+      triggerPieceSpawnCascade,
       upgradeGuestAccount,
     ],
   );

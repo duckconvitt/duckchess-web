@@ -95,8 +95,8 @@ const VOICE_CHOICE_OPTIONS: Array<{
   },
   {
     voiceId: 'aatrox',
-    nameVi: 'Quỷ Kiếm Aatrox',
-    shortVi: 'Aatrox',
+    nameVi: 'Quỷ Kiếm Darking',
+    shortVi: 'Darking',
     colorHex: '#EF4444',
     thumbSrc: '/assets/chest/voices/aatrox.png',
   },

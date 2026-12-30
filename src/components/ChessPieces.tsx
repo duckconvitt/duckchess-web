@@ -1,4 +1,4 @@
-import React, { useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import type { PieceSymbol } from 'chess.js';
 import type { PieceThemeId } from '@/shared/types';
 import { PIECE_THEMES, STORAGE_KEYS } from '@/shared/constants';
@@ -50,13 +50,22 @@ function subscribePieceTheme(listener: () => void): () => void {
   };
 }
 
-let neoPreloaded = false;
-function preloadNeoPieces(): void {
-  if (neoPreloaded || typeof window === 'undefined' || typeof Image === 'undefined') return;
-  neoPreloaded = true;
+const IMAGE_PIECE_THEMES = new Set<PieceThemeId>(['neo', 'sweet', 'wizard']);
+const preloadedImageThemes = new Set<PieceThemeId>();
+
+export function preloadImagePieceTheme(themeId: PieceThemeId): void {
+  if (
+    !IMAGE_PIECE_THEMES.has(themeId) ||
+    preloadedImageThemes.has(themeId) ||
+    typeof window === 'undefined' ||
+    typeof Image === 'undefined'
+  ) {
+    return;
+  }
+  preloadedImageThemes.add(themeId);
   for (const code of ALL_PIECE_CODES) {
     const img = new Image();
-    img.src = `/pieces/neo/${code}.png`;
+    img.src = `/pieces/${themeId}/${code}.png`;
   }
 }
 
@@ -460,11 +469,15 @@ const ChessPieceSvgInner: React.FC<ChessPieceSvgProps> = ({
   const effectiveTheme: PieceThemeId = themeOverride ?? subscribedTheme;
   const [useFallbackSvg, setUseFallbackSvg] = useState(false);
 
-  if (effectiveTheme === 'neo' && !useFallbackSvg) {
-    preloadNeoPieces();
+  useEffect(() => {
+    setUseFallbackSvg(false);
+  }, [effectiveTheme, color, type]);
+
+  if (IMAGE_PIECE_THEMES.has(effectiveTheme) && !useFallbackSvg) {
+    preloadImagePieceTheme(effectiveTheme);
     return (
       <img
-        src={`/pieces/neo/${color}${type}.png`}
+        src={`/pieces/${effectiveTheme}/${color}${type}.png`}
         alt=""
         decoding="async"
         draggable={false}
@@ -495,3 +508,35 @@ const ChessPieceSvgInner: React.FC<ChessPieceSvgProps> = ({
 };
 
 export const ChessPieceSvg = React.memo(ChessPieceSvgInner);
+
+export const PieceThemeBadge: React.FC<{
+  themeId: PieceThemeId;
+  boxClassName?: string;
+  pieceClassName?: string;
+}> = React.memo(({ themeId, boxClassName = 'h-7 w-7 rounded-md', pieceClassName = 'h-5 w-5' }) => {
+  const spec = PIECE_THEMES[themeId] ?? PIECE_THEMES.neo;
+  if (spec.badgeSrc) {
+    return (
+      <img
+        src={spec.badgeSrc}
+        alt={spec.labelVi}
+        decoding="async"
+        draggable={false}
+        className={`shrink-0 object-contain select-none ${boxClassName}`}
+      />
+    );
+  }
+  return (
+    <div
+      className={`flex shrink-0 items-center justify-center overflow-hidden shadow-sm ${boxClassName}`}
+      style={{ backgroundColor: spec.previewBgHex }}
+    >
+      <ChessPieceSvg
+        color="w"
+        type="n"
+        themeOverride={themeId}
+        className={pieceClassName}
+      />
+    </div>
+  );
+});

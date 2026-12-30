@@ -587,6 +587,7 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
             hintPieceSquare={hintPieceSquare}
             solvedCelebration={celebration}
             onAttemptMove={handleBoardAttemptMove}
+            disableAutoResetSpawn={mode === 'blitz_3m' && runStatus === 'active'}
             useViewportSizing
           />
 

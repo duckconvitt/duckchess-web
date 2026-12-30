@@ -37,12 +37,13 @@ export const GemCrystalIcon: React.FC<{ className?: string }> = ({ className = '
 );
 
 /**
- * Top-Right Game Currency HUD Bar: `[🧰 Rương] [💎 Số lượng +]`
+ * Top-Right Game Currency HUD Bar: `[🏪 Shop] [🧰 Rương] [💎 Số lượng +]`
  */
 export const GemBalancePill: React.FC<{
   balance: number;
   canCheckInToday: boolean;
   compact?: boolean;
+  onOpenShop?: () => void;
   onOpenChest?: () => void;
   onOpenRewards: () => void;
   onOpenDonate: () => void;
@@ -50,12 +51,38 @@ export const GemBalancePill: React.FC<{
   balance,
   canCheckInToday,
   compact = false,
+  onOpenShop,
   onOpenChest,
   onOpenRewards,
   onOpenDonate,
 }) => {
   return (
     <div className="inline-flex items-center gap-1.5 sm:gap-2">
+      {onOpenShop && (
+        <button
+          type="button"
+          data-testid={compact ? 'mobile-piece-shop-trigger' : 'top-right-piece-shop-btn'}
+          onClick={onOpenShop}
+          title="Cửa hàng giao diện quân cờ (10 Gems)"
+          className={`group relative inline-flex items-center rounded-full border border-[#3B3834] bg-[#211F1C] text-[#F3EFEA] shadow-sm transition hover:border-[#81B64C]/65 hover:bg-[#282521] ${
+            compact ? 'px-2 py-0.5 gap-1' : 'px-2.5 py-1 gap-1.5'
+          }`}
+        >
+          <img
+            src="/assets/icons/shop-store.png"
+            alt=""
+            aria-hidden="true"
+            decoding="async"
+            className={`object-contain select-none transition-transform duration-150 group-hover:scale-105 ${
+              compact ? 'h-[18px] w-[18px]' : 'h-5 w-5'
+            }`}
+          />
+          <span className={`font-bold text-[#EBEBEB] ${compact ? 'text-[11px]' : 'text-xs'}`}>
+            Shop
+          </span>
+        </button>
+      )}
+
       {onOpenChest && (
         <button
           type="button"

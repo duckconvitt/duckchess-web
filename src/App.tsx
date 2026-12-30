@@ -12,9 +12,14 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { ChessPieceSvg } from './components/ChessPieces';
+import { PieceThemeBadge } from './components/ChessPieces';
 import { GameIcon, type GameIconName } from './components/GameIcon';
-import { GemBalancePill, GemHubModal, type GemHubTabId } from './components/GemHubModal';
+import {
+  GemBalancePill,
+  GemHubModal,
+  type GemHubTabId,
+} from './components/GemHubModal';
+import { PieceShopModal } from './components/PieceShopModal';
 import { RatingTrophyIcon, StreakFlameIcon } from './components/ProfileStatIcons';
 import { BOARD_THEMES, buildMahiruFeedbackFormUrl, PIECE_THEMES } from './shared/constants';
 import type {
@@ -90,6 +95,11 @@ export function App() {
     claimGemMilestone,
     openVoiceChest,
     commitChestVoiceUnlock,
+    isPieceThemeOwned,
+    buyPieceTheme,
+    pieceShopOpen,
+    openPieceShop,
+    closePieceShop,
     upgradeGuestAccount,
   } = useApp();
 
@@ -313,7 +323,7 @@ export function App() {
                 )}
                 {isAatroxUnlocked && voiceGender === 'aatrox' && (
                   <div className="truncate text-[10px] font-semibold text-[#F87171]">
-                    Quỷ Kiếm Aatrox
+                    Quỷ Kiếm Darking
                   </div>
                 )}
                 {isRemUnlocked && voiceGender === 'rem' && (
@@ -437,37 +447,33 @@ export function App() {
                       </span>
                     </div>
                     <div className="grid grid-cols-3 gap-1.5">
-                      {(Object.keys(PIECE_THEMES) as PieceThemeId[]).map((id) => {
-                        const p = PIECE_THEMES[id];
-                        const active = pieceTheme === id;
-                        return (
-                          <button
-                            key={id}
-                            type="button"
-                            data-testid={`sidebar-piece-theme-${id}`}
-                            onClick={() => setPieceTheme(id)}
-                            title={p.labelVi}
-                            className={`flex flex-col items-center gap-1 rounded-lg border p-1 text-[10px] font-bold transition ${
-                              active
-                                ? 'border-[#81B64C] bg-[#2D2B28] text-white'
-                                : 'border-transparent bg-[#252320] text-[#8E8C88] hover:text-white'
-                            }`}
-                          >
-                            <div
-                              className="flex h-5 w-5 items-center justify-center overflow-hidden rounded-[3px]"
-                              style={{ backgroundColor: p.previewBgHex }}
+                      {(Object.keys(PIECE_THEMES) as PieceThemeId[])
+                        .filter((id) => isPieceThemeOwned(id))
+                        .map((id) => {
+                          const p = PIECE_THEMES[id];
+                          const active = pieceTheme === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              data-testid={`sidebar-piece-theme-${id}`}
+                              onClick={() => setPieceTheme(id)}
+                              title={p.labelVi}
+                              className={`flex flex-col items-center gap-1 rounded-lg border p-1 text-[10px] font-bold transition ${
+                                active
+                                  ? 'border-[#81B64C] bg-[#2D2B28] text-white'
+                                  : 'border-transparent bg-[#252320] text-[#8E8C88] hover:text-white'
+                              }`}
                             >
-                              <ChessPieceSvg
-                                color="w"
-                                type="n"
-                                themeOverride={id}
-                                className="h-4 w-4"
+                              <PieceThemeBadge
+                                themeId={id}
+                                boxClassName="h-5 w-5 rounded-[3px]"
+                                pieceClassName="h-4 w-4"
                               />
-                            </div>
-                            <span className="max-w-full truncate">{p.shortVi}</span>
-                          </button>
-                        );
-                      })}
+                              <span className="max-w-full truncate">{p.shortVi}</span>
+                            </button>
+                          );
+                        })}
                     </div>
                   </div>
                 </div>
@@ -595,11 +601,12 @@ export function App() {
             </div>
           </button>
 
-          {/* Mobile Top-Right Corner: [Rương] [Gem] [Count] [+] */}
+          {/* Mobile Top-Right Corner: [Shop] [Rương] [Gem] [Count] [+] */}
           <GemBalancePill
             compact
             balance={gemWalletStatus?.balance ?? 0}
             canCheckInToday={Boolean(gemWalletStatus && !gemWalletStatus.checkedInToday)}
+            onOpenShop={openPieceShop}
             onOpenChest={() => {
               setGemModalTab('chest');
               setGemModalOpen(true);
@@ -690,6 +697,7 @@ export function App() {
           <GemBalancePill
             balance={gemWalletStatus?.balance ?? 0}
             canCheckInToday={Boolean(gemWalletStatus && !gemWalletStatus.checkedInToday)}
+            onOpenShop={openPieceShop}
             onOpenChest={() => {
               setGemModalTab('chest');
               setGemModalOpen(true);
@@ -858,6 +866,27 @@ export function App() {
         onUpgradeGuestAccount={upgradeGuestAccount}
         onNavigateToLearn={() => switchTab('learn')}
         onNavigateToBossLuffy={() => switchTab('sparring')}
+      />
+
+      <PieceShopModal
+        open={pieceShopOpen}
+        user={user}
+        status={gemWalletStatus}
+        activePieceTheme={pieceTheme}
+        isPieceThemeOwned={isPieceThemeOwned}
+        onSelectPieceTheme={setPieceTheme}
+        onBuyPieceTheme={buyPieceTheme}
+        onRefreshStatus={refreshGemWalletStatus}
+        onUpgradeGuestAccount={upgradeGuestAccount}
+        onOpenGemRewards={() => {
+          setGemModalTab('rewards');
+          setGemModalOpen(true);
+        }}
+        onOpenGemDonate={() => {
+          setGemModalTab('donate');
+          setGemModalOpen(true);
+        }}
+        onClose={closePieceShop}
       />
     </div>
   );

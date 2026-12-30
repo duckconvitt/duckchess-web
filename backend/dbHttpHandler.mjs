@@ -521,6 +521,15 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
       return;
     }
 
+    if (method === 'POST' && pathname === '/api/db/gems/buy-piece-theme') {
+      enforceMemoryRateLimit(`node_gem_shop:${clientIp}`, 25, 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      const body = await readJsonBody(req, 2048);
+      const out = db.purchasePieceTheme(authUser.id, body?.themeId || '', runtimeEnv);
+      sendJson(res, 200, { ok: true, ...out });
+      return;
+    }
+
     // 16. Puzzle Leaderboard (Daily / Monthly / All-Time aligned to Vietnam UTC+7) & Verified Run Submission
     if (method === 'GET' && pathname === '/api/db/puzzle/leaderboard') {
       enforceMemoryRateLimit(`node_pzl_lb_read:${clientIp}`, 60, 60_000);

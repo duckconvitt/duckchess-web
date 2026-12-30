@@ -194,6 +194,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
 }) => {
   const {
     user,
+    pieceTheme,
     recordCompletedMatch,
     voiceGender,
     voiceRate,
@@ -244,6 +245,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
   const [lastCompletedPgn, setLastCompletedPgn] = useState<string | null>(null);
   const [copiedPgn, setCopiedPgn] = useState<boolean>(false);
   const [undoCount, setUndoCount] = useState<number>(0);
+  const [boardSpawnNonce, setBoardSpawnNonce] = useState<number>(0);
 
   // Fischer Dual Clock State (active whenever `timeControl !== 'unlimited'`)
   const [whiteClockMs, setWhiteClockMs] = useState<number>(0);
@@ -1059,7 +1061,10 @@ export const SparringView: React.FC<SparringViewProps> = ({
     setBlackClockMs(initMs);
     turnStartMsRef.current = Date.now();
     lastLowTimeSecRef.current = null;
-    playMoveSound('gameStart');
+    setBoardSpawnNonce((n) => n + 1);
+    if (pieceTheme !== 'sweet' && pieceTheme !== 'wizard') {
+      playMoveSound('gameStart');
+    }
 
     setCoachMood('happy');
     const persSpec = BOT_PERSONALITIES[nextPers];
@@ -1672,6 +1677,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
             highlightedSquares={hoveredSquare ? [hoveredSquare] : []}
             solvedCelebration={solvedCelebration}
             onAttemptMove={handlePlayerMove}
+            spawnNonce={boardSpawnNonce}
             useViewportSizing
           />
         </div>
@@ -1923,22 +1929,20 @@ export const SparringView: React.FC<SparringViewProps> = ({
             </div>
           </div>
 
-          {/* GM Legends Portrait Row — 4 Real Grandmaster Headshot Cards */}
+          {/* GM Legends Portrait Row — 4 Chess.com-Style Grandmaster Bot Tiles */}
           <div className="shrink-0">
             <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider text-[#8E8C88]">
               <span>Khiêu chiến Đại Kiện Tướng</span>
               {previewGmPreset ? (
-                <span
-                  className="truncate transition-colors duration-150"
-                  style={{ color: previewGmPreset.accentHex }}
-                >
-                  {previewGmPreset.nameVi} • {previewGmPreset.elo}
+                <span className="truncate font-extrabold normal-case text-white transition-colors duration-150">
+                  {previewGmPreset.nameVi}{' '}
+                  <span className="font-mono text-[#A7DC74]">{previewGmPreset.elo}</span>
                 </span>
               ) : (
                 <span className="truncate text-[#6E6C68]">Chọn chân dung để thách đấu</span>
               )}
             </div>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-4 gap-2.5">
               {GM_BOSS_ORDER.map((id) => {
                 const gm = GM_BOT_PRESETS[id];
                 const active = selectedGmId === gm.id;
@@ -1971,50 +1975,23 @@ export const SparringView: React.FC<SparringViewProps> = ({
                         setCoachMsg(gm.selectionNoticeVi);
                       }
                     }}
-                    className="group relative flex h-14 items-center justify-center rounded-xl border transition-all duration-150"
-                    style={{
-                      borderColor: lit ? gm.accentHex : '#34322F',
-                      backgroundColor: hovered
-                        ? `${gm.accentHex}24`
-                        : active
-                          ? `${gm.accentHex}18`
-                          : '#201F1C',
-                      boxShadow: hovered
-                        ? `0 0 18px ${gm.accentHex}4D, inset 0 0 10px ${gm.accentHex}26`
-                        : active
-                          ? `0 0 12px ${gm.accentHex}33`
-                          : undefined,
-                    }}
+                    className={`group relative flex h-[72px] w-full items-end justify-center overflow-hidden rounded-xl border-2 bg-[#302E2B] transition-all duration-150 ${
+                      active
+                        ? 'border-[#81B64C] shadow-[0_0_12px_rgba(129,182,76,0.28)]'
+                        : lit
+                          ? 'border-[#81B64C]/75'
+                          : 'border-[#3A3834] hover:border-[#56534D]'
+                    }`}
                   >
-                    <div
-                      className={`h-11 w-11 overflow-hidden rounded-lg border transition-all duration-150 ${
-                        hovered
-                          ? 'scale-105'
-                          : active
-                            ? 'scale-[1.03]'
-                            : 'opacity-85 group-hover:opacity-100'
+                    <img
+                      src={gm.avatarSrc}
+                      alt={gm.nameVi}
+                      loading="eager"
+                      decoding="async"
+                      className={`h-full w-full object-contain object-bottom select-none transition-transform duration-150 ${
+                        lit ? 'scale-[1.03]' : 'opacity-95 group-hover:opacity-100'
                       }`}
-                      style={{
-                        borderColor: lit ? gm.accentHex : '#3E3C38',
-                      }}
-                    >
-                      <img
-                        src={gm.avatarSrc}
-                        alt={gm.nameVi}
-                        loading="eager"
-                        decoding="async"
-                        className="h-full w-full object-cover select-none"
-                      />
-                    </div>
-                    <span
-                      className="pointer-events-none absolute bottom-0.5 right-1 rounded px-1 py-[0.5px] font-mono text-[9px] font-black leading-tight shadow"
-                      style={{
-                        backgroundColor: lit ? gm.accentHex : '#161513E6',
-                        color: lit ? '#141311' : '#CFCBC4',
-                      }}
-                    >
-                      {gm.elo}
-                    </span>
+                    />
                   </button>
                 );
               })}

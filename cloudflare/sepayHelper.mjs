@@ -11,6 +11,25 @@ export const CAMPAIGN_FULL_REWARD_GEMS = 5;
 export const LUFFY_WIN_REWARD_GEMS = 5;
 export const TOTAL_CURRICULUM_TILES = 64; // 8 stages × (7 lessons + 1 boss)
 export const VOICE_CHEST_COST_GEMS = 10;
+export const PIECE_THEME_SHOP_COST_GEMS = 10;
+
+export const SHOP_PIECE_THEMES_CATALOG = [
+  {
+    themeId: 'sweet',
+    nameVi: 'Bánh Ngọt',
+    costGems: PIECE_THEME_SHOP_COST_GEMS,
+  },
+  {
+    themeId: 'wizard',
+    nameVi: 'Phù Thuỷ',
+    costGems: PIECE_THEME_SHOP_COST_GEMS,
+  },
+];
+
+export function getShopPieceThemeSpec(rawThemeId) {
+  const id = String(rawThemeId || '').trim().toLowerCase();
+  return SHOP_PIECE_THEMES_CATALOG.find((item) => item.themeId === id) || null;
+}
 
 export const VOICE_CHEST_POOL = [
   {
@@ -45,7 +64,7 @@ export const VOICE_CHEST_POOL = [
   },
   {
     voiceId: 'aatrox',
-    nameVi: 'Quỷ Kiếm Aatrox',
+    nameVi: 'Quỷ Kiếm Darking',
     rarity: 'covert',
     rarityLabelVi: 'Thần Thoại',
     colorHex: '#EF4444',

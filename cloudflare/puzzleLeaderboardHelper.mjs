@@ -42,7 +42,7 @@ export const PUZZLE_VOICE_CHOICE_CATALOG = [
   },
   {
     voiceId: 'aatrox',
-    nameVi: 'Quỷ Kiếm Aatrox',
+    nameVi: 'Quỷ Kiếm Darking',
     colorHex: '#EF4444',
     thumbSrc: '/assets/chest/voices/aatrox.png',
   },

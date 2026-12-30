@@ -9,6 +9,7 @@ import type {
   MatchGameMode,
   MatchHistoryRecord,
   MatchOutcome,
+  PieceThemePurchaseResult,
   PuzzleClaimVoiceRewardResponse,
   PuzzleLeaderboardMetric,
   PuzzleLeaderboardPeriod,
@@ -17,6 +18,7 @@ import type {
   PuzzleRunStartResponse,
   PuzzleRunSubmitResponse,
   PuzzleSolveProofItem,
+  ShopPieceThemeId,
   SpecialVoiceId,
   UserProfile,
   VoiceChestOpenResult,
@@ -921,6 +923,31 @@ export async function apiOpenVoiceChest(): Promise<VoiceChestOpenResult> {
     chestHistoryId: Number(data.chestHistoryId ?? 0),
     grant: data.grant ?? null,
     unlockedVoices: data.unlockedVoices,
+    status: data.status,
+    messageVi: data.messageVi,
+  };
+}
+
+export async function apiBuyPieceTheme(
+  themeId: ShopPieceThemeId,
+): Promise<PieceThemePurchaseResult> {
+  const activeProfile = readCurrentLocalUserProfile();
+  if (!hasActiveSessionAuth() && activeProfile && activeProfile.provider !== 'password') {
+    await apiSyncLocalAccountSession(activeProfile);
+  }
+  const data = await apiFetch<{ ok: true } & PieceThemePurchaseResult>(
+    '/api/db/gems/buy-piece-theme',
+    {
+      method: 'POST',
+      body: JSON.stringify({ themeId }),
+    },
+  );
+  return {
+    themeId: data.themeId,
+    themeNameVi: data.themeNameVi,
+    alreadyOwned: Boolean(data.alreadyOwned),
+    spentGems: Number(data.spentGems ?? 0),
+    ownedPieceThemes: Array.isArray(data.ownedPieceThemes) ? data.ownedPieceThemes : [],
     status: data.status,
     messageVi: data.messageVi,
   };

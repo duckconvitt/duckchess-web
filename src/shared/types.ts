@@ -4,7 +4,16 @@ export type AppTab = 'learn' | 'sparring' | 'practice' | 'doctor' | 'profile' | 
 
 export type BoardThemeId = 'chesscom' | 'lichess' | 'ice' | 'walnut' | 'ocean' | 'contrast';
 
-export type PieceThemeId = 'neo' | 'classic' | 'wood' | 'merida' | 'crystal' | 'minimal';
+export type ShopPieceThemeId = 'sweet' | 'wizard';
+
+export type PieceThemeId =
+  | 'neo'
+  | 'classic'
+  | 'wood'
+  | 'merida'
+  | 'crystal'
+  | 'minimal'
+  | ShopPieceThemeId;
 
 export type VoiceGender =
   | 'female'
@@ -546,7 +555,8 @@ export type GemTransactionKind =
   | 'luffy_win'
   | 'sepay_donate'
   | 'voice_chest_open'
-  | 'puzzle_leaderboard_reward';
+  | 'puzzle_leaderboard_reward'
+  | 'shop_piece_theme';
 
 export type SpecialVoiceId = 'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy' | 'doraemon';
 
@@ -650,7 +660,18 @@ export interface GemWalletStatus {
   };
   recentTransactions: GemTransactionItem[];
   chestHistory?: VoiceChestHistoryItem[];
+  ownedPieceThemes?: ShopPieceThemeId[];
   donate: SepayDonateClientConfig;
+}
+
+export interface PieceThemePurchaseResult {
+  themeId: ShopPieceThemeId;
+  themeNameVi: string;
+  alreadyOwned: boolean;
+  spentGems: number;
+  ownedPieceThemes: ShopPieceThemeId[];
+  status: GemWalletStatus;
+  messageVi: string;
 }
 
 export type PuzzleLeaderboardPeriod = 'day' | 'month' | 'total';

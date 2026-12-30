@@ -20,6 +20,7 @@ let sharedCtx: AudioContext | null = null;
 let cachedCtx: AudioContext | null = null;
 const bufferCache = new Map<SoundKind, AudioBuffer>();
 let boardSfxMutedMem: boolean | null = null;
+let activeSpawnCascadeSource: AudioBufferSourceNode | null = null;
 
 export function isBoardSfxMuted(): boolean {
   if (boardSfxMutedMem !== null) return boardSfxMutedMem;
@@ -546,6 +547,116 @@ export function playMoveSound(kind: SoundKind): void {
     src.start(ctx.currentTime);
   } catch {
     // Safe no-op in headless/test environments without AudioContext
+  }
+}
+
+/**
+ * Coalesces dense piece landing timestamps into crisp, distinct tactile clicks
+ * (~36ms minimum spacing, matching Chess in the Park's ~15-16 rapid pop-toks across ~0.7s).
+ */
+export function coalesceSpawnImpactOffsets(
+  rawOffsetsSec: readonly number[],
+  minGapSec = 0.036,
+): number[] {
+  if (!rawOffsetsSec || rawOffsetsSec.length === 0) return [];
+  const sorted = [...rawOffsetsSec]
+    .filter((t) => Number.isFinite(t) && t >= 0)
+    .sort((a, b) => a - b);
+  if (sorted.length === 0) return [];
+  const out: number[] = [sorted[0]];
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] - out[out.length - 1] >= minGapSec) {
+      out.push(sorted[i]);
+    }
+  }
+  return out;
+}
+
+export function stopPieceSpawnCascadeSound(): void {
+  if (activeSpawnCascadeSource) {
+    try {
+      activeSpawnCascadeSource.stop();
+      activeSpawnCascadeSource.disconnect();
+    } catch {
+      // Ignore already-stopped source errors
+    }
+    activeSpawnCascadeSource = null;
+  }
+}
+
+/**
+ * Plays a sample-accurate rapid hollow-wood / tactile pop-tok cascade synchronized with
+ * the diagonal piece spawn wave for the purchased 'sweet' (Bánh Ngọt) & 'wizard' (Phù Thuỷ) sets.
+ */
+export function playPieceSpawnCascadeSound(
+  rawImpactOffsetsSec: readonly number[],
+  themeVariant: 'sweet' | 'wizard' = 'sweet',
+): void {
+  if (isBoardSfxMuted()) return;
+  const taps = coalesceSpawnImpactOffsets(rawImpactOffsetsSec, 0.036);
+  if (taps.length === 0) return;
+
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    stopPieceSpawnCascadeSound();
+
+    const sr = ctx.sampleRate;
+    const lastTapSec = taps[taps.length - 1];
+    const totalSec = Math.min(2.2, lastTapSec + 0.14);
+    const data = new Float32Array(Math.ceil(sr * totalSec));
+    const basePitch = themeVariant === 'wizard' ? 1.06 : 0.99;
+
+    taps.forEach((offsetSec, idx) => {
+      const progress = taps.length > 1 ? idx / (taps.length - 1) : 0;
+      // Deterministic micro-humanization + gentle upward contour like Chess in the Park
+      const jitter = (((idx * 7 + 3) % 11) - 5) * 0.011;
+      const pitch = basePitch * (0.94 + 0.13 * progress + jitter);
+      const isFinalAccent = idx === taps.length - 1;
+      const vel = isFinalAccent ? 1.08 : 0.86 + ((idx * 5) % 4) * 0.04;
+
+      // Tight, dry hollow-wood/resin piece pop-tok (~52ms, zero muddy tail)
+      addWoodTok(data, sr, offsetSec, {
+        durationSec: 0.054,
+        noiseFreqHz: 1120 * pitch,
+        noiseQ: 2.35,
+        noiseAmp: 0.54 * vel,
+        bodyStartHz: 332 * pitch,
+        bodyEndHz: 152 * pitch,
+        bodyAmp: 0.46 * vel,
+        bodyDecay: 74,
+        overtoneHz: 685 * pitch,
+        overtoneAmp: 0.19 * vel,
+        seed: 901 + idx * 37,
+      });
+
+      // Crisp short air-pop transient ("pop-tok" snap on board contact)
+      const popStart = Math.max(0, Math.floor(offsetSec * sr));
+      const popLen = Math.min(data.length - popStart, Math.floor(sr * 0.024));
+      let popPhase = 0;
+      for (let i = 0; i < popLen; i++) {
+        const t = i / sr;
+        const freq = (540 - 210 * (t / 0.024)) * pitch;
+        popPhase += (2 * Math.PI * freq) / sr;
+        const env = Math.min(1, t / 0.0007) * Math.exp(-t * 145);
+        data[popStart + i] += Math.sin(popPhase) * env * (0.22 * vel);
+      }
+    });
+
+    const buffer = finalizeBuffer(ctx, data, 0.76);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(ctx.destination);
+    src.onended = () => {
+      if (activeSpawnCascadeSource === src) {
+        activeSpawnCascadeSource = null;
+      }
+    };
+    activeSpawnCascadeSource = src;
+    src.start(ctx.currentTime);
+  } catch {
+    // Safe no-op in headless/test environments
   }
 }
 

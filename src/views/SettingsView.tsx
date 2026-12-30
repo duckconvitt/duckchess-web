@@ -13,7 +13,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { ChessPieceSvg } from '@/components/ChessPieces';
+import { PieceThemeBadge } from '@/components/ChessPieces';
 import { GameIcon } from '@/components/GameIcon';
 import { BOARD_THEMES, buildMahiruFeedbackFormUrl, PIECE_THEMES } from '@/shared/constants';
 import type { BoardThemeId, PieceThemeId, VoiceGender } from '@/shared/types';
@@ -94,6 +94,7 @@ export const SettingsView: React.FC = () => {
     isDoraemonUnlocked,
     unlockInternalVoice,
     refreshVoiceStatus,
+    isPieceThemeOwned,
   } = useApp();
 
   const isSpeaking = useIsSpeaking();
@@ -282,7 +283,7 @@ export const SettingsView: React.FC = () => {
         : isRemUnlocked && voiceGender === 'rem'
           ? 'Hầu Gái Rem'
           : isAatroxUnlocked && voiceGender === 'aatrox'
-            ? 'Quỷ Kiếm Aatrox'
+            ? 'Quỷ Kiếm Darking'
             : isDopamineUnlocked && voiceGender === 'dopamine'
               ? 'Full Thanh Đôpamine'
               : isMahiruUnlocked && voiceGender === 'mahiru'
@@ -675,7 +676,7 @@ export const SettingsView: React.FC = () => {
                   <div className="relative flex h-44 w-36 shrink-0 items-end justify-center rounded-2xl bg-gradient-to-b from-[#4B191D]/70 to-[#161213]/90 p-2 ring-1 ring-white/10">
                     <img
                       src={getProtectedCoachAssetUrl('aatrox.png', voiceGrants.aatrox)}
-                      alt="Quỷ Kiếm Aatrox Voice"
+                      alt="Quỷ Kiếm Darking Voice"
                       className={`h-full w-full object-contain select-none drop-shadow-[0_8px_16px_rgba(0,0,0,0.75)] transition-transform duration-300 ${
                         voiceGender === 'aatrox' && isSpeaking
                           ? 'scale-105'
@@ -705,7 +706,7 @@ export const SettingsView: React.FC = () => {
                       )}
                     </div>
 
-                    <h3 className="text-lg font-black text-white">Quỷ Kiếm Aatrox</h3>
+                    <h3 className="text-lg font-black text-white">Quỷ Kiếm Darking</h3>
                     <p className="text-xs leading-relaxed text-[#B9B6B0]">
                       Giọng chiến tướng trầm hùng, đanh thép và uy lực trên từng nước cờ — hoạt động
                       24/7 trên cả điện thoại và máy tính.
@@ -729,7 +730,7 @@ export const SettingsView: React.FC = () => {
                         }`}
                       >
                         <Play className="h-3.5 w-3.5 fill-current" />
-                        {voiceGender === 'aatrox' ? 'Nghe thử Aatrox' : 'Chọn & Nghe thử'}
+                        {voiceGender === 'aatrox' ? 'Nghe thử Darking' : 'Chọn & Nghe thử'}
                       </button>
 
                       {voiceGender === 'aatrox' && (
@@ -1371,39 +1372,35 @@ export const SettingsView: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-            {(Object.keys(PIECE_THEMES) as PieceThemeId[]).map((id) => {
-              const p = PIECE_THEMES[id];
-              const active = pieceTheme === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  data-testid={`settings-piece-theme-${id}`}
-                  onClick={() => setPieceTheme(id)}
-                  className={`flex items-center gap-2.5 rounded-xl border p-2 text-left transition ${
-                    active
-                      ? 'border-[#81B64C] bg-[#282C22] text-white'
-                      : 'border-[#32302C] bg-[#1A1917] text-[#A7A6A2] hover:border-[#4A4741] hover:text-white'
-                  }`}
-                >
-                  <div
-                    className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-md shadow-sm"
-                    style={{ backgroundColor: p.previewBgHex }}
+            {(Object.keys(PIECE_THEMES) as PieceThemeId[])
+              .filter((id) => isPieceThemeOwned(id))
+              .map((id) => {
+                const p = PIECE_THEMES[id];
+                const active = pieceTheme === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    data-testid={`settings-piece-theme-${id}`}
+                    onClick={() => setPieceTheme(id)}
+                    className={`flex items-center gap-2.5 rounded-xl border p-2 text-left transition ${
+                      active
+                        ? 'border-[#81B64C] bg-[#282C22] text-white'
+                        : 'border-[#32302C] bg-[#1A1917] text-[#A7A6A2] hover:border-[#4A4741] hover:text-white'
+                    }`}
                   >
-                    <ChessPieceSvg
-                      color="w"
-                      type="n"
-                      themeOverride={id}
-                      className="h-5 w-5"
+                    <PieceThemeBadge
+                      themeId={id}
+                      boxClassName="h-7 w-7 rounded-md"
+                      pieceClassName="h-5 w-5"
                     />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-extrabold text-white">{p.shortVi}</div>
-                    <div className="truncate text-[10px] text-[#8E8C88]">{p.labelVi}</div>
-                  </div>
-                </button>
-              );
-            })}
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-extrabold text-white">{p.shortVi}</div>
+                      <div className="truncate text-[10px] text-[#8E8C88]">{p.labelVi}</div>
+                    </div>
+                  </button>
+                );
+              })}
           </div>
         </div>
 

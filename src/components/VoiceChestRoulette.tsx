@@ -65,8 +65,8 @@ export const CLIENT_VOICE_CHEST_POOL: Array<
   },
   {
     voiceId: 'aatrox',
-    nameVi: 'Quỷ Kiếm Aatrox',
-    shortNameVi: 'Aatrox',
+    nameVi: 'Quỷ Kiếm Darking',
+    shortNameVi: 'Darking',
     rarity: 'covert',
     rarityLabelVi: 'Thần Thoại',
     colorHex: '#EF4444',

@@ -105,4 +105,30 @@ describe('User Review P0/P1 Fixes & SePay Personal/Extension Separation', () => 
     expect(hasConflictingDualSepayMemos(gemPayload)).toBe(false);
     expect(extractPublicCodeFromSepayPayload(gemPayload)).toBe('DC-571610');
   });
+
+  it('4. allows Chess.com-style direct piece dragging from alternateOriginFen even on a Stalemate review move (e.g. 45. hxg3 -> dragging Rb7-f7)', () => {
+    // Exact position from user screenshot: White played 45. hxg3 causing Stalemate, while green arrow shows 45. Rf7!
+    const fenBefore45 = '7k/1R6/1P2B3/8/8/6p1/7P/6K1 w - - 0 45';
+    const fenAfter45Stalemate = '7k/1R6/1P2B3/8/8/6P1/8/6K1 b - - 0 45';
+
+    const mainChess = new Chess(fenAfter45Stalemate);
+    const altChess = new Chess(fenBefore45);
+
+    expect(mainChess.isStalemate()).toBe(true);
+    expect(mainChess.moves().length).toBe(0);
+
+    // Rb7 is on b7 in both fenBefore and fenAfter and belongs to altChess.turn() ('w')
+    const pMain = mainChess.get('b7');
+    const pAlt = altChess.get('b7');
+    expect(pMain?.color).toBe('w');
+    expect(pMain?.type).toBe('r');
+    expect(pAlt).toEqual(pMain);
+
+    // Dragging Rb7 -> f7 on alternateOriginFen executes 45. Rf7 cleanly and escapes Stalemate (Black now has 45... Kg8)!
+    const branched = new Chess(fenBefore45);
+    const moved = branched.move({ from: 'b7', to: 'f7' });
+    expect(moved?.san).toBe('Rf7');
+    expect(branched.isStalemate()).toBe(false);
+    expect(branched.moves()).toContain('Kg8');
+  });
 });

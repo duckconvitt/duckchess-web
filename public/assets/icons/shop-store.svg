@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <!-- Soft ground shadow -->
+  <ellipse cx="128" cy="232" rx="88" ry="12" fill="#000000" fill-opacity="0.28"/>
+
+  <!-- Main wooden shop body -->
+  <rect x="42" y="106" width="172" height="114" rx="18" fill="#8E5A2B" stroke="#1E1611" stroke-width="12" stroke-linejoin="round"/>
+  <!-- Upper body shadow under awning -->
+  <rect x="48" y="108" width="160" height="22" fill="#683F1B"/>
+  <!-- Warm wood front counter panel -->
+  <rect x="48" y="176" width="160" height="38" rx="10" fill="#B97D45"/>
+  <line x1="46" y1="176" x2="210" y2="176" stroke="#1E1611" stroke-width="10"/>
+
+  <!-- Dark cozy shop window recess -->
+  <rect x="66" y="118" width="124" height="58" rx="8" fill="#2A231E" stroke="#1E1611" stroke-width="9"/>
+
+  <!-- Golden Crown / Chess Emblem glowing inside window -->
+  <path d="M98 160L93 136L112 147L128 129L144 147L163 136L158 160H98Z" fill="#F6C445" stroke="#1E1611" stroke-width="8" stroke-linejoin="round"/>
+  <circle cx="128" cy="126" r="5" fill="#FFF3C4"/>
+
+  <!-- Awning roof top beam -->
+  <path d="M48 44H208L230 94H26L48 44Z" fill="#E04B4B" stroke="#1E1611" stroke-width="12" stroke-linejoin="round"/>
+
+  <!-- Cream stripes on slanted awning -->
+  <path d="M88 44H128L128 94H77L88 44Z" fill="#FFF3DA"/>
+  <path d="M168 44H208L230 94H179L168 44Z" fill="#FFF3DA"/>
+
+  <!-- Top highlight sheen on awning -->
+  <line x1="56" y1="54" x2="200" y2="54" stroke="#FFFFFF" stroke-opacity="0.38" stroke-width="6" stroke-linecap="round"/>
+
+  <!-- 4 Scalloped awning flaps -->
+  <!-- Flap 1 (Red) -->
+  <path d="M26 92H77V106C77 120 65.5 130 51.5 130C37.5 130 26 120 26 106V92Z" fill="#D94141" stroke="#1E1611" stroke-width="11" stroke-linejoin="round"/>
+  <!-- Flap 2 (Cream) -->
+  <path d="M77 92H128V106C128 120 116.5 130 102.5 130C88.5 130 77 120 77 106V92Z" fill="#F9E8C6" stroke="#1E1611" stroke-width="11" stroke-linejoin="round"/>
+  <!-- Flap 3 (Red) -->
+  <path d="M128 92H179V106C179 120 167.5 130 153.5 130C139.5 130 128 120 128 106V92Z" fill="#D94141" stroke="#1E1611" stroke-width="11" stroke-linejoin="round"/>
+  <!-- Flap 4 (Cream) -->
+  <path d="M179 92H230V106C230 120 218.5 130 204.5 130C190.5 130 179 120 179 106V92Z" fill="#F9E8C6" stroke="#1E1611" stroke-width="11" stroke-linejoin="round"/>
+
+  <!-- Awning seam outline & roof cap -->
+  <rect x="44" y="32" width="168" height="16" rx="8" fill="#B97D45" stroke="#1E1611" stroke-width="10"/>
+</svg>
