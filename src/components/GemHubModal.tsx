@@ -25,6 +25,7 @@ import { playMoveSound } from '@/utils/chessSounds';
 import { VoiceChestRoulette } from '@/components/VoiceChestRoulette';
 
 export type GemHubTabId = 'chest' | 'rewards' | 'donate';
+const GEM_HUB_TAB_ORDER: GemHubTabId[] = ['chest', 'rewards', 'donate'];
 
 export const GemCrystalIcon: React.FC<{ className?: string }> = ({ className = 'h-5 w-5' }) => (
   <img
@@ -201,6 +202,7 @@ export const GemHubModal: React.FC<{
   onNavigateToBossLuffy,
 }) => {
   const [tab, setTab] = useState<GemHubTabId>(initialTab);
+  const [slideDir, setSlideDir] = useState<'left' | 'right' | 'none'>('none');
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; textVi: string } | null>(null);
 
@@ -217,6 +219,7 @@ export const GemHubModal: React.FC<{
   useEffect(() => {
     if (open) {
       setTab(initialTab);
+      setSlideDir('none');
       setFeedback(null);
       setLiveDonationBanner(null);
       setGuestUsername(user.username ?? '');
@@ -307,8 +310,22 @@ export const GemHubModal: React.FC<{
     window.setTimeout(() => setCopiedField((cur) => (cur === key ? null : cur)), 1800);
   };
 
+  const selectTab = (nextTab: GemHubTabId, keepFeedback = false) => {
+    if (nextTab !== tab) {
+      const prevIdx = GEM_HUB_TAB_ORDER.indexOf(tab);
+      const nextIdx = GEM_HUB_TAB_ORDER.indexOf(nextTab);
+      setSlideDir(nextIdx >= prevIdx ? 'right' : 'left');
+      setTab(nextTab);
+    }
+    if (!keepFeedback) {
+      setFeedback(null);
+    }
+  };
+
+  const activeTabIndex = Math.max(0, GEM_HUB_TAB_ORDER.indexOf(tab));
+
   const requireAccountSecurityFirst = () => {
-    setTab('donate');
+    selectTab('donate', true);
     setFeedback({
       ok: false,
       textVi:
@@ -397,22 +414,28 @@ export const GemHubModal: React.FC<{
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative flex max-h-[90vh] w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border border-[#383531] bg-[#1F1D1A] text-[#EBEBEB] shadow-2xl"
+        className="relative flex h-[488px] max-h-[calc(100vh-24px)] w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border border-[#383531] bg-[#1F1D1A] text-[#EBEBEB] shadow-2xl"
       >
-        {/* Clean Single-Row Top Bar: [Tabs] ... [Gem Balance] [X] */}
+        {/* Clean Single-Row Top Bar: [Sliding Green Active Tab Pill] ... [Gem Balance] [X] */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#2F2D29] bg-[#181715] px-3.5 py-2.5 sm:px-4">
-          <div className="inline-flex items-center gap-1 rounded-xl bg-[#121110] p-1">
+          <div className="relative grid grid-cols-3 rounded-xl border border-[#2A2824] bg-[#121110] p-1">
+            <span
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${activeTabIndex * 100}%, 0, 0)`,
+              }}
+              className="pointer-events-none absolute bottom-1 left-1 top-1 w-[calc((100%-8px)/3)] rounded-lg bg-[#81B64C] shadow-sm transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
+            />
+
             <button
               type="button"
               data-testid="gem-tab-chest"
-              onClick={() => {
-                setTab('chest');
-                setFeedback(null);
-              }}
-              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+              aria-selected={tab === 'chest'}
+              onClick={() => selectTab('chest')}
+              className={`relative z-10 inline-flex min-w-[76px] items-center justify-center whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-extrabold transition-colors duration-150 sm:min-w-[88px] ${
                 tab === 'chest'
-                  ? 'bg-[#2B2925] text-white shadow-sm'
-                  : 'text-[#9E9B95] hover:text-white'
+                  ? 'text-[#131D0C]'
+                  : 'text-[#A3A09A] hover:text-white'
               }`}
             >
               Rương
@@ -421,33 +444,33 @@ export const GemHubModal: React.FC<{
             <button
               type="button"
               data-testid="gem-tab-rewards"
-              onClick={() => {
-                setTab('rewards');
-                setFeedback(null);
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+              aria-selected={tab === 'rewards'}
+              onClick={() => selectTab('rewards')}
+              className={`relative z-10 inline-flex min-w-[76px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-extrabold transition-colors duration-150 sm:min-w-[88px] ${
                 tab === 'rewards'
-                  ? 'bg-[#2B2925] text-white shadow-sm'
-                  : 'text-[#9E9B95] hover:text-white'
+                  ? 'text-[#131D0C]'
+                  : 'text-[#A3A09A] hover:text-white'
               }`}
             >
               <span>Điểm danh</span>
               {!checkedInToday && (
-                <span className="h-1.5 w-1.5 rounded-full bg-[#F59E0B]" />
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                    tab === 'rewards' ? 'bg-[#131D0C]' : 'bg-[#F59E0B]'
+                  }`}
+                />
               )}
             </button>
 
             <button
               type="button"
               data-testid="gem-tab-donate"
-              onClick={() => {
-                setTab('donate');
-                setFeedback(null);
-              }}
-              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+              aria-selected={tab === 'donate'}
+              onClick={() => selectTab('donate')}
+              className={`relative z-10 inline-flex min-w-[76px] items-center justify-center whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-extrabold transition-colors duration-150 sm:min-w-[88px] ${
                 tab === 'donate'
-                  ? 'bg-[#2B2925] text-white shadow-sm'
-                  : 'text-[#9E9B95] hover:text-white'
+                  ? 'text-[#131D0C]'
+                  : 'text-[#A3A09A] hover:text-white'
               }`}
             >
               Ủng hộ
@@ -476,11 +499,11 @@ export const GemHubModal: React.FC<{
           </div>
         </div>
 
-        {/* Modal Body */}
-        <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
+        {/* Unified Fixed-Height Modal Body with Smooth Directional Tab Slide */}
+        <div className="flex-1 min-h-0 overflow-x-hidden overflow-y-auto p-4 sm:p-5">
           {feedback && (
             <div
-              className={`rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+              className={`mb-3.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
                 feedback.ok
                   ? 'border-[#81B64C]/45 bg-[#81B64C]/12 text-[#D5F0B5]'
                   : 'border-[#EF4444]/45 bg-[#EF4444]/12 text-[#FECACA]'
@@ -491,12 +514,22 @@ export const GemHubModal: React.FC<{
           )}
 
           {liveDonationBanner && (
-            <div className="flex items-center gap-2 rounded-xl border border-[#81B64C]/50 bg-[#81B64C]/15 px-3.5 py-2.5 text-xs font-bold text-[#D5F0B5]">
+            <div className="mb-3.5 flex items-center gap-2 rounded-xl border border-[#81B64C]/50 bg-[#81B64C]/15 px-3.5 py-2.5 text-xs font-bold text-[#D5F0B5]">
               <Sparkles className="h-4 w-4 shrink-0 text-[#9FD367]" />
               <span>{liveDonationBanner}</span>
             </div>
           )}
 
+          <div
+            key={tab}
+            className={
+              slideDir === 'right'
+                ? 'animate-ct-tab-slide-right'
+                : slideDir === 'left'
+                  ? 'animate-ct-tab-slide-left'
+                  : ''
+            }
+          >
           {tab === 'chest' ? (
             <VoiceChestRoulette
               balance={balance}
@@ -513,13 +546,12 @@ export const GemHubModal: React.FC<{
                   requireAccountSecurityFirst();
                   return;
                 }
-                setFeedback(null);
-                setTab(!checkedInToday ? 'rewards' : 'donate');
+                selectTab(!checkedInToday ? 'rewards' : 'donate');
               }}
             />
           ) : tab === 'rewards' ? (
             <div className="space-y-4">
-              {/* 1. Minimal 7-Day Daily Check-In */}
+              {/* 1. Minimal 7-Day Daily Check-In (Balanced to match Rương frame height) */}
               <div className="rounded-xl border border-[#32302C] bg-[#171614] p-4">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-extrabold text-white">Điểm danh hằng ngày</span>
@@ -543,7 +575,7 @@ export const GemHubModal: React.FC<{
                     return (
                       <div
                         key={dayNum}
-                        className={`flex flex-col items-center justify-center gap-1 rounded-lg border py-2 text-center transition ${
+                        className={`flex flex-col items-center justify-center gap-1.5 rounded-lg border py-2.5 text-center transition ${
                           filled
                             ? 'border-[#81B64C]/40 bg-[#81B64C]/12 text-[#9FD367]'
                             : isTodaySlot
@@ -569,13 +601,13 @@ export const GemHubModal: React.FC<{
                 {checkedInToday ? (
                   <div
                     data-testid="claim-daily-gem-btn"
-                    className="mt-3 flex items-center justify-between text-xs text-[#9E9B95]"
+                    className="mt-3.5 flex h-10 items-center justify-between rounded-xl border border-[#81B64C]/25 bg-[#81B64C]/10 px-3.5 text-xs"
                   >
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-[#9FD367]">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-[#9FD367]">
                       <Check className="h-3.5 w-3.5" />
                       Đã nhận +1 Gem hôm nay
                     </span>
-                    <span className="text-[11px] text-[#787570]">Làm mới 00:00</span>
+                    <span className="text-[11px] text-[#8E8C88]">Làm mới 00:00</span>
                   </div>
                 ) : (
                   <button
@@ -583,7 +615,7 @@ export const GemHubModal: React.FC<{
                     data-testid="claim-daily-gem-btn"
                     disabled={busyAction === 'checkin'}
                     onClick={() => void handleDailyCheckinClick()}
-                    className="mt-3.5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#81B64C] px-4 py-2.5 text-xs font-extrabold text-[#131D0C] shadow transition hover:bg-[#8FC657] disabled:opacity-60"
+                    className="mt-3.5 flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#81B64C] px-4 text-xs font-extrabold text-[#131D0C] shadow transition hover:bg-[#8FC657] disabled:opacity-60"
                   >
                     {busyAction === 'checkin' ? (
                       <>
@@ -597,15 +629,15 @@ export const GemHubModal: React.FC<{
                 )}
               </div>
 
-              {/* 2. Clean 2-Row Milestone Quests (Zero noisy ledger below) */}
-              <div className="space-y-1.5">
+              {/* 2. Clean 2-Row Milestone Quests */}
+              <div className="space-y-2">
                 <div className="text-[11px] font-semibold text-[#8E8C88]">Nhiệm vụ nhận Gem</div>
 
                 <div className="divide-y divide-[#2B2926] rounded-xl border border-[#32302C] bg-[#171614]">
                   {/* Row A: Học Vượt Ải */}
-                  <div className="flex items-center justify-between gap-3 px-3.5 py-3">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#252320] text-[#56B4E9]">
+                  <div className="flex items-center justify-between gap-3 px-3.5 py-3.5">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#252320] text-[#56B4E9]">
                         <GraduationCap className="h-[18px] w-[18px]" />
                       </div>
                       <div className="min-w-0">
@@ -650,12 +682,12 @@ export const GemHubModal: React.FC<{
                   </div>
 
                   {/* Row B: Boss Luffy */}
-                  <div className="flex items-center justify-between gap-3 px-3.5 py-3">
-                    <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex items-center justify-between gap-3 px-3.5 py-3.5">
+                    <div className="flex min-w-0 items-center gap-3">
                       <img
                         src="/assets/bosses/luffy/gear5-avatar.jpg"
                         alt="Boss Luffy"
-                        className="h-9 w-9 shrink-0 rounded-lg object-cover ring-1 ring-white/10"
+                        className="h-10 w-10 shrink-0 rounded-lg object-cover ring-1 ring-white/10"
                       />
                       <div className="min-w-0">
                         <div className="truncate text-xs font-bold text-white">
@@ -782,7 +814,7 @@ export const GemHubModal: React.FC<{
             </form>
           ) : (
             /* Clean SePay Donate Panel */
-            <div data-testid="sepay-donate-panel" className="space-y-3.5">
+            <div data-testid="sepay-donate-panel" className="space-y-3">
               <div className="rounded-xl border border-[#32302C] bg-[#171614] p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-extrabold text-white">Ủng hộ duy trì máy chủ</span>
@@ -791,7 +823,7 @@ export const GemHubModal: React.FC<{
                   </span>
                 </div>
 
-                <div className="mt-2.5 grid grid-cols-4 gap-1.5">
+                <div className="mt-2 grid grid-cols-4 gap-1.5">
                   {(donateCfg?.presetAmountsVnd ?? [10_000, 20_000, 50_000, 100_000]).map((amt) => {
                     const active = effectiveAmountVnd === amt && !isCustomBelowMin;
                     const gems = Math.floor(amt / 1000);
@@ -849,11 +881,11 @@ export const GemHubModal: React.FC<{
               {donateCfg?.configured ? (
                 <div className="rounded-xl border border-[#32302C] bg-[#171614] p-3.5">
                   <div className="flex flex-col items-center gap-3.5 sm:flex-row sm:items-start">
-                    <div className="shrink-0 rounded-xl bg-white p-2 shadow">
+                    <div className="shrink-0 rounded-xl bg-white p-1.5 shadow">
                       <img
                         src={qrUrl}
                         alt="Mã VietQR SePay"
-                        className="h-40 w-40 object-contain"
+                        className="h-36 w-36 object-contain"
                       />
                     </div>
 
@@ -940,6 +972,7 @@ export const GemHubModal: React.FC<{
               )}
             </div>
           )}
+          </div>
         </div>
       </div>
     </div>

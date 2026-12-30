@@ -388,6 +388,45 @@
   will-change: transform, opacity;
 }
 
+@keyframes ct-tab-slide-from-right {
+  0% {
+    opacity: 0;
+    transform: translate3d(22px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ct-tab-slide-from-left {
+  0% {
+    opacity: 0;
+    transform: translate3d(-22px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-ct-tab-slide-right {
+  animation: ct-tab-slide-from-right 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-ct-tab-slide-left {
+  animation: ct-tab-slide-from-left 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-ct-tab-slide-right,
+  .animate-ct-tab-slide-left {
+    animation: none;
+  }
+}
+
 /* Charcoal Chess.com scrollbar */
 ::-webkit-scrollbar {
   width: 7px;

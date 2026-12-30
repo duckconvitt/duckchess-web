@@ -190,6 +190,7 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
   onRequireAccountSecurity,
 }) => {
   const [subView, setSubView] = useState<'spin' | 'history'>('spin');
+  const [subSlideDir, setSubSlideDir] = useState<'left' | 'right' | 'none'>('none');
   const [phase, setPhase] = useState<'idle' | 'unlocking' | 'spinning' | 'revealed'>('idle');
   const [stripItems, setStripItems] = useState<Array<(typeof CLIENT_VOICE_CHEST_POOL)[number]>>(
     () => buildIdleStrip(),
@@ -409,14 +410,17 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
   };
 
   return (
-    <div data-testid="voice-chest-roulette-panel" className="space-y-4">
-      {/* 1. Minimal Single-Line Toolbar (No nested tab bars or giant banner box) */}
+    <div data-testid="voice-chest-roulette-panel" className="space-y-3.5">
+      {/* 1. Minimal Single-Line Toolbar */}
       <div className="flex items-center justify-between gap-2">
         {subView === 'history' ? (
           <button
             type="button"
             data-testid="chest-subtab-spin"
-            onClick={() => setSubView('spin')}
+            onClick={() => {
+              setSubSlideDir('left');
+              setSubView('spin');
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#36332F] bg-[#252320] px-2.5 py-1.5 text-xs font-bold text-[#E5E4E0] transition hover:border-[#4E4A44] hover:text-white"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -445,7 +449,10 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
               type="button"
               data-testid="chest-subtab-history"
               disabled={isBusy}
-              onClick={() => setSubView('history')}
+              onClick={() => {
+                setSubSlideDir('right');
+                setSubView('history');
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#36332F] bg-[#252320] px-2.5 py-1.5 text-xs font-bold text-[#CFCBC4] transition hover:border-[#4E4A44] hover:text-white disabled:opacity-50"
             >
               <History className="h-3.5 w-3.5 text-[#A7A6A2]" />
@@ -482,11 +489,14 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
 
       {subView === 'history' ? (
         /* Clean History & Gift Code Vault */
-        <div data-testid="voice-chest-history-panel" className="space-y-2.5">
+        <div
+          data-testid="voice-chest-history-panel"
+          className={`space-y-2.5 ${subSlideDir === 'right' ? 'animate-ct-tab-slide-right' : ''}`}
+        >
           {displayedHistory.length === 0 ? (
             <div
               data-testid="chest-history-empty-state"
-              className="rounded-xl border border-[#302E2A] bg-[#171614] px-4 py-8 text-center"
+              className="flex h-[336px] flex-col items-center justify-center rounded-xl border border-[#302E2A] bg-[#171614] px-4 text-center"
             >
               <div className="text-xs font-bold text-[#CFCBC4]">Chưa có lịch sử mở rương</div>
               <p className="mt-1 text-[11px] text-[#8E8C88]">
@@ -494,7 +504,7 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
               </p>
             </div>
           ) : (
-            <div className="max-h-[340px] divide-y divide-[#2B2926] overflow-y-auto rounded-xl border border-[#32302C] bg-[#171614]">
+            <div className="h-[336px] divide-y divide-[#2B2926] overflow-y-auto rounded-xl border border-[#32302C] bg-[#171614]">
               {displayedHistory.map((h) => {
                 const isDupCode = h.outcomeType === 'duplicate_code' && Boolean(h.giftCode);
                 const copyKey = `hist_${h.id}`;
@@ -576,7 +586,9 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
           )}
         </div>
       ) : (
-        <>
+        <div
+          className={`space-y-3.5 ${subSlideDir === 'left' ? 'animate-ct-tab-slide-left' : ''}`}
+        >
           {/* 2. Clean CS2 Case Roulette Track */}
           <div
             data-testid="csgo-roulette-viewport"
@@ -817,7 +829,7 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
               ))}
             </div>
           </div>
-        </>
+        </div>
       )}
     </div>
   );
