@@ -49,6 +49,7 @@ import { StrawHatBoardWatermark } from '@/components/StrawHatBoardWatermark';
 import {
   apiCompleteLuffyBossChallenge,
   apiFetchLuffyBossStatus,
+  apiPlayLuffyBossMove,
   apiStartLuffyBossChallenge,
 } from '@/services/duckchessApi';
 import {
@@ -298,6 +299,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
   const spokenLuffyCuesRef = useRef<Set<LuffyBossLineCue>>(new Set());
   const prevPlayerCapturedValRef = useRef<number>(0);
   const prevBotCapturedValRef = useRef<number>(0);
+  const lastPlayerRaidUciRef = useRef<string>('');
   const [luffyVictoryModal, setLuffyVictoryModal] = useState<{
     earnedFullPowerBadge: boolean;
     gemsAwarded: number;
@@ -496,6 +498,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
     side: 'w' | 'b' = playerColor,
     originFen: string = startFen,
     raidEndKind?: 'win' | 'loss' | 'draw' | 'timeout' | 'resign',
+    finalMoveUci?: string,
   ) => {
     const raid = luffyRaidRef.current;
     const result: '1-0' | '0-1' | '1/2-1/2' =
@@ -564,6 +567,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
         outcome: finalKind,
         pgn,
         playerColor: side,
+        ...(finalMoveUci ? { finalMoveUci } : {}),
       })
         .then((res) => {
           setLuffyBossStatus(res.status);
@@ -801,13 +805,29 @@ export const SparringView: React.FC<SparringViewProps> = ({
     setBotThinking(true);
     clearBotTimer();
 
-    const botComputePromise = chooseBotMoveOffThread(
-      currentFen,
-      effectiveElo,
-      effectivePers,
-      effectiveGmId,
-      botRemainingMs,
-    );
+    const raidMoveUci = raid ? lastPlayerRaidUciRef.current : '';
+    const botComputePromise =
+      raid && raidMoveUci
+        ? apiPlayLuffyBossMove({
+            attemptId: raid.attemptId,
+            moveUci: raidMoveUci,
+          }).then((res) => ({
+            candidate: res.bossMoveUci
+              ? {
+                  uci: res.bossMoveUci,
+                  san: res.bossMoveSan ?? res.bossMoveUci,
+                  cp: res.evalAfterCp,
+                }
+              : null,
+            evalAfterCp: res.evalAfterCp,
+          }))
+        : chooseBotMoveOffThread(
+            currentFen,
+            effectiveElo,
+            effectivePers,
+            effectiveGmId,
+            botRemainingMs,
+          );
     const delayPromise = new Promise<void>((resolve) => {
       botTimerRef.current = window.setTimeout(() => {
         botTimerRef.current = null;
@@ -933,9 +953,25 @@ export const SparringView: React.FC<SparringViewProps> = ({
         }
         setBotThinking(false);
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (seq === matchSeqRef.current) {
           setBotThinking(false);
+          if (raid) {
+            const snap = undoStackRef.current.pop();
+            if (snap) {
+              movesHistoryRef.current = snap.movesSan;
+              setFen(snap.fen);
+              setMoveHistorySan(snap.movesSan);
+              setLastMoveUci(snap.lastMoveUci);
+              setUndoCount(undoStackRef.current.length);
+            }
+            setCoachMood('warning');
+            setCoachMsg(
+              err instanceof Error
+                ? err.message
+                : 'Kết nối máy chủ Boss Luffy bị gián đoạn — vui lòng đi lại nước vừa rồi nhé.',
+            );
+          }
         }
       });
   };
@@ -972,6 +1008,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
     recordedMatchRef.current = false;
     movesHistoryRef.current = [];
     undoStackRef.current = [];
+    lastPlayerRaidUciRef.current = '';
     setUndoCount(0);
     setLastCompletedPgn(null);
     setHintArrowUci(null);
@@ -1057,6 +1094,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
       spokenLuffyCuesRef.current = new Set();
       prevPlayerCapturedValRef.current = 0;
       prevBotCapturedValRef.current = 0;
+      lastPlayerRaidUciRef.current = '';
       lastLuffyReactionAtRef.current = Date.now();
       setBotElo(started.gearElos[1]);
       setTimeControl('blitz_5_0');
@@ -1245,10 +1283,14 @@ export const SparringView: React.FC<SparringViewProps> = ({
     const nextFen = chess.fen();
     const seq = ++matchSeqRef.current;
     const nextMoves = [...historyBefore, moved.san];
+    const normalizedPlayedUci = moveToUci(moved);
+    if (luffyRaidRef.current) {
+      lastPlayerRaidUciRef.current = normalizedPlayedUci;
+    }
     movesHistoryRef.current = nextMoves;
     setFen(nextFen);
     setMoveHistorySan(nextMoves);
-    setLastMoveUci(moveToUci(moved));
+    setLastMoveUci(normalizedPlayedUci);
     setSolvedCelebration(null);
 
     if (chess.isCheckmate()) {
@@ -1266,7 +1308,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
         labelVi: 'Chiến thắng!',
       });
       speakCoach(winMsg, true);
-      recordSparringMatch('win', nextMoves, playerColor);
+      recordSparringMatch('win', nextMoves, playerColor, startFen, 'win', normalizedPlayedUci);
       return;
     }
 
@@ -1276,7 +1318,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
       setCoachMood('thinking');
       setCoachMsg(drawMsg);
       speakCoach(drawMsg, true);
-      recordSparringMatch('draw', nextMoves, playerColor);
+      recordSparringMatch('draw', nextMoves, playerColor, startFen, 'draw', normalizedPlayedUci);
       return;
     }
 

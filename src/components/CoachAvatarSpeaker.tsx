@@ -201,6 +201,41 @@ const LuffyCoachPortrait: React.FC<{
   );
 };
 
+const DoraemonCoachPortrait: React.FC<{
+  mood: NonNullable<CoachAvatarSpeakerProps['mood']>;
+  isSpeaking?: boolean;
+  accessCode: string | null;
+}> = ({ mood, isSpeaking = false, accessCode }) => {
+  const bgGradient =
+    mood === 'warning'
+      ? 'from-[#3D2542] via-[#221D32] to-[#131520]'
+      : mood === 'celebrate'
+        ? 'from-[#114B78] via-[#122F4D] to-[#101925]'
+        : mood === 'thinking'
+          ? 'from-[#133A5E] via-[#14283E] to-[#101722]'
+          : 'from-[#11446E] via-[#132C47] to-[#101823]';
+
+  return (
+    <div
+      className={`relative h-full w-full bg-gradient-to-b ${bgGradient} flex items-end justify-center overflow-hidden`}
+    >
+      {mood === 'celebrate' && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute right-1.5 top-1 h-1.5 w-1.5 rounded-full bg-[#38BDF8] shadow-[0_0_6px_#38BDF8]"
+        />
+      )}
+      <img
+        src={getProtectedCoachAssetUrl('doraemon-avatar.png', accessCode)}
+        alt="Mèo Ú Doraemon Coach"
+        className={`h-[96%] w-[96%] object-contain object-bottom select-none drop-shadow-[0_3px_6px_rgba(0,0,0,0.62)] transition-transform duration-200 ${
+          isSpeaking ? 'scale-[1.05]' : 'scale-100'
+        }`}
+      />
+    </div>
+  );
+};
+
 const FemaleCoachPortrait: React.FC<{ mood: NonNullable<CoachAvatarSpeakerProps['mood']> }> = ({
   mood,
 }) => {
@@ -373,6 +408,7 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
     isAatroxUnlocked,
     isRemUnlocked,
     isLuffyUnlocked,
+    isDoraemonUnlocked,
     setVoiceVolume,
     toggleVoiceMute,
     setVoiceGender,
@@ -464,7 +500,8 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
       nextGender === 'dopamine' ||
       nextGender === 'aatrox' ||
       nextGender === 'rem' ||
-      nextGender === 'luffy';
+      nextGender === 'luffy' ||
+      nextGender === 'doraemon';
     const recommendedRate =
       isCustom && voiceRate > 1.05
         ? 1.0
@@ -530,7 +567,13 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
         }`}
       >
         <div className="h-full w-full overflow-hidden rounded-[10px]">
-          {voiceGender === 'luffy' ? (
+          {voiceGender === 'doraemon' ? (
+            <DoraemonCoachPortrait
+              mood={mood}
+              isSpeaking={showSpeakingPulse}
+              accessCode={voiceGrants.doraemon}
+            />
+          ) : voiceGender === 'luffy' ? (
             <LuffyCoachPortrait
               mood={mood}
               isSpeaking={showSpeakingPulse}
@@ -589,9 +632,11 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
               effectivelyMuted
                 ? 'Đang tắt tiếng (bấm để bật, rê chuột để chỉnh âm lượng & giọng)'
                 : `Âm lượng ${effectivePct}% • Giọng ${
-                    voiceGender === 'luffy'
-                      ? 'Thuyền Trưởng Luffy'
-                      : voiceGender === 'rem'
+                    voiceGender === 'doraemon'
+                      ? 'Mèo Ú Doraemon'
+                      : voiceGender === 'luffy'
+                        ? 'Thuyền Trưởng Luffy'
+                        : voiceGender === 'rem'
                         ? 'Hầu Gái Rem'
                       : voiceGender === 'aatrox'
                         ? 'Quỷ Kiếm Aatrox'
@@ -682,6 +727,23 @@ export const CoachAvatarSpeaker: React.FC<CoachAvatarSpeakerProps> = ({
 
         {/* 3. Segmented Voice Toggle (Custom voices only shown after Internal Code unlock!) */}
         <div className="flex items-center rounded-lg bg-[#2C2A27] p-0.5 text-[10.5px] font-extrabold">
+          {isDoraemonUnlocked && (
+            <button
+              type="button"
+              data-testid="voice-gender-doraemon"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleSelectGender('doraemon');
+              }}
+              className={`rounded-md px-1.5 py-0.5 transition ${
+                voiceGender === 'doraemon'
+                  ? 'bg-[#0284C7] text-white shadow-sm'
+                  : 'text-[#B5B3AE] hover:text-white'
+              }`}
+            >
+              Doraemon
+            </button>
+          )}
           {isLuffyUnlocked && (
             <button
               type="button"

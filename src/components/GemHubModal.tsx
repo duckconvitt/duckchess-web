@@ -333,8 +333,21 @@ export const GemHubModal: React.FC<{
     window.setTimeout(() => setCopiedField((cur) => (cur === key ? null : cur)), 1800);
   };
 
+  const requireAccountSecurityFirst = () => {
+    setTab('donate');
+    setFeedback({
+      ok: false,
+      textVi:
+        'Vui lòng đặt nhanh Tên đăng nhập & Mật khẩu bên dưới để bảo vệ tài khoản trước khi điểm danh nhận Gem và mở Rương Giọng Đọc.',
+    });
+  };
+
   const handleDailyCheckinClick = async () => {
     if (busyAction || checkedInToday) return;
+    if (!isAccountSecured) {
+      requireAccountSecurityFirst();
+      return;
+    }
     setBusyAction('checkin');
     setFeedback(null);
     try {
@@ -355,6 +368,10 @@ export const GemHubModal: React.FC<{
 
   const handleClaimMilestoneClick = async (key: 'campaign_full' | 'luffy_win') => {
     if (busyAction) return;
+    if (!isAccountSecured) {
+      requireAccountSecurityFirst();
+      return;
+    }
     setBusyAction(key);
     setFeedback(null);
     try {
@@ -532,13 +549,19 @@ export const GemHubModal: React.FC<{
           {tab === 'chest' ? (
             <VoiceChestRoulette
               balance={balance}
+              isAccountSecured={isAccountSecured}
               ownedVoices={ownedVoices}
               chestHistory={status?.chestHistory ?? []}
               activeVoiceGender={activeVoiceGender}
               voiceVolume={voiceVolume}
               onOpenVoiceChest={onOpenVoiceChest}
               onCommitUnlock={onCommitChestUnlock}
+              onRequireAccountSecurity={requireAccountSecurityFirst}
               onRequestMoreGems={() => {
+                if (!isAccountSecured) {
+                  requireAccountSecurityFirst();
+                  return;
+                }
                 setFeedback(null);
                 setTab(!checkedInToday ? 'rewards' : 'donate');
               }}
@@ -789,11 +812,11 @@ export const GemHubModal: React.FC<{
                 </div>
                 <div>
                   <h3 className="text-sm font-black text-white">
-                    Đặt Mật Khẩu Bảo Vệ Ví Gem Trước Khi Donate
+                    Đặt Mật Khẩu Bảo Vệ Ví Gem & Rương Giọng Đọc
                   </h3>
                   <p className="mt-0.5 text-[11.5px] leading-relaxed text-[#CFC8DC]">
                     Bạn đang dùng tài khoản khách tạm thời. Hãy đặt nhanh <b>Tên đăng nhập</b> và{' '}
-                    <b>Mật khẩu</b> để số Gem sau khi ủng hộ đi theo tài khoản vĩnh viễn trên mọi điện thoại & máy tính.
+                    <b>Mật khẩu</b> để mở khóa Điểm danh nhận Gem, Rương Giọng Đọc và lưu số Gem vĩnh viễn trên mọi điện thoại & máy tính.
                   </p>
                 </div>
               </div>

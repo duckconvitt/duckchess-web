@@ -72,6 +72,7 @@ export function App() {
     isAatroxUnlocked,
     isRemUnlocked,
     isLuffyUnlocked,
+    isDoraemonUnlocked,
     reviewRewardToast,
     dismissReviewRewardToast,
     logout,
@@ -313,6 +314,11 @@ export function App() {
                 {isLuffyUnlocked && voiceGender === 'luffy' && (
                   <div className="truncate text-[10px] font-semibold text-[#F59E0B]">
                     Thuyền Trưởng Luffy
+                  </div>
+                )}
+                {isDoraemonUnlocked && voiceGender === 'doraemon' && (
+                  <div className="truncate text-[10px] font-semibold text-[#38BDF8]">
+                    Mèo Ú Doraemon
                   </div>
                 )}
               </div>
@@ -713,6 +719,7 @@ export function App() {
           aatrox: isAatroxUnlocked,
           rem: isRemUnlocked,
           luffy: isLuffyUnlocked,
+          doraemon: isDoraemonUnlocked,
         }}
         activeVoiceGender={voiceGender}
         voiceVolume={voiceVolume}

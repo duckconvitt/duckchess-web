@@ -2,10 +2,34 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error Node SQLite DB module used in Vitest integration tests
 import { createDuckChessDatabase } from '../../../backend/duckchessDb.mjs';
 // @ts-expect-error Shared ESM SePay helper
-import { buildSepayTransferMemo, computeDonateGemsFromVnd, computeVoiceChestOdds, extractPublicCodeFromSepayPayload, pickRandomVoiceFromChest, verifySepayWebhookAuthHeader, VOICE_CHEST_COST_GEMS } from '../../../cloudflare/sepayHelper.mjs';
+import { buildSepayTransferMemo, computeDonateGemsFromVnd, computeVoiceChestOdds, extractPublicCodeFromSepayPayload, pickRandomVoiceFromChest, verifySepayWebhookAuthHeader, VOICE_CHEST_COST_GEMS, VOICE_CHEST_POOL } from '../../../cloudflare/sepayHelper.mjs';
+import { maskRedeemedGiftCode } from '../../../cloudflare/mahiruPack.mjs';
 import { extractPublicCodeCandidateFromTransfer } from '../../../cloudflare/extBillingService.mjs';
 
-const SCHOLARS_MATE_PGN = '1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0';
+const TIER3_AUTHORITATIVE_WIN_WHITE_UCIS = [
+  'b1c3',
+  'g1f3',
+  'd2d4',
+  'e2e4',
+  'f3e5',
+  'c3e4',
+  'e5f7',
+  'e4c5',
+  'c5b7',
+  'b7d8',
+  'c1e3',
+  'd4e5',
+  'f2e3',
+  'a1d1',
+  'f1c4',
+];
+
+const TEST_NODE_SEPAY_ENV = {
+  SEPAY_ACCOUNT_NUMBER: 'VQRQAOUQW2551',
+  SEPAY_BANK_CODE: 'MBBank',
+  SEPAY_ACCOUNT_HOLDER: 'HOANG ANH DUC',
+  VOICE_GRANT_HMAC_SECRET: 'node_test_voice_grant_hmac_secret_2026_32bytes_ok',
+};
 
 describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webhook', () => {
   it('validates SePay transfer memo, publicCode extraction, proportional VND->Gem math, and constant-time API key auth', () => {
@@ -53,25 +77,12 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
       const day1Ms = Date.parse('2026-12-30T03:00:00.000Z'); // 2026-12-30 10:00 UTC+7
       const day2Ms = day1Ms + 24 * 3600 * 1000;
 
-      // 2. Daily check-in Day 1 -> +1 Gem; duplicate same-day check-in -> +0 Gems
-      const c1 = db.claimDailyGemCheckin(guestUser.id, {}, day1Ms);
-      expect(c1.newlyClaimed).toBe(true);
-      expect(c1.addedGems).toBe(1);
-      expect(c1.status.balance).toBe(1);
-      expect(c1.status.checkedInToday).toBe(true);
+      // HIGH-01: Unsecured Guest accounts MUST be blocked (403) from farming Gems or opening Voice Chests!
+      expect(() => db.claimDailyGemCheckin(guestUser.id, TEST_NODE_SEPAY_ENV, day1Ms)).toThrow(
+        /mật khẩu|Google/i,
+      );
 
-      const c1Dup = db.claimDailyGemCheckin(guestUser.id, {}, day1Ms + 3600_000);
-      expect(c1Dup.newlyClaimed).toBe(false);
-      expect(c1Dup.addedGems).toBe(0);
-      expect(c1Dup.status.balance).toBe(1);
-
-      // Consecutive Day 2 check-in -> +1 Gem, streak = 2, balance = 2
-      const c2 = db.claimDailyGemCheckin(guestUser.id, {}, day2Ms);
-      expect(c2.newlyClaimed).toBe(true);
-      expect(c2.status.checkinStreak).toBe(2);
-      expect(c2.status.balance).toBe(2);
-
-      // 3. Upgrade Guest account to Password-protected account before Donate
+      // 2. Upgrade Guest account to Password-protected account first
       const upgraded = db.upgradeGuestToPasswordAccount(guestUser.id, {
         username: 'kythugemvip',
         newPassword: 'SecurePassword123!',
@@ -81,14 +92,50 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
       expect(upgraded.user.username).toBe('kythugemvip');
       expect(upgraded.user.publicCode).toBe(guestUser.publicCode);
 
-      // 4. First Boss Luffy Checkmate Victory -> awards Voice Luffy + 5 Gems (balance: 2 -> 7)
+      // 3. Daily check-in Day 1 -> +1 Gem; duplicate same-day check-in -> +0 Gems
+      const c1 = db.claimDailyGemCheckin(guestUser.id, TEST_NODE_SEPAY_ENV, day1Ms);
+      expect(c1.newlyClaimed).toBe(true);
+      expect(c1.addedGems).toBe(1);
+      expect(c1.status.balance).toBe(1);
+      expect(c1.status.checkedInToday).toBe(true);
+
+      const c1Dup = db.claimDailyGemCheckin(guestUser.id, TEST_NODE_SEPAY_ENV, day1Ms + 3600_000);
+      expect(c1Dup.newlyClaimed).toBe(false);
+      expect(c1Dup.addedGems).toBe(0);
+      expect(c1Dup.status.balance).toBe(1);
+
+      // Consecutive Day 2 check-in -> +1 Gem, streak = 2, balance = 2
+      const c2 = db.claimDailyGemCheckin(guestUser.id, TEST_NODE_SEPAY_ENV, day2Ms);
+      expect(c2.newlyClaimed).toBe(true);
+      expect(c2.status.checkinStreak).toBe(2);
+      expect(c2.status.balance).toBe(2);
+
+      // 4. First Boss Luffy Authoritative Checkmate Victory -> awards Voice Luffy + 5 Gems (balance: 2 -> 7)
+      db.db
+        .prepare(
+          "INSERT INTO boss_raid_progress (user_id, boss_id, valid_fail_count, total_attempts, updated_at) VALUES (?, 'luffy', 4, 4, ?)",
+        )
+        .run(guestUser.id, new Date(day2Ms - 3600_000).toISOString());
+
+      const playAuthoritativeWin = (attemptId: string, startMs: number) => {
+        for (let i = 0; i < TIER3_AUTHORITATIVE_WIN_WHITE_UCIS.length; i += 1) {
+          db.playLuffyBossMove(
+            guestUser.id,
+            { attemptId, moveUci: TIER3_AUTHORITATIVE_WIN_WHITE_UCIS[i] },
+            startMs + (i + 1) * 1_000,
+            () => 0.34,
+          );
+        }
+      };
+
       const raid1 = db.startLuffyBossChallenge(guestUser.id, day2Ms);
+      playAuthoritativeWin(raid1.attemptId, day2Ms);
       const win1 = db.completeLuffyBossChallenge(
         guestUser.id,
         {
           attemptId: raid1.attemptId,
           outcome: 'win',
-          pgn: SCHOLARS_MATE_PGN,
+          pgn: '',
           playerColor: 'w',
         },
         day2Ms + 60_000,
@@ -96,14 +143,15 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
       expect(win1.gemsAwarded).toBe(5);
       expect(win1.gemBalance).toBe(7);
 
-      // Winning Boss Luffy a 2nd time after 11m cooldown -> 0 extra Gems (one-time milestone!)
+      // Winning Boss Luffy a 2nd time after 12m cooldown -> 0 extra Gems (one-time milestone!)
       const raid2 = db.startLuffyBossChallenge(guestUser.id, day2Ms + 12 * 60_000);
+      playAuthoritativeWin(raid2.attemptId, day2Ms + 12 * 60_000);
       const win2 = db.completeLuffyBossChallenge(
         guestUser.id,
         {
           attemptId: raid2.attemptId,
           outcome: 'win',
-          pgn: SCHOLARS_MATE_PGN,
+          pgn: '',
           playerColor: 'w',
         },
         day2Ms + 13 * 60_000,
@@ -112,9 +160,9 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
       expect(win2.gemBalance).toBe(7);
 
       // 5. Full Campaign (64 tiles) -> rejects incomplete, awards +5 Gems once all 56 lessons + 8 bosses complete
-      expect(() => db.claimGemMilestone(guestUser.id, 'campaign_full', {}, day2Ms)).toThrow(
-        /64 ải/i,
-      );
+      expect(() =>
+        db.claimGemMilestone(guestUser.id, 'campaign_full', TEST_NODE_SEPAY_ENV, day2Ms),
+      ).toThrow(/64 ải/i);
       for (let s = 0; s <= 7; s += 1) {
         for (let l = 1; l <= 7; l += 1) {
           db.applyProgressAction(guestUser.id, {
@@ -127,7 +175,7 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
           stageId: `stage-${s}`,
         });
       }
-      const afterCampaign = db.getGemWalletStatus(guestUser.id, {}, day2Ms);
+      const afterCampaign = db.getGemWalletStatus(guestUser.id, TEST_NODE_SEPAY_ENV, day2Ms);
       expect(afterCampaign.milestones.campaignFull.claimed).toBe(true);
       expect(afterCampaign.balance).toBe(12); // 7 + 5 = 12 Gems
 
@@ -137,10 +185,12 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
         {
           id: 90001,
           gateway: 'MBBank',
+          accountNumber: 'VQRQAOUQW2551',
           transferType: 'in',
           transferAmount: 5000,
           content: buildSepayTransferMemo(guestUser.publicCode),
         },
+        TEST_NODE_SEPAY_ENV,
         day2Ms,
       );
       expect(lowTx.status).toBe('below_minimum');
@@ -151,10 +201,12 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
         {
           id: 90002,
           gateway: 'MBBank',
+          accountNumber: 'VQRQAOUQW2551',
           transferType: 'in',
           transferAmount: 10000,
           content: `MBVCB.12345.${buildSepayTransferMemo(guestUser.publicCode)}`,
         },
+        TEST_NODE_SEPAY_ENV,
         day2Ms,
       );
       expect(ok10k.status).toBe('credited');
@@ -166,61 +218,94 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
         {
           id: 90002,
           gateway: 'MBBank',
+          accountNumber: 'VQRQAOUQW2551',
           transferType: 'in',
           transferAmount: 10000,
           content: buildSepayTransferMemo(guestUser.publicCode),
         },
+        TEST_NODE_SEPAY_ENV,
         day2Ms,
       );
       expect(replay.duplicate).toBe(true);
-      expect(db.getGemWalletStatus(guestUser.id, {}, day2Ms).balance).toBe(22);
+      expect(db.getGemWalletStatus(guestUser.id, TEST_NODE_SEPAY_ENV, day2Ms).balance).toBe(22);
 
       // 6d. Proportional 50,000 VND transfer (even when concatenated in description) -> +50 Gems (balance: 22 -> 72)
       const ok50k = db.processSepayWebhook(
         {
           id: 90003,
           gateway: 'Vietcombank',
+          subAccount: 'VQRQAOUQW2551',
           transferType: 'in',
           transferAmount: 50000,
           content: '',
           description: `NAPAS247${buildSepayTransferMemo(guestUser.publicCode)}`,
         },
+        TEST_NODE_SEPAY_ENV,
         day2Ms,
       );
       expect(ok50k.gemsAwarded).toBe(50);
       expect(ok50k.balance).toBe(72);
 
-      // 7. 10-Gem Random Voice Chest (Fixed base odds + Duplicate Voice -> 1-Time Redeemable Gift Code + Chest History!)
-      // At this point `luffy` is already owned (from Boss win1 above), and ALL 5 voices keep their fixed base drop rates!
+      // 7. 10-Gem Random Voice Chest: Doraemon IN, Mahiru OUT (`['doraemon', 'dopamine', 'rem', 'aatrox', 'luffy']`)!
+      expect(VOICE_CHEST_POOL.map((p: { voiceId: string }) => p.voiceId)).toEqual([
+        'doraemon',
+        'dopamine',
+        'rem',
+        'aatrox',
+        'luffy',
+      ]);
       const oddsBefore = computeVoiceChestOdds(['luffy']);
       const luffyOdds = oddsBefore.find((o: { voiceId: string }) => o.voiceId === 'luffy');
       expect(luffyOdds?.owned).toBe(true);
       expect(luffyOdds?.dropChancePct).toBe(12);
-      expect(pickRandomVoiceFromChest(['mahiru', 'dopamine', 'rem', 'aatrox', 'luffy'], () => 0.95)?.voiceId).toBe(
-        'luffy',
-      );
+      expect(
+        pickRandomVoiceFromChest(['doraemon', 'dopamine', 'rem', 'aatrox', 'luffy'], () => 0.95)
+          ?.voiceId,
+      ).toBe('luffy');
 
-      // 7a. Spin 1: Roll unowned `mahiru` (`0.05` -> first bucket 0..24%) -> unlocks directly!
-      const spin1 = db.openVoiceChest(guestUser.id, {}, day2Ms + 1000, () => 0.05);
+      // 7a. Spin 1: Roll unowned `doraemon` (`0.05` -> first bucket 0..24%) -> unlocks directly!
+      const spin1 = db.openVoiceChest(
+        guestUser.id,
+        TEST_NODE_SEPAY_ENV,
+        day2Ms + 1000,
+        () => 0.05,
+      );
       expect(spin1.spentGems).toBe(VOICE_CHEST_COST_GEMS);
-      expect(spin1.wonVoiceId).toBe('mahiru');
+      expect(spin1.wonVoiceId).toBe('doraemon');
       expect(spin1.outcomeType).toBe('unlocked');
       expect(spin1.giftCode).toBeNull();
 
-      // 7b. Spin 2: Roll `mahiru` AGAIN (`0.05`) -> duplicate! Mints a 1-time `duckchess-mahiru-...` gift code!
-      const spin2 = db.openVoiceChest(guestUser.id, {}, day2Ms + 2000, () => 0.05);
-      expect(spin2.wonVoiceId).toBe('mahiru');
+      // 7b. Spin 2: Verified donor rolls `doraemon` AGAIN (`0.05`) -> duplicate! Mints encrypted 1-time `duckchess-doraemon-...` gift code!
+      const spin2 = db.openVoiceChest(
+        guestUser.id,
+        TEST_NODE_SEPAY_ENV,
+        day2Ms + 2000,
+        () => 0.05,
+      );
+      expect(spin2.wonVoiceId).toBe('doraemon');
       expect(spin2.outcomeType).toBe('duplicate_code');
-      expect(spin2.giftCode).toMatch(/^duckchess-mahiru-[a-z0-9]{16}$/);
+      expect(spin2.giftCode).toMatch(/^duckchess-doraemon-[a-z0-9]{16}$/);
 
-      // 7c. Spin 3: Roll already-owned `luffy` (`0.95`) -> duplicate! Mints a 1-time `duckchess-luffy-...` gift code!
-      const spin3 = db.openVoiceChest(guestUser.id, {}, day2Ms + 3000, () => 0.95);
+      // MEDIUM-03: Verify gift_code is stored encrypted at rest (`enc:v1:...`) in SQLite!
+      const rawStoredRow = db.db
+        .prepare('SELECT gift_code FROM voice_chest_history WHERE id = ?')
+        .get(spin2.chestHistoryId) as { gift_code: string };
+      expect(rawStoredRow.gift_code).toMatch(/^enc:v1:[0-9a-f]{24}:[0-9a-f]+$/);
+      expect(rawStoredRow.gift_code).not.toContain(spin2.giftCode!);
+
+      // 7c. Spin 3: Verified donor rolls already-owned `luffy` (`0.95`) -> duplicate! Mints 1-time `duckchess-luffy-...` gift code!
+      const spin3 = db.openVoiceChest(
+        guestUser.id,
+        TEST_NODE_SEPAY_ENV,
+        day2Ms + 3000,
+        () => 0.95,
+      );
       expect(spin3.wonVoiceId).toBe('luffy');
       expect(spin3.outcomeType).toBe('duplicate_code');
       expect(spin3.giftCode).toMatch(/^duckchess-luffy-[a-z0-9]{16}$/);
 
-      // Balance: 72 - 3*10 = 42 Gems, and Chest History has all 3 spins newest-first!
-      const stAfterSpins = db.getGemWalletStatus(guestUser.id, {}, day2Ms + 4000);
+      // Balance: 72 - 3*10 = 42 Gems, and Chest History has unredeemed codes sorted first!
+      const stAfterSpins = db.getGemWalletStatus(guestUser.id, TEST_NODE_SEPAY_ENV, day2Ms + 4000);
       expect(stAfterSpins.balance).toBe(42);
       expect(stAfterSpins.chestHistory).toHaveLength(3);
       expect(stAfterSpins.chestHistory[0].outcomeType).toBe('duplicate_code');
@@ -277,6 +362,7 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
     const env = {
       DB: mockD1,
       SEPAY_WEBHOOK_API_KEY: webhookSecret,
+      SEPAY_ACCOUNT_NUMBER: 'VQRQAOUQW2551',
       VOICE_GRANT_HMAC_SECRET: 'cf_test_voice_grant_hmac_secret_2026_32bytes',
     };
     const ctx = { waitUntil: () => {} };
@@ -332,6 +418,7 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
           body: JSON.stringify({
             id: 777001,
             gateway: 'MBBank',
+            accountNumber: 'VQRQAOUQW2551',
             transferType: 'in',
             transferAmount: 80000,
             content: buildSepayTransferMemo(regJson.user.publicCode),
@@ -422,7 +509,7 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
       expect(redeemBody.voiceId).toBe(giftToShare.voiceId);
       expect(redeemBody.status).toBe('redeemed');
 
-      // 6. User A checks GET /api/db/gems/status -> `giftToShare.code` is now marked `codeRedeemed: true`!
+      // 6. User A checks GET /api/db/gems/status -> `giftToShare.code` is now marked `codeRedeemed: true` and masked!
       const statusRes = await cfWorker.fetch(
         new Request('https://duckchess.chesstutor.workers.dev/api/db/gems/status', {
           headers: {
@@ -437,8 +524,9 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
       const statusJson = (await statusRes.json()) as {
         status: { chestHistory: Array<{ giftCode: string | null; codeRedeemed: boolean }> };
       };
+      const expectedMasked = maskRedeemedGiftCode(giftToShare.code);
       const matchedHist = statusJson.status.chestHistory.find(
-        (h) => h.giftCode === giftToShare.code,
+        (h) => h.giftCode === expectedMasked,
       );
       expect(matchedHist?.codeRedeemed).toBe(true);
 

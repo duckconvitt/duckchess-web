@@ -88,6 +88,7 @@ export const SettingsView: React.FC = () => {
     isAatroxUnlocked,
     isRemUnlocked,
     isLuffyUnlocked,
+    isDoraemonUnlocked,
     unlockInternalVoice,
     refreshVoiceStatus,
   } = useApp();
@@ -126,7 +127,8 @@ export const SettingsView: React.FC = () => {
     voiceGender === 'dopamine' ||
     voiceGender === 'aatrox' ||
     voiceGender === 'rem' ||
-    voiceGender === 'luffy';
+    voiceGender === 'luffy' ||
+    voiceGender === 'doraemon';
 
   const handleChooseVoice = (
     nextVoice: VoiceGender,
@@ -139,7 +141,8 @@ export const SettingsView: React.FC = () => {
       nextVoice === 'dopamine' ||
       nextVoice === 'aatrox' ||
       nextVoice === 'rem' ||
-      nextVoice === 'luffy';
+      nextVoice === 'luffy' ||
+      nextVoice === 'doraemon';
     const nextRate =
       nextIsCustom && voiceRate > 1.05
         ? 1.0
@@ -208,15 +211,17 @@ export const SettingsView: React.FC = () => {
       if (res.ok) {
         setInviteCodeInput('');
         const targetVoice: VoiceGender =
-          res.voiceId === 'luffy'
-            ? 'luffy'
-            : res.voiceId === 'rem'
-              ? 'rem'
-              : res.voiceId === 'aatrox'
-                ? 'aatrox'
-                : res.voiceId === 'dopamine'
-                  ? 'dopamine'
-                  : 'mahiru';
+          res.voiceId === 'doraemon'
+            ? 'doraemon'
+            : res.voiceId === 'luffy'
+              ? 'luffy'
+              : res.voiceId === 'rem'
+                ? 'rem'
+                : res.voiceId === 'aatrox'
+                  ? 'aatrox'
+                  : res.voiceId === 'dopamine'
+                    ? 'dopamine'
+                    : 'mahiru';
         const vol = voiceVolume > 0.02 ? voiceVolume : 0.85;
         if (voiceMuted) toggleVoiceMute();
         speakVietnamese(
@@ -245,7 +250,8 @@ export const SettingsView: React.FC = () => {
       nextGender === 'dopamine' ||
       nextGender === 'aatrox' ||
       nextGender === 'rem' ||
-      nextGender === 'luffy';
+      nextGender === 'luffy' ||
+      nextGender === 'doraemon';
     const nextRate =
       nextIsCustom && voiceRate > 1.05
         ? 1.0
@@ -262,22 +268,25 @@ export const SettingsView: React.FC = () => {
     Number(isDopamineUnlocked) +
     Number(isAatroxUnlocked) +
     Number(isRemUnlocked) +
-    Number(isLuffyUnlocked);
+    Number(isLuffyUnlocked) +
+    Number(isDoraemonUnlocked);
   const anyInternalUnlocked = unlockedInternalCount > 0;
   const currentVoiceLabel =
-    isLuffyUnlocked && voiceGender === 'luffy'
-      ? 'Thuyền Trưởng Luffy'
-      : isRemUnlocked && voiceGender === 'rem'
-        ? 'Hầu Gái Rem'
-        : isAatroxUnlocked && voiceGender === 'aatrox'
-        ? 'Quỷ Kiếm Aatrox'
-        : isDopamineUnlocked && voiceGender === 'dopamine'
-          ? 'Full Thanh Đôpamine'
-          : isMahiruUnlocked && voiceGender === 'mahiru'
-            ? 'Trợ lý Mahiru'
-            : voiceGender === 'male'
-              ? 'Thầy Nam Minh'
-              : 'Cô Hoài My';
+    isDoraemonUnlocked && voiceGender === 'doraemon'
+      ? 'Mèo Ú Doraemon'
+      : isLuffyUnlocked && voiceGender === 'luffy'
+        ? 'Thuyền Trưởng Luffy'
+        : isRemUnlocked && voiceGender === 'rem'
+          ? 'Hầu Gái Rem'
+          : isAatroxUnlocked && voiceGender === 'aatrox'
+            ? 'Quỷ Kiếm Aatrox'
+            : isDopamineUnlocked && voiceGender === 'dopamine'
+              ? 'Full Thanh Đôpamine'
+              : isMahiruUnlocked && voiceGender === 'mahiru'
+                ? 'Trợ lý Mahiru'
+                : voiceGender === 'male'
+                  ? 'Thầy Nam Minh'
+                  : 'Cô Hoài My';
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-5 py-2 pb-10">
@@ -326,6 +335,104 @@ export const SettingsView: React.FC = () => {
               unlockedInternalCount >= 2 ? 'lg:grid-cols-2' : 'lg:grid-cols-1'
             }`}
           >
+            {isDoraemonUnlocked && (
+              <div
+                data-testid="settings-voice-card-doraemon"
+                onClick={() =>
+                  handleChooseVoice(
+                    'doraemon',
+                    'Chào mừng bạn đến với học viện cờ vua DuckChess, hôm nay chúng ta sẽ cùng rèn luyện tư duy chiến thuật nhé.',
+                    'celebrate',
+                  )
+                }
+                className={`group relative cursor-pointer overflow-hidden rounded-2xl border-2 p-4 sm:p-5 transition-all ${
+                  voiceGender === 'doraemon'
+                    ? 'border-[#38BDF8] bg-gradient-to-br from-[#122D45] via-[#152233] to-[#131820] shadow-[0_0_28px_rgba(56,189,248,0.24)]'
+                    : 'border-[#36332F] bg-[#1E1C1A] hover:border-[#2C5F8A] hover:bg-[#1C232D]'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-5">
+                  <div className="relative flex h-44 w-36 shrink-0 items-end justify-center rounded-2xl bg-gradient-to-b from-[#164A75]/70 to-[#121821]/90 p-2 ring-1 ring-white/10">
+                    <img
+                      src={getProtectedCoachAssetUrl('doraemon.png', voiceGrants.doraemon)}
+                      alt="Mèo Ú Doraemon Voice"
+                      className={`h-full w-full object-contain select-none drop-shadow-[0_8px_16px_rgba(0,0,0,0.72)] transition-transform duration-300 ${
+                        voiceGender === 'doraemon' && isSpeaking
+                          ? 'scale-105'
+                          : 'group-hover:scale-[1.03]'
+                      }`}
+                    />
+                    {voiceGender === 'doraemon' && isSpeaking && (
+                      <div className="absolute bottom-2 right-2 flex h-5 items-end gap-[2px] rounded-md border border-[#38BDF8]/75 bg-[#131820]/90 px-1.5 py-1 shadow">
+                        <span className="h-2 w-[2.5px] animate-bounce rounded-full bg-[#38BDF8] [animation-duration:500ms]" />
+                        <span className="h-3 w-[2.5px] animate-bounce rounded-full bg-[#BAE6FD] [animation-delay:110ms] [animation-duration:440ms]" />
+                        <span className="h-2.5 w-[2.5px] animate-bounce rounded-full bg-[#38BDF8] [animation-delay:210ms] [animation-duration:560ms]" />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex-1 space-y-2.5 text-center sm:text-left">
+                    <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#38BDF8]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#BAE6FD] ring-1 ring-[#38BDF8]/40">
+                        <GameIcon name="sparkles" className="h-3 w-3" />
+                        Bảo bối Rương Báu • 24/7
+                      </span>
+                      {voiceGender === 'doraemon' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#81B64C]/20 px-2.5 py-0.5 text-[11px] font-extrabold text-[#A7DC74]">
+                          <CheckCircle2 className="h-3 w-3" />
+                          Đang chọn
+                        </span>
+                      )}
+                    </div>
+
+                    <h3 className="text-lg font-black text-white">Mèo Ú Doraemon</h3>
+                    <p className="text-xs leading-relaxed text-[#B9B6B0]">
+                      Giọng Mèo Ú thế kỷ 22 lanh lảnh, thân thuộc và vui nhộn kèm túi bảo bối chiến
+                      thuật đồng hành 24/7 trên cả điện thoại và máy tính.
+                    </p>
+
+                    <div className="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleChooseVoice(
+                            'doraemon',
+                            'Nước đi thiên tài! Bạn táo bạo thí Xe ở f2 để mở toang thế tấn công quyết định vào Vua đối phương.',
+                            'celebrate',
+                          );
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+                          voiceGender === 'doraemon'
+                            ? 'bg-[#0284C7] text-white shadow hover:bg-[#38BDF8] hover:text-[#0E1924]'
+                            : 'bg-[#312E2A] text-white hover:bg-[#3E3A35]'
+                        }`}
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        {voiceGender === 'doraemon' ? 'Nghe thử Doraemon' : 'Chọn & Nghe thử'}
+                      </button>
+
+                      {voiceGender === 'doraemon' && (
+                        <button
+                          type="button"
+                          data-testid="settings-default-voice-from-doraemon-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectGender('female');
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#3D3A35] bg-[#1C1A17] px-3 py-2 text-xs font-bold text-[#CFCBC4] transition hover:border-[#81B64C]/60 hover:text-white"
+                          title="Chuyển về giọng mặc định Cô Hoài My (gói giọng đã mở khóa vẫn được giữ nguyên)"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5 text-[#9FD367]" />
+                          Dùng giọng mặc định
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {isLuffyUnlocked && (
               <div
                 data-testid="settings-voice-card-luffy"
@@ -912,7 +1019,8 @@ export const SettingsView: React.FC = () => {
           !isDopamineUnlocked ||
           !isAatroxUnlocked ||
           !isRemUnlocked ||
-          !isLuffyUnlocked) && (
+          !isLuffyUnlocked ||
+          !isDoraemonUnlocked) && (
           <form
             onSubmit={handleSubmitInviteCode}
             className="rounded-xl border border-[#32302C] bg-[#1B1A18] p-3.5"

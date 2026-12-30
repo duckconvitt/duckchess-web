@@ -706,11 +706,46 @@ export async function apiStartLuffyBossChallenge(): Promise<{
   };
 }
 
+export async function apiPlayLuffyBossMove(params: {
+  attemptId: string;
+  moveUci: string;
+}): Promise<{
+  attemptId: string;
+  playerMoveSan: string;
+  bossMoveUci: string | null;
+  bossMoveSan: string | null;
+  fenAfter: string;
+  evalAfterCp: number;
+  isCheckmateByPlayer: boolean;
+  isBossCheckmate: boolean;
+  isDraw: boolean;
+  pliesCount: number;
+}> {
+  const data = await apiFetch<{
+    ok: true;
+    attemptId: string;
+    playerMoveSan: string;
+    bossMoveUci: string | null;
+    bossMoveSan: string | null;
+    fenAfter: string;
+    evalAfterCp: number;
+    isCheckmateByPlayer: boolean;
+    isBossCheckmate: boolean;
+    isDraw: boolean;
+    pliesCount: number;
+  }>('/api/db/boss/luffy/move', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+  return data;
+}
+
 export async function apiCompleteLuffyBossChallenge(params: {
   attemptId: string;
   outcome: 'win' | 'loss' | 'draw' | 'timeout' | 'resign';
   pgn: string;
   playerColor: 'w' | 'b';
+  finalMoveUci?: string;
 }): Promise<{
   outcome: string;
   voiceUnlocked: boolean;

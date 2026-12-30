@@ -25,6 +25,7 @@ import {
   SECURITY_HEADERS,
   toSafePublicErrorMessage,
 } from './securityGuard.mjs';
+import { hasConflictingDualSepayMemos } from './sepayHelper.mjs';
 
 export const FREE_DAILY_GAME_LIMIT = 5;
 export const CONSUME_MIN_PLY = 4;
@@ -269,6 +270,13 @@ export async function ensureExtensionTables(d1) {
          reference_code TEXT,
          gateway TEXT,
          status TEXT NOT NULL,
+         created_at_ms INTEGER NOT NULL
+       )`,
+    ),
+    d1.prepare(
+      `CREATE TABLE IF NOT EXISTS sepay_processed_tx (
+         sepay_tx_id TEXT PRIMARY KEY,
+         channel TEXT NOT NULL,
          created_at_ms INTEGER NOT NULL
        )`,
     ),
@@ -665,12 +673,45 @@ export async function consumeDailyGameForUser(
       };
     }
 
-    // Only enforce the 5-games/day quota (zero artificial opening-preview lockout & zero D1 write overhead on ply < 4)
+    // Deduplicated per-gameHash daily preview cap (including `ply === 0`):
+    // Re-evaluating the same `gameHash` (e.g. changing Elo slider on plies 0..3) adds 0 hits,
+    // while cycling > MAX_DAILY_PREVIEW_HITS distinct games at `ply: 0` is blocked with PREVIEW_LIMIT_REACHED.
+    const prevRow = await d1
+      .prepare(
+        `INSERT INTO ext_daily_previews (user_id, date_vn, preview_hits, last_game_hash, updated_at_ms)
+         VALUES (?, ?, 1, ?, ?)
+         ON CONFLICT(user_id, date_vn) DO UPDATE SET
+           preview_hits = CASE
+             WHEN ext_daily_previews.last_game_hash = excluded.last_game_hash THEN ext_daily_previews.preview_hits
+             ELSE ext_daily_previews.preview_hits + 1
+           END,
+           last_game_hash = excluded.last_game_hash,
+           updated_at_ms = excluded.updated_at_ms
+         RETURNING preview_hits`,
+      )
+      .bind(user.id, dateVn, gameHash, nowMs)
+      .first();
+
+    const previewHits = Number(prevRow?.preview_hits || 1);
+    if (previewHits > MAX_DAILY_PREVIEW_HITS) {
+      return {
+        ok: true,
+        allowed: false,
+        code: 'PREVIEW_LIMIT_REACHED',
+        previewOnly: true,
+        previewHitsToday: previewHits,
+        maxDailyPreviewHits: MAX_DAILY_PREVIEW_HITS,
+        ...preStatus,
+      };
+    }
+
     return {
       ok: true,
       allowed: true,
       code: 'ALLOWED',
       previewOnly: true,
+      previewHitsToday: previewHits,
+      maxDailyPreviewHits: MAX_DAILY_PREVIEW_HITS,
       ...preStatus,
     };
   }
@@ -785,6 +826,7 @@ export async function consumeAuthHandoff(
 }
 
 export function extractPublicCodeCandidateFromTransfer(rawContent) {
+  if (hasConflictingDualSepayMemos(rawContent)) return null;
   const normalized = String(rawContent || '').toUpperCase();
   // Match standalone DUCK123456, DUCK 123456, DUCK-123456, DC-123456, DC123456 (strict leading \b)
   const digitMatch = /\b(?:DUCK|DC)[\s._-]*(\d{5,8})\b/.exec(normalized);
@@ -887,6 +929,29 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
     .slice(0, 320);
   const referenceCode = rawRefCode ? rawRefCode.slice(0, 80) : null;
   const gateway = body.gateway ? String(body.gateway).trim().slice(0, 48) : null;
+
+  if (hasConflictingDualSepayMemos(combinedContent)) {
+    return extJsonResponse(request, {
+      ok: true,
+      success: true,
+      granted: false,
+      reason: 'ambiguous_dual_memo',
+    });
+  }
+
+  const crossLock = await d1
+    .prepare('SELECT channel FROM sepay_processed_tx WHERE sepay_tx_id = ? LIMIT 1')
+    .bind(sepayId)
+    .first();
+  if (crossLock && crossLock.channel !== 'ext_vip') {
+    return extJsonResponse(request, {
+      ok: true,
+      success: true,
+      duplicate: true,
+      granted: false,
+      reason: 'already_credited_other_channel',
+    });
+  }
 
   const existingTx = await d1
     .prepare('SELECT status, user_id, days_granted FROM sepay_transactions WHERE sepay_id = ? LIMIT 1')
@@ -1019,7 +1084,28 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
       nowIso,
     );
 
-  const batchRes = await d1.batch([txStmt, vipStmt]);
+  const lockStmt = d1
+    .prepare(
+      `INSERT INTO sepay_processed_tx (sepay_tx_id, channel, created_at_ms)
+       VALUES (?, 'ext_vip', ?)`,
+    )
+    .bind(sepayId, nowMs);
+
+  let batchRes;
+  try {
+    batchRes = await d1.batch([txStmt, vipStmt, lockStmt]);
+  } catch (batchErr) {
+    if (String(batchErr?.message || batchErr).toUpperCase().includes('UNIQUE')) {
+      return extJsonResponse(request, {
+        ok: true,
+        success: true,
+        duplicate: true,
+        granted: false,
+        reason: 'already_credited_other_channel',
+      });
+    }
+    throw batchErr;
+  }
   const txChanges = Number(batchRes?.[0]?.meta?.changes ?? 0);
   if (txChanges === 0) {
     const latestTx = await d1

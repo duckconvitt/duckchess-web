@@ -4,7 +4,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { handleChessImportHttpRequest } from './backend/chessImport.mjs';
-import { handleDbApiHttpRequest } from './backend/dbHttpHandler.mjs';
+import {
+  handleDbApiHttpRequest,
+  handleNodeSepayWebhookHttpRequest,
+} from './backend/dbHttpHandler.mjs';
 import { getDefaultDatabase } from './backend/duckchessDb.mjs';
 import {
   handleProtectedVoiceHttpRequest,
@@ -127,6 +130,11 @@ export function createProductionServer() {
           uptimeSec: Math.round(process.uptime()),
         }),
       );
+      return;
+    }
+
+    if (req.method === 'POST' && rawUrlPathname.replace(/\/+$/, '') === '/api/sepay/webhook') {
+      void handleNodeSepayWebhookHttpRequest(req, res);
       return;
     }
 

@@ -72,12 +72,14 @@ interface AppContextValue {
     aatrox: string | null;
     rem: string | null;
     luffy: string | null;
+    doraemon: string | null;
   };
   isMahiruUnlocked: boolean;
   isDopamineUnlocked: boolean;
   isAatroxUnlocked: boolean;
   isRemUnlocked: boolean;
   isLuffyUnlocked: boolean;
+  isDoraemonUnlocked: boolean;
   isVoiceStatusPending: boolean;
   setVoiceVolume: (volume: number) => void;
   toggleVoiceMute: () => void;
@@ -87,10 +89,10 @@ interface AppContextValue {
     rawCode: string,
   ) => Promise<{
     ok: boolean;
-    voiceId?: 'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy';
+    voiceId?: SpecialVoiceId;
     messageVi: string;
   }>;
-  lockInternalVoice: (voiceId?: 'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy') => void;
+  lockInternalVoice: (voiceId?: SpecialVoiceId) => void;
   markLuffyVoiceUnlockedFromBoss: (autoEquip?: boolean) => void;
   refreshVoiceStatus: (options?: {
     forceFormSync?: boolean;
@@ -161,10 +163,21 @@ const RATE_MIGRATION_KEY = 'chesstutor_rate_migrated_v23';
 const DEVICE_HIDE_PREFIX = 'duckchess_voice_hidden_';
 const UNLOCKED_VOICES_HINT_PREFIX = 'duckchess_unlocked_voices_hint_';
 
+type UnlockedVoicesFlags = Record<SpecialVoiceId, boolean>;
+
+const EMPTY_UNLOCKED_VOICES: UnlockedVoicesFlags = {
+  mahiru: false,
+  dopamine: false,
+  aatrox: false,
+  rem: false,
+  luffy: false,
+  doraemon: false,
+};
+
 function clearStaleDeviceVoiceHideKeys(userId: string | null): void {
   if (!userId) return;
   try {
-    for (const vid of ['mahiru', 'dopamine', 'aatrox', 'rem', 'luffy'] as const) {
+    for (const vid of ['mahiru', 'dopamine', 'aatrox', 'rem', 'luffy', 'doraemon'] as const) {
       localStorage.removeItem(`${DEVICE_HIDE_PREFIX}${vid}_${userId}`);
     }
   } catch {
@@ -172,46 +185,33 @@ function clearStaleDeviceVoiceHideKeys(userId: string | null): void {
   }
 }
 
-function readUnlockedVoicesHint(userId: string | null): {
-  mahiru: boolean;
-  dopamine: boolean;
-  aatrox: boolean;
-  rem: boolean;
-  luffy: boolean;
-} {
+function readUnlockedVoicesHint(userId: string | null): UnlockedVoicesFlags {
   if (!userId) {
-    return { mahiru: false, dopamine: false, aatrox: false, rem: false, luffy: false };
+    return { ...EMPTY_UNLOCKED_VOICES };
   }
   clearStaleDeviceVoiceHideKeys(userId);
   try {
     const raw = localStorage.getItem(`${UNLOCKED_VOICES_HINT_PREFIX}${userId}`);
     if (!raw) {
-      return { mahiru: false, dopamine: false, aatrox: false, rem: false, luffy: false };
+      return { ...EMPTY_UNLOCKED_VOICES };
     }
-    const parsed = JSON.parse(raw) as Partial<
-      Record<'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy', boolean>
-    >;
+    const parsed = JSON.parse(raw) as Partial<Record<SpecialVoiceId, boolean>>;
     return {
       mahiru: Boolean(parsed.mahiru),
       dopamine: Boolean(parsed.dopamine),
       aatrox: Boolean(parsed.aatrox),
       rem: Boolean(parsed.rem),
       luffy: Boolean(parsed.luffy),
+      doraemon: Boolean(parsed.doraemon),
     };
   } catch {
-    return { mahiru: false, dopamine: false, aatrox: false, rem: false, luffy: false };
+    return { ...EMPTY_UNLOCKED_VOICES };
   }
 }
 
 function writeUnlockedVoicesHint(
   userId: string | null,
-  flags: {
-    mahiru: boolean;
-    dopamine: boolean;
-    aatrox: boolean;
-    rem: boolean;
-    luffy: boolean;
-  },
+  flags: UnlockedVoicesFlags,
 ): void {
   if (!userId) return;
   try {
@@ -228,6 +228,7 @@ function normalizeVoiceGender(v?: string): VoiceGender {
     v === 'aatrox' ||
     v === 'rem' ||
     v === 'luffy' ||
+    v === 'doraemon' ||
     v === 'male' ||
     v === 'female'
   ) {
@@ -269,7 +270,8 @@ function normalizeUserProfile(
     gender === 'dopamine' ||
     gender === 'aatrox' ||
     gender === 'rem' ||
-    gender === 'luffy';
+    gender === 'luffy' ||
+    gender === 'doraemon';
   let rate = raw.voiceRate ?? (isCustomVoice ? 1.0 : DEFAULT_VOICE_RATE);
   if (migrateLegacyRate && !isCustomVoice && Math.abs(rate - 1.2) < 0.01) {
     rate = 1.3;
@@ -352,13 +354,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   });
 
   // Unlocked internal voice UI flags (actual audio & assets remain strictly gated by HttpOnly session + D1 on server)
-  const [unlockedVoices, setUnlockedVoices] = useState<{
-    mahiru: boolean;
-    dopamine: boolean;
-    aatrox: boolean;
-    rem: boolean;
-    luffy: boolean;
-  }>(() => readUnlockedVoicesHint(user?.id ?? null));
+  const [unlockedVoices, setUnlockedVoices] = useState<UnlockedVoicesFlags>(() =>
+    readUnlockedVoicesHint(user?.id ?? null),
+  );
   const [voiceStatusResolvedUserId, setVoiceStatusResolvedUserId] = useState<string | null>(null);
 
   const isMahiruUnlocked = Boolean(user && unlockedVoices.mahiru);
@@ -366,6 +364,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const isAatroxUnlocked = Boolean(user && unlockedVoices.aatrox);
   const isRemUnlocked = Boolean(user && unlockedVoices.rem);
   const isLuffyUnlocked = Boolean(user && unlockedVoices.luffy);
+  const isDoraemonUnlocked = Boolean(user && unlockedVoices.doraemon);
   const unlockedVoicesRef = useRef(unlockedVoices);
   unlockedVoicesRef.current = unlockedVoices;
   const [reviewRewardToast, setReviewRewardToast] = useState<string | null>(null);
@@ -378,8 +377,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       aatrox: isAatroxUnlocked ? 'cookie-bound' : null,
       rem: isRemUnlocked ? 'cookie-bound' : null,
       luffy: isLuffyUnlocked ? 'cookie-bound' : null,
+      doraemon: isDoraemonUnlocked ? 'cookie-bound' : null,
     }),
-    [isAatroxUnlocked, isDopamineUnlocked, isLuffyUnlocked, isMahiruUnlocked, isRemUnlocked],
+    [
+      isAatroxUnlocked,
+      isDopamineUnlocked,
+      isDoraemonUnlocked,
+      isLuffyUnlocked,
+      isMahiruUnlocked,
+      isRemUnlocked,
+    ],
   );
   const internalVoiceCode = voiceGrants.mahiru;
 
@@ -429,13 +436,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     rawVoiceGender === 'dopamine' ||
     rawVoiceGender === 'aatrox' ||
     rawVoiceGender === 'rem' ||
-    rawVoiceGender === 'luffy';
+    rawVoiceGender === 'luffy' ||
+    rawVoiceGender === 'doraemon';
   const hasCachedCustomUnlock =
     (rawVoiceGender === 'mahiru' && isMahiruUnlocked) ||
     (rawVoiceGender === 'dopamine' && isDopamineUnlocked) ||
     (rawVoiceGender === 'aatrox' && isAatroxUnlocked) ||
     (rawVoiceGender === 'rem' && isRemUnlocked) ||
-    (rawVoiceGender === 'luffy' && isLuffyUnlocked);
+    (rawVoiceGender === 'luffy' && isLuffyUnlocked) ||
+    (rawVoiceGender === 'doraemon' && isDoraemonUnlocked);
   // Only pending when a custom voice is selected without a warm cache hint yet while /api/voice/status is in flight
   const isVoiceStatusPending = Boolean(
     user && isCustomRawVoice && !hasCachedCustomUnlock && voiceStatusResolvedUserId !== user.id,
@@ -448,20 +457,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       (rawVoiceGender === 'dopamine' && !isDopamineUnlocked) ||
       (rawVoiceGender === 'aatrox' && !isAatroxUnlocked) ||
       (rawVoiceGender === 'rem' && !isRemUnlocked) ||
-      (rawVoiceGender === 'luffy' && !isLuffyUnlocked));
+      (rawVoiceGender === 'luffy' && !isLuffyUnlocked) ||
+      (rawVoiceGender === 'doraemon' && !isDoraemonUnlocked));
   const voiceGender: VoiceGender = isSelectedCustomLocked ? 'female' : rawVoiceGender;
   const voiceRate = clampRate(
     user
       ? isSelectedCustomLocked
         ? DEFAULT_VOICE_RATE
-        : (user.voiceRate ??
-          (rawVoiceGender === 'mahiru' ||
-          rawVoiceGender === 'dopamine' ||
-          rawVoiceGender === 'aatrox' ||
-          rawVoiceGender === 'rem' ||
-          rawVoiceGender === 'luffy'
-            ? 1.0
-            : DEFAULT_VOICE_RATE))
+        : (user.voiceRate ?? (isCustomRawVoice ? 1.0 : DEFAULT_VOICE_RATE))
       : anonVoice.rate,
   );
 
@@ -532,7 +535,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             localCur.voiceGender === 'dopamine' ||
             localCur.voiceGender === 'aatrox' ||
             localCur.voiceGender === 'rem' ||
-            localCur.voiceGender === 'luffy')
+            localCur.voiceGender === 'luffy' ||
+            localCur.voiceGender === 'doraemon')
             ? {
                 ...remoteUser,
                 voiceGender: localCur.voiceGender,
@@ -569,15 +573,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const curProfile = userRef.current;
       const activeUserId = curProfile?.id ?? null;
       if (!activeUserId) {
-        setUnlockedVoices({
-          mahiru: false,
-          dopamine: false,
-          aatrox: false,
-          rem: false,
-          luffy: false,
-        });
+        setUnlockedVoices({ ...EMPTY_UNLOCKED_VOICES });
         setVoiceStatusResolvedUserId(null);
-    setGemWalletStatus(null);
+        setGemWalletStatus(null);
         return { mahiruUnlocked: false, newlyGranted: false };
       }
 
@@ -610,9 +608,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           userId?: string;
           newlyGrantedFromReview?: boolean;
           unlockedVoices?: string[];
-          grants?: Partial<
-            Record<'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy', string>
-          >;
+          grants?: Partial<Record<SpecialVoiceId, string>>;
         };
         if (!data.ok || data.userId !== activeUserId) {
           setVoiceStatusResolvedUserId(activeUserId);
@@ -630,15 +626,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const hasA = list.includes('aatrox') || Boolean(data.grants?.aatrox);
         const hasR = list.includes('rem') || Boolean(data.grants?.rem);
         const hasL = list.includes('luffy') || Boolean(data.grants?.luffy);
+        const hasDor = list.includes('doraemon') || Boolean(data.grants?.doraemon);
         const wasM = unlockedVoicesRef.current.mahiru;
         const newlyGranted = Boolean(data.newlyGrantedFromReview || (!wasM && hasM && options?.forceFormSync));
 
-        const nextFlags = {
+        const nextFlags: UnlockedVoicesFlags = {
           mahiru: hasM,
           dopamine: hasD,
           aatrox: hasA,
           rem: hasR,
           luffy: hasL,
+          doraemon: hasDor,
         };
         setUnlockedVoices(nextFlags);
         writeUnlockedVoicesHint(activeUserId, nextFlags);
@@ -668,6 +666,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               aatrox: hasA ? 'cookie-bound' : null,
               rem: hasR ? 'cookie-bound' : null,
               luffy: hasL ? 'cookie-bound' : null,
+              doraemon: hasDor ? 'cookie-bound' : null,
             },
           });
           speakVietnamese(
@@ -699,15 +698,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const activeUserId = user?.id ?? null;
     if (!activeUserId) {
-      setUnlockedVoices({
-        mahiru: false,
-        dopamine: false,
-        aatrox: false,
-        rem: false,
-        luffy: false,
-      });
+      setUnlockedVoices({ ...EMPTY_UNLOCKED_VOICES });
       setVoiceStatusResolvedUserId(null);
-    setGemWalletStatus(null);
+      setGemWalletStatus(null);
       return;
     }
 
@@ -793,6 +786,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (gender === 'aatrox' && !isAatroxUnlocked) return;
       if (gender === 'rem' && !isRemUnlocked) return;
       if (gender === 'luffy' && !isLuffyUnlocked) return;
+      if (gender === 'doraemon' && !isDoraemonUnlocked) return;
       const cur = userRef.current;
       if (!cur) {
         setAnonVoice((prev) => ({ ...prev, gender }));
@@ -806,6 +800,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [
       isAatroxUnlocked,
       isDopamineUnlocked,
+      isDoraemonUnlocked,
       isLuffyUnlocked,
       isMahiruUnlocked,
       isRemUnlocked,
@@ -844,7 +839,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       rawCode: string,
     ): Promise<{
       ok: boolean;
-      voiceId?: 'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy';
+      voiceId?: SpecialVoiceId;
       messageVi: string;
     }> => {
       const cleaned = rawCode.trim().toLowerCase();
@@ -858,11 +853,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           messageVi: 'Vui lòng đăng nhập tài khoản trước khi kích hoạt mã nội bộ.',
         };
       }
-      if (cur.provider !== 'password') {
+      if (cur.provider !== 'password' && cur.provider !== 'google' && !cur.hasPassword) {
         return {
           ok: false,
           messageVi:
-            'Vui lòng đặt mật khẩu bảo vệ tài khoản trong mục Hồ sơ (góc dưới bên trái) trước khi kích hoạt mã nội bộ dùng 1 lần, để không mất mã khi đăng xuất hoặc đổi máy.',
+            'Vui lòng đặt mật khẩu bảo vệ tài khoản trong mục Hồ sơ (góc dưới bên trái) hoặc đăng nhập Google trước khi kích hoạt mã nội bộ dùng 1 lần, để không mất mã khi đăng xuất hoặc đổi máy.',
         };
       }
       try {
@@ -877,7 +872,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
-          voiceId?: 'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy';
+          voiceId?: SpecialVoiceId;
           messageVi?: string;
           error?: string;
         };
@@ -887,16 +882,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             messageVi: data.error || 'Mã nội bộ không hợp lệ hoặc đã được tài khoản khác sử dụng.',
           };
         }
-        const unlockedVoiceId: 'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy' =
-          data.voiceId === 'luffy'
-            ? 'luffy'
-            : data.voiceId === 'rem'
-              ? 'rem'
-              : data.voiceId === 'aatrox'
-                ? 'aatrox'
-                : data.voiceId === 'dopamine'
-                  ? 'dopamine'
-                  : 'mahiru';
+        const unlockedVoiceId: SpecialVoiceId =
+          data.voiceId === 'doraemon'
+            ? 'doraemon'
+            : data.voiceId === 'luffy'
+              ? 'luffy'
+              : data.voiceId === 'rem'
+                ? 'rem'
+                : data.voiceId === 'aatrox'
+                  ? 'aatrox'
+                  : data.voiceId === 'dopamine'
+                    ? 'dopamine'
+                    : 'mahiru';
         try {
           localStorage.removeItem(`${DEVICE_HIDE_PREFIX}${unlockedVoiceId}_${cur.id}`);
         } catch {
@@ -934,28 +931,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const lockInternalVoice = useCallback(
-    (targetVoiceId?: 'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy') => {
+    (targetVoiceId?: SpecialVoiceId) => {
       const cur = userRef.current;
-      const targets: Array<'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy'> = targetVoiceId
+      const targets: SpecialVoiceId[] = targetVoiceId
         ? [targetVoiceId]
-        : ['mahiru', 'dopamine', 'aatrox', 'rem', 'luffy'];
+        : ['mahiru', 'dopamine', 'aatrox', 'rem', 'luffy', 'doraemon'];
 
       if (!cur) {
         setAnonVoice((prev) =>
-          targets.includes(
-            prev.gender as 'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy',
-          )
+          targets.includes(prev.gender as SpecialVoiceId)
             ? { ...prev, gender: 'female', rate: DEFAULT_VOICE_RATE }
             : prev,
         );
         return;
       }
 
-      if (
-        targets.includes(
-          cur.voiceGender as 'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy',
-        )
-      ) {
+      if (targets.includes(cur.voiceGender as SpecialVoiceId)) {
         syncSpeechPreferences({ gender: 'female', rate: DEFAULT_VOICE_RATE });
         persistUserPreferences({
           ...cur,
@@ -1239,18 +1230,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     }
     clearAllClientSessionStorage();
-    setUnlockedVoices({
-      mahiru: false,
-      dopamine: false,
-      aatrox: false,
-      rem: false,
-      luffy: false,
-    });
+    setUnlockedVoices({ ...EMPTY_UNLOCKED_VOICES });
     setVoiceStatusResolvedUserId(null);
     setGemWalletStatus(null);
     syncSpeechPreferences({
       internalVoiceCode: null,
-      voiceGrants: { mahiru: null, dopamine: null, aatrox: null, rem: null, luffy: null },
+      voiceGrants: {
+        mahiru: null,
+        dopamine: null,
+        aatrox: null,
+        rem: null,
+        luffy: null,
+        doraemon: null,
+      },
       gender: 'female',
       rate: 1.3,
     });
@@ -1547,6 +1539,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isAatroxUnlocked,
       isRemUnlocked,
       isLuffyUnlocked,
+      isDoraemonUnlocked,
       isVoiceStatusPending,
       setVoiceVolume,
       toggleVoiceMute,
@@ -1604,6 +1597,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isAatroxUnlocked,
       isRemUnlocked,
       isLuffyUnlocked,
+      isDoraemonUnlocked,
       isVoiceStatusPending,
       setVoiceVolume,
       toggleVoiceMute,

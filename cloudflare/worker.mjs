@@ -123,6 +123,7 @@ function buildVoiceSecretsMap(env) {
     aatrox: env?.AATROX_CODE_HASHES || '',
     rem: env?.REM_CODE_HASHES || '',
     luffy: env?.LUFFY_CODE_HASHES || '',
+    doraemon: env?.DORAEMON_CODE_HASHES || '',
   };
 }
 
@@ -493,6 +494,15 @@ async function handleD1ApiRequest(request, env, url, clientIp) {
       return jsonResponse({ ok: true, ...started });
     }
 
+    if (method === 'POST' && pathname === '/api/db/boss/luffy/move') {
+      enforceMemoryRateLimit(`boss_raid_move:${clientIp}`, 120, 60_000);
+      const { user: authUser } = await requireAuthenticatedUser(request, db);
+      enforceMemoryRateLimit(`boss_raid_move_u:${authUser.id}`, 90, 60_000);
+      const body = await readRequestJson(request, 4096);
+      const turn = await db.playLuffyBossMove(authUser.id, body || {});
+      return jsonResponse({ ok: true, ...turn });
+    }
+
     if (method === 'POST' && pathname === '/api/db/boss/luffy/complete') {
       enforceMemoryRateLimit(`boss_raid_done:${clientIp}`, 15, 60_000);
       const { user: authUser } = await requireAuthenticatedUser(request, db);
@@ -511,13 +521,16 @@ async function handleD1ApiRequest(request, env, url, clientIp) {
       return jsonResponse({ ok: true, ...outcome, ...(grant ? { grant } : {}) }, 200, {}, setCookies);
     }
 
-    // 14. POST /api/db/auth/upgrade-guest (Quick inline @username + password protection before SePay Donate)
+    // 14. POST /api/db/auth/upgrade-guest (Quick inline @username + password protection — strictly bound to 1 account/24h/IP quota!)
     if (method === 'POST' && pathname === '/api/db/auth/upgrade-guest') {
       enforceMemoryRateLimit(`auth_upgrade:${clientIp}`, 6, 15 * 60_000);
       const { user: authUser } = await requireAuthenticatedUser(request, db);
       enforceMemoryRateLimit(`auth_upgrade_u:${authUser.id}`, 6, 15 * 60_000);
       const body = await readRequestJson(request, 4096);
-      const result = await db.upgradeGuestToPasswordAccount(authUser.id, body || {});
+      const ipHash = await hashClientIdentifier(clientIp);
+      const result = await db.enforceDailyPasswordAccountQuota(ipHash, () =>
+        db.upgradeGuestToPasswordAccount(authUser.id, body || {}),
+      );
       return jsonResponse(
         {
           ok: true,
@@ -720,7 +733,7 @@ export default {
         }
         const payload = await readRequestJson(request, 32_768);
         const db = createCloudflareD1Service(resolveD1Binding(env));
-        const out = await db.processSepayWebhook(payload);
+        const out = await db.processSepayWebhook(payload, env);
         return jsonResponse(out, 200);
       } catch (err) {
         const status = typeof err?.statusCode === 'number' ? err.statusCode : 400;
@@ -818,13 +831,19 @@ export default {
         const { user: authUser } = await requireAuthenticatedUser(request, db);
         enforceMemoryRateLimit(`voice_unlock_u:${authUser.id}`, 5, 15 * 60_000);
 
-        // Require a password-protected account so 1-time invite codes are NEVER stranded on ephemeral guest profiles
-        if (authUser.provider !== 'password') {
+        // Require an identified account (password or Google OAuth) so 1-time invite codes are NEVER stranded on ephemeral guest profiles (`MEDIUM-01`)
+        if (
+          !(
+            authUser.provider === 'password' ||
+            authUser.provider === 'google' ||
+            Boolean(authUser.hasPassword)
+          )
+        ) {
           return jsonResponse(
             {
               ok: false,
               error:
-                'Vui lòng đặt mật khẩu bảo vệ tài khoản trong mục Hồ sơ trước khi kích hoạt mã nội bộ dùng 1 lần (để không mất mã khi đăng xuất hoặc đổi máy).',
+                'Vui lòng đặt mật khẩu bảo vệ tài khoản hoặc đăng nhập Google trước khi kích hoạt mã nội bộ dùng 1 lần (để không mất mã khi đăng xuất hoặc đổi máy).',
             },
             403,
           );
@@ -963,6 +982,7 @@ export default {
         aatroxReady: true,
         remReady: true,
         luffyReady: true,
+        doraemonReady: true,
         device: 'Cloudflare Global Edge (24/7 Mobile & Web)',
         modelName: 'F5-TTS Vietnamese Pack',
         referenceClips: 4,

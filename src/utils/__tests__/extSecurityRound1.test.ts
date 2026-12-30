@@ -46,7 +46,7 @@ async function createIsolatedExtWorkerHarness(extraEnv: Record<string, unknown> 
     batch: async (stmts: Array<{ sql: string; run: () => Promise<unknown> }>) => {
       batchCallCount += 1;
       const isSepayCreditBatch =
-        stmts.length === 2 &&
+        stmts.length >= 2 &&
         /INSERT INTO sepay_transactions/i.test(stmts[0]?.sql || '') &&
         /INSERT INTO vip_subscriptions/i.test(stmts[1]?.sql || '');
 

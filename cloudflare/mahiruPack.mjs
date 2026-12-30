@@ -61,6 +61,15 @@ export const INTERNAL_VOICE_PACKS = {
     secretEnvKey: 'LUFFY_CODE_HASHES',
     assets: ['luffy.png', 'luffy-avatar.png'],
   },
+  doraemon: {
+    id: 'doraemon',
+    packDirName: '_doraemon_pack',
+    salt: 'duckchess-doraemon-internal-v1:',
+    codeRe: /^duckchess-doraemon-[a-z0-9]{16}$/,
+    grantPrefix: 'duckchess-doraemon-grant-v3:',
+    secretEnvKey: 'DORAEMON_CODE_HASHES',
+    assets: ['doraemon.png', 'doraemon-avatar.png'],
+  },
 };
 
 const ASSET_TO_VOICE_ID = {
@@ -74,6 +83,8 @@ const ASSET_TO_VOICE_ID = {
   'rem-avatar.png': 'rem',
   'luffy.png': 'luffy',
   'luffy-avatar.png': 'luffy',
+  'doraemon.png': 'doraemon',
+  'doraemon-avatar.png': 'doraemon',
 };
 
 const SPOKEN_FILE_TO_LETTER = {
@@ -122,7 +133,8 @@ export function isInternalVoiceId(v) {
     v === 'dopamine' ||
     v === 'aatrox' ||
     v === 'rem' ||
-    v === 'luffy'
+    v === 'luffy' ||
+    v === 'doraemon'
   );
 }
 
@@ -171,6 +183,7 @@ export function detectInviteCodeVoiceId(rawCode) {
   if (INTERNAL_VOICE_PACKS.aatrox.codeRe.test(normalized)) return 'aatrox';
   if (INTERNAL_VOICE_PACKS.rem.codeRe.test(normalized)) return 'rem';
   if (INTERNAL_VOICE_PACKS.luffy.codeRe.test(normalized)) return 'luffy';
+  if (INTERNAL_VOICE_PACKS.doraemon.codeRe.test(normalized)) return 'doraemon';
   return null;
 }
 
@@ -192,6 +205,83 @@ export async function generateDynamicVoiceGiftCode(voiceId) {
   const giftCode = `duckchess-${pack.id}-${suffix16}`;
   const codeHash = await digestHex('SHA-256', `${pack.salt}${giftCode}`);
   return { voiceId: pack.id, giftCode, codeHash };
+}
+
+function bytesToHex(bytes) {
+  let hex = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+function hexToBytes(hexStr) {
+  const clean = String(hexStr || '').trim().toLowerCase();
+  if (!clean || clean.length % 2 !== 0 || !/^[0-9a-f]+$/.test(clean)) return null;
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i += 1) {
+    out[i] = Number.parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+async function deriveGiftCodeAesKey(rawSecret) {
+  const baseSecret = String(rawSecret || '').trim();
+  const material = baseSecret.length >= 16 ? baseSecret : 'duckchess-default-local-gift-vault-key-v1';
+  const hashBuf = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(`duckchess-gift-code-aes-gcm-v1:${material}`),
+  );
+  return crypto.subtle.importKey('raw', hashBuf, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+export async function encryptGiftCodeForStorage(plainCode, rawSecret) {
+  const text = String(plainCode || '').trim();
+  if (!text) return null;
+  const aesKey = await deriveGiftCodeAesKey(rawSecret);
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const cipherBuf = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    aesKey,
+    new TextEncoder().encode(text),
+  );
+  return `enc:v1:${bytesToHex(iv)}:${bytesToHex(new Uint8Array(cipherBuf))}`;
+}
+
+export async function decryptStoredGiftCode(storedValue, rawSecret) {
+  if (!storedValue) return null;
+  const raw = String(storedValue).trim();
+  if (!raw) return null;
+  if (!raw.startsWith('enc:v1:')) {
+    // Legacy plaintext fallback for rows created prior to encryption upgrade
+    return raw;
+  }
+  const parts = raw.split(':');
+  if (parts.length !== 4) return null;
+  const iv = hexToBytes(parts[2]);
+  const cipher = hexToBytes(parts[3]);
+  if (!iv || iv.length !== 12 || !cipher || cipher.length < 17) return null;
+  try {
+    const aesKey = await deriveGiftCodeAesKey(rawSecret);
+    const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, cipher);
+    return new TextDecoder().decode(plainBuf);
+  } catch {
+    return null;
+  }
+}
+
+export function maskRedeemedGiftCode(plainCode) {
+  const s = String(plainCode || '').trim();
+  if (!s) return null;
+  const lastDash = s.lastIndexOf('-');
+  if (lastDash !== -1 && s.length - lastDash - 1 >= 10) {
+    const prefix = s.slice(0, lastDash + 1);
+    const tail = s.slice(lastDash + 1);
+    return `${prefix}${tail.slice(0, 4)}********${tail.slice(-4)}`;
+  }
+  if (s.length <= 8) return '********';
+  return `${s.slice(0, 4)}********${s.slice(-4)}`;
 }
 
 export async function getVerifiedInternalCodeInfo(rawCode, secretsByVoice) {

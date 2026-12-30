@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   assertCsrfSafeMutation,
   buildClearAllVoiceGrantCookies,
@@ -14,9 +17,42 @@ import {
   issueInternalVoiceGrant,
   VOICE_GRANT_DEFAULT_TTL_SEC,
 } from '../cloudflare/mahiruPack.mjs';
+import { verifySepayWebhookAuthHeader } from '../cloudflare/sepayHelper.mjs';
 import { getDefaultDatabase } from './duckchessDb.mjs';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEV_VARS_PATH = path.resolve(__dirname, '..', '.dev.vars');
 const DEFAULT_MAX_BODY_BYTES = 49_152; // 48 KB strict JSON cap
+
+function loadNodeRuntimeEnv() {
+  const out = {
+    VOICE_GRANT_HMAC_SECRET: process.env.VOICE_GRANT_HMAC_SECRET?.trim() || '',
+    SEPAY_WEBHOOK_API_KEY: process.env.SEPAY_WEBHOOK_API_KEY?.trim() || '',
+    SEPAY_BANK_CODE: process.env.SEPAY_BANK_CODE?.trim() || '',
+    SEPAY_ACCOUNT_NUMBER: process.env.SEPAY_ACCOUNT_NUMBER?.trim() || '',
+    SEPAY_ACCOUNT_HOLDER: process.env.SEPAY_ACCOUNT_HOLDER?.trim() || '',
+  };
+  if (fs.existsSync(DEV_VARS_PATH)) {
+    try {
+      const content = fs.readFileSync(DEV_VARS_PATH, 'utf8');
+      for (const line of content.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        for (const key of Object.keys(out)) {
+          if (!out[key] && trimmed.startsWith(`${key}=`)) {
+            out[key] = trimmed
+              .slice(key.length + 1)
+              .trim()
+              .replace(/^["']|["']$/g, '');
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return out;
+}
 
 function getNodeHeader(req, name) {
   const headers = req.headers;
@@ -57,7 +93,11 @@ async function readJsonBody(req, maxBytes = DEFAULT_MAX_BODY_BYTES) {
   const chunks = [];
   let totalBytes = 0;
   for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+    const buf = Buffer.isBuffer(chunk)
+      ? chunk
+      : chunk instanceof Uint8Array
+        ? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+        : Buffer.from(String(chunk), 'utf8');
     totalBytes += buf.length;
     if (totalBytes > maxBytes) {
       const err = new Error('Dữ liệu gửi lên vượt quá giới hạn cho phép.');
@@ -341,44 +381,6 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
       return;
     }
 
-    // 13. Boss Luffy Raid Mode
-    if (method === 'GET' && pathname === '/api/db/boss/luffy') {
-      enforceMemoryRateLimit(`node_db_read:${clientIp}`, 60, 60_000);
-      const token = extractSessionToken(req);
-      const sessionUser = token ? db.getUserBySessionToken(token) : null;
-      const status = db.getLuffyBossStatus(sessionUser?.id ?? '');
-      sendJson(res, 200, { ok: true, status });
-      return;
-    }
-
-    if (method === 'POST' && pathname === '/api/db/boss/luffy/start') {
-      enforceMemoryRateLimit(`node_boss_start_ip:${clientIp}`, 12, 60_000);
-      const { user: authUser } = requireAuthenticatedUser(req, db);
-      enforceMemoryRateLimit(`node_boss_start:${authUser.id}`, 8, 60_000);
-      const started = db.startLuffyBossChallenge(authUser.id);
-      sendJson(res, 200, { ok: true, ...started });
-      return;
-    }
-
-    if (method === 'POST' && pathname === '/api/db/boss/luffy/complete') {
-      enforceMemoryRateLimit(`node_boss_done_ip:${clientIp}`, 15, 60_000);
-      const { user: authUser } = requireAuthenticatedUser(req, db);
-      enforceMemoryRateLimit(`node_boss_done:${authUser.id}`, 10, 60_000);
-      const body = await readJsonBody(req, 32_768);
-      const outcome = db.completeLuffyBossChallenge(authUser.id, body || {});
-      const grantSecret = process.env.VOICE_GRANT_HMAC_SECRET?.trim() || '';
-      let grant = null;
-      const setCookies = [];
-      if (outcome.voiceUnlocked && grantSecret) {
-        grant = await issueInternalVoiceGrant('luffy', authUser.id, grantSecret);
-        setCookies.push(
-          buildVoiceGrantSetCookieHeader('luffy', grant, isSecure, VOICE_GRANT_DEFAULT_TTL_SEC),
-        );
-      }
-      sendJson(res, 200, { ok: true, ...outcome, ...(grant ? { grant } : {}) }, {}, setCookies);
-      return;
-    }
-
     // 12. POST /api/db/friends/respond
     if (method === 'POST' && pathname === '/api/db/friends/respond') {
       enforceMemoryRateLimit(`node_fwrite_ip:${clientIp}`, 20, 60_000);
@@ -394,7 +396,7 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
       return;
     }
 
-    // 13. Boss Luffy Raid Mode
+    // 13. Boss Luffy Raid Mode (Server-Authoritative Moves, Cooldown & Completion)
     if (method === 'GET' && pathname === '/api/db/boss/luffy') {
       enforceMemoryRateLimit(`node_db_read:${clientIp}`, 60, 60_000);
       const token = extractSessionToken(req);
@@ -413,13 +415,24 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
       return;
     }
 
+    if (method === 'POST' && pathname === '/api/db/boss/luffy/move') {
+      enforceMemoryRateLimit(`node_boss_move_ip:${clientIp}`, 120, 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      enforceMemoryRateLimit(`node_boss_move:${authUser.id}`, 90, 60_000);
+      const body = await readJsonBody(req, 4096);
+      const turn = db.playLuffyBossMove(authUser.id, body || {});
+      sendJson(res, 200, { ok: true, ...turn });
+      return;
+    }
+
     if (method === 'POST' && pathname === '/api/db/boss/luffy/complete') {
       enforceMemoryRateLimit(`node_boss_done_ip:${clientIp}`, 15, 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
       enforceMemoryRateLimit(`node_boss_done:${authUser.id}`, 10, 60_000);
       const body = await readJsonBody(req, 32_768);
       const outcome = db.completeLuffyBossChallenge(authUser.id, body || {});
-      const grantSecret = process.env.VOICE_GRANT_HMAC_SECRET?.trim() || '';
+      const runtimeEnv = loadNodeRuntimeEnv();
+      const grantSecret = runtimeEnv.VOICE_GRANT_HMAC_SECRET;
       let grant = null;
       const setCookies = [];
       if (outcome.voiceUnlocked && grantSecret) {
@@ -432,11 +445,12 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
       return;
     }
 
-    // 14. POST /api/db/auth/upgrade-guest
+    // 14. POST /api/db/auth/upgrade-guest (Strict 1 account / 24h / IP cap)
     if (method === 'POST' && pathname === '/api/db/auth/upgrade-guest') {
       enforceMemoryRateLimit(`node_auth_upgrade:${clientIp}`, 6, 15 * 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
       const body = await readJsonBody(req, 4096);
+      enforceMemoryRateLimit(`node_auth_create_24h:${clientIp}`, 1, 24 * 60 * 60_000);
       const result = db.upgradeGuestToPasswordAccount(authUser.id, body || {});
       sendJson(
         res,
@@ -454,10 +468,11 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
     }
 
     // 15. Gem Wallet, Daily Check-in, Milestones
+    const runtimeEnv = loadNodeRuntimeEnv();
     if (method === 'GET' && pathname === '/api/db/gems/status') {
       enforceMemoryRateLimit(`node_gem_read:${clientIp}`, 60, 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
-      const status = db.getGemWalletStatus(authUser.id, process.env);
+      const status = db.getGemWalletStatus(authUser.id, runtimeEnv);
       sendJson(res, 200, { ok: true, status });
       return;
     }
@@ -465,7 +480,7 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
     if (method === 'POST' && pathname === '/api/db/gems/checkin') {
       enforceMemoryRateLimit(`node_gem_checkin:${clientIp}`, 12, 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
-      const out = db.claimDailyGemCheckin(authUser.id, process.env);
+      const out = db.claimDailyGemCheckin(authUser.id, runtimeEnv);
       sendJson(res, 200, { ok: true, ...out });
       return;
     }
@@ -474,7 +489,7 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
       enforceMemoryRateLimit(`node_gem_mile:${clientIp}`, 12, 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
       const body = await readJsonBody(req, 2048);
-      const out = db.claimGemMilestone(authUser.id, body?.milestone || '', process.env);
+      const out = db.claimGemMilestone(authUser.id, body?.milestone || '', runtimeEnv);
       sendJson(res, 200, { ok: true, ...out });
       return;
     }
@@ -482,8 +497,8 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
     if (method === 'POST' && pathname === '/api/db/gems/open-voice-chest') {
       enforceMemoryRateLimit(`node_gem_chest:${clientIp}`, 25, 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
-      const out = db.openVoiceChest(authUser.id, process.env);
-      const grantSecret = process.env.VOICE_GRANT_HMAC_SECRET?.trim() || '';
+      const out = db.openVoiceChest(authUser.id, runtimeEnv);
+      const grantSecret = runtimeEnv.VOICE_GRANT_HMAC_SECRET;
       let grant = null;
       const setCookies = [];
       if (grantSecret && out.wonVoiceId) {
@@ -508,5 +523,44 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
       statusCode === 429 && err?.retryAfterSec ? { 'Retry-After': String(err.retryAfterSec) } : {};
     const message = toSafePublicErrorMessage(err, 'Yêu cầu không hợp lệ.');
     sendJson(res, statusCode, { ok: false, error: message }, extra);
+  }
+}
+
+export async function handleNodeSepayWebhookHttpRequest(req, res, customDb) {
+  const db = customDb || getDefaultDatabase();
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { success: false, error: 'Method Not Allowed' });
+    return;
+  }
+  try {
+    const trustProxy = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true';
+    const clientIp = extractClientIp(
+      (h) => getNodeHeader(req, h),
+      req.socket?.remoteAddress || '127.0.0.1',
+      { trustCloudflareHeaders: trustProxy, trustProxyHeaders: trustProxy },
+    );
+    enforceMemoryRateLimit(`node_sepay_wh:${clientIp}`, 40, 60_000);
+    const runtimeEnv = loadNodeRuntimeEnv();
+    const authCheck = verifySepayWebhookAuthHeader(
+      getNodeHeader(req, 'authorization'),
+      runtimeEnv.SEPAY_WEBHOOK_API_KEY,
+    );
+    if (!authCheck.ok) {
+      sendJson(res, authCheck.statusCode, { success: false, error: authCheck.error });
+      return;
+    }
+    const payload = await readJsonBody(req, 32_768);
+    const out = db.processSepayWebhook(payload, runtimeEnv);
+    sendJson(res, 200, out);
+  } catch (err) {
+    const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 400;
+    const extra =
+      statusCode === 429 && err?.retryAfterSec ? { 'Retry-After': String(err.retryAfterSec) } : {};
+    sendJson(
+      res,
+      statusCode,
+      { success: false, error: toSafePublicErrorMessage(err, 'Invalid webhook payload') },
+      extra,
+    );
   }
 }

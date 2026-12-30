@@ -1,4 +1,4 @@
-export type InternalVoiceId = 'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy';
+export type InternalVoiceId = 'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy' | 'doraemon';
 
 export const VOICE_GRANT_DEFAULT_TTL_SEC: number;
 export const VOICE_GRANT_MAX_TTL_SEC: number;
@@ -83,3 +83,12 @@ export function resolveMahiruPackAudioBytes(
   rawText: string,
   readPackAsset: (relPath: string) => Promise<Uint8Array | null>,
 ): Promise<Uint8Array | null>;
+export function encryptGiftCodeForStorage(
+  plainCode: string,
+  rawSecret: string | undefined,
+): Promise<string | null>;
+export function decryptStoredGiftCode(
+  storedValue: string | null | undefined,
+  rawSecret: string | undefined,
+): Promise<string | null>;
+export function maskRedeemedGiftCode(plainCode: string | null | undefined): string | null;

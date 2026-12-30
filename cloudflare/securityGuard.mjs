@@ -31,6 +31,7 @@ const VALID_VOICE_GENDERS = new Set([
   'aatrox',
   'rem',
   'luffy',
+  'doraemon',
 ]);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const OFFICIAL_LESSON_RE = /^s([0-7])-l([1-7])$/;
@@ -339,7 +340,7 @@ export function buildVoiceGrantSetCookieHeader(voiceId, grantToken, isSecure = t
 }
 
 export function buildClearAllVoiceGrantCookies(isSecure = true) {
-  return ['mahiru', 'dopamine', 'aatrox', 'rem', 'luffy'].map((vid) =>
+  return ['mahiru', 'dopamine', 'aatrox', 'rem', 'luffy', 'doraemon'].map((vid) =>
     buildVoiceGrantSetCookieHeader(vid, null, isSecure, 0),
   );
 }

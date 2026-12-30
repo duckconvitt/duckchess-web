@@ -27,14 +27,14 @@ export const CLIENT_VOICE_CHEST_POOL: Array<
   VoiceChestPoolItem & { sampleLineVi: string }
 > = [
   {
-    voiceId: 'mahiru',
-    nameVi: 'Trợ Lý Mahiru',
+    voiceId: 'doraemon',
+    nameVi: 'Mèo Ú Doraemon',
     rarity: 'milspec',
     rarityLabelVi: 'Tinh Anh',
     colorHex: '#38BDF8',
     weight: 24,
-    thumbSrc: '/assets/chest/voices/mahiru.png',
-    taglineVi: 'Giọng trợ lý học đường dịu dàng, chuẩn mực và rõ chữ',
+    thumbSrc: '/assets/chest/voices/doraemon.png',
+    taglineVi: 'Giọng Mèo Ú thế kỷ 22 lanh lảnh, vui nhộn kèm túi bảo bối chiến thuật',
     sampleLineVi:
       'Chào mừng bạn đến với học viện cờ vua DuckChess, hôm nay chúng ta sẽ cùng rèn luyện tư duy chiến thuật nhé.',
   },
@@ -164,6 +164,7 @@ function buildSpinStrip(
 
 export interface VoiceChestRouletteProps {
   balance: number;
+  isAccountSecured?: boolean;
   ownedVoices: Record<SpecialVoiceId, boolean>;
   chestHistory?: VoiceChestHistoryItem[];
   activeVoiceGender: string;
@@ -171,10 +172,12 @@ export interface VoiceChestRouletteProps {
   onOpenVoiceChest: () => Promise<VoiceChestOpenResult>;
   onCommitUnlock: (voiceId: SpecialVoiceId, autoEquip?: boolean) => void;
   onRequestMoreGems: () => void;
+  onRequireAccountSecurity?: () => void;
 }
 
 export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
   balance,
+  isAccountSecured = true,
   ownedVoices,
   chestHistory = [],
   activeVoiceGender,
@@ -182,6 +185,7 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
   onOpenVoiceChest,
   onCommitUnlock,
   onRequestMoreGems,
+  onRequireAccountSecurity,
 }) => {
   const [subView, setSubView] = useState<'spin' | 'history'>('spin');
   const [phase, setPhase] = useState<'idle' | 'unlocking' | 'spinning' | 'revealed'>('idle');
@@ -272,6 +276,10 @@ export const VoiceChestRoulette: React.FC<VoiceChestRouletteProps> = ({
 
   const handleStartSpin = async () => {
     if (isBusy) return;
+    if (!isAccountSecured && onRequireAccountSecurity) {
+      onRequireAccountSecurity();
+      return;
+    }
     if (balance < VOICE_CHEST_COST_GEMS) {
       onRequestMoreGems();
       return;

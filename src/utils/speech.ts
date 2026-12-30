@@ -28,6 +28,7 @@ interface LivePreferences {
     aatrox: string | null;
     rem: string | null;
     luffy: string | null;
+    doraemon: string | null;
   };
 }
 
@@ -79,6 +80,7 @@ const livePrefs: LivePreferences = {
     aatrox: null,
     rem: null,
     luffy: null,
+    doraemon: null,
   },
 };
 
@@ -115,7 +117,9 @@ export type ProtectedCoachAssetFile =
   | 'rem.png'
   | 'rem-avatar.png'
   | 'luffy.png'
-  | 'luffy-avatar.png';
+  | 'luffy-avatar.png'
+  | 'doraemon.png'
+  | 'doraemon-avatar.png';
 
 /**
  * Protected coach portrait endpoint — authenticated strictly via Same-Origin HttpOnly session
@@ -398,7 +402,8 @@ function isCustomPackVoice(gender: VoiceGender): boolean {
     gender === 'dopamine' ||
     gender === 'aatrox' ||
     gender === 'rem' ||
-    gender === 'luffy'
+    gender === 'luffy' ||
+    gender === 'doraemon'
   );
 }
 
@@ -536,7 +541,7 @@ export function syncSpeechPreferences(
   prefs: Partial<Pick<SpeakOptions, 'gender' | 'rate' | 'volume' | 'muted'>> & {
     internalVoiceCode?: string | null;
     voiceGrants?: Partial<
-      Record<'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy', string | null>
+      Record<'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy' | 'doraemon', string | null>
     >;
   },
 ): void {
@@ -559,6 +564,9 @@ export function syncSpeechPreferences(
     if (prefs.voiceGrants.luffy !== undefined) {
       livePrefs.voiceGrants.luffy = prefs.voiceGrants.luffy;
     }
+    if (prefs.voiceGrants.doraemon !== undefined) {
+      livePrefs.voiceGrants.doraemon = prefs.voiceGrants.doraemon;
+    }
   }
   if (
     prefs.gender === 'male' ||
@@ -567,7 +575,8 @@ export function syncSpeechPreferences(
     prefs.gender === 'dopamine' ||
     prefs.gender === 'aatrox' ||
     prefs.gender === 'rem' ||
-    prefs.gender === 'luffy'
+    prefs.gender === 'luffy' ||
+    prefs.gender === 'doraemon'
   ) {
     livePrefs.gender = prefs.gender;
   }

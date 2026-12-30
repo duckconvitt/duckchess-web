@@ -8,6 +8,10 @@ import {
   SECURITY_HEADERS,
   toSafePublicErrorMessage,
 } from '../cloudflare/securityGuard.mjs';
+import {
+  handleDbApiHttpRequest,
+  handleNodeSepayWebhookHttpRequest,
+} from './dbHttpHandler.mjs';
 import { getDefaultDatabase } from './duckchessDb.mjs';
 import {
   handleProtectedVoiceHttpRequest,
@@ -250,6 +254,12 @@ export function createCloudRunBackendServer(customDb) {
           service: 'chesstutor-cloudrun-backend',
           geminiConfigured: Boolean(GEMINI_API_KEY),
         });
+      }
+      if (req.method === 'POST' && url.replace(/\/+$/, '') === '/api/sepay/webhook') {
+        return await handleNodeSepayWebhookHttpRequest(req, res, customDb);
+      }
+      if (url.startsWith('/api/db/')) {
+        return await handleDbApiHttpRequest(req, res, customDb);
       }
       if (url.startsWith('/api/voice/')) {
         return await handleProtectedVoiceHttpRequest(req, res, customDb);

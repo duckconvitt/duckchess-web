@@ -43,6 +43,7 @@ function loadLocalVoiceSecretsMap() {
     aatrox: process.env.AATROX_CODE_HASHES?.trim() || '',
     rem: process.env.REM_CODE_HASHES?.trim() || '',
     luffy: process.env.LUFFY_CODE_HASHES?.trim() || '',
+    doraemon: process.env.DORAEMON_CODE_HASHES?.trim() || '',
     grantSecret: process.env.VOICE_GRANT_HMAC_SECRET?.trim() || '',
     googleFormCsvUrl: process.env.GOOGLE_FORM_CSV_URL?.trim() || '',
   };
@@ -71,6 +72,11 @@ function loadLocalVoiceSecretsMap() {
         } else if (!out.luffy && trimmed.startsWith('LUFFY_CODE_HASHES=')) {
           out.luffy = trimmed
             .slice('LUFFY_CODE_HASHES='.length)
+            .trim()
+            .replace(/^["']|["']$/g, '');
+        } else if (!out.doraemon && trimmed.startsWith('DORAEMON_CODE_HASHES=')) {
+          out.doraemon = trimmed
+            .slice('DORAEMON_CODE_HASHES='.length)
             .trim()
             .replace(/^["']|["']$/g, '');
         } else if (!out.grantSecret && trimmed.startsWith('VOICE_GRANT_HMAC_SECRET=')) {
@@ -1117,7 +1123,13 @@ export async function handleProtectedVoiceHttpRequest(req, res, customDb) {
         return;
       }
       enforceMemoryRateLimit(`node_voice_unlock_u:${authUser.id}`, 5, 15 * 60_000);
-      if (authUser.provider !== 'password') {
+      if (
+        !(
+          authUser.provider === 'password' ||
+          authUser.provider === 'google' ||
+          Boolean(authUser.hasPassword)
+        )
+      ) {
         res.writeHead(403, {
           'Content-Type': 'application/json; charset=utf-8',
           ...SECURITY_HEADERS,
@@ -1126,7 +1138,7 @@ export async function handleProtectedVoiceHttpRequest(req, res, customDb) {
           JSON.stringify({
             ok: false,
             error:
-              'Vui lòng đặt mật khẩu bảo vệ tài khoản trong mục Hồ sơ trước khi kích hoạt mã nội bộ dùng 1 lần (để không mất mã khi đăng xuất hoặc đổi máy).',
+              'Vui lòng đặt mật khẩu bảo vệ tài khoản hoặc đăng nhập Google trước khi kích hoạt mã nội bộ dùng 1 lần (để không mất mã khi đăng xuất hoặc đổi máy).',
           }),
         );
         return;

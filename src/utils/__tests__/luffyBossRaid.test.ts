@@ -1,3 +1,4 @@
+import { Chess } from 'chess.js';
 import { describe, expect, it } from 'vitest';
 import {
   computeBossMaterialDeficit,
@@ -16,6 +17,24 @@ const TWENTY_TWO_PLY_GAME_PGN = `
 const SCHOLARS_MATE_7_PLY_PGN = `
 1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0
 `.trim();
+
+const TIER3_AUTHORITATIVE_WIN_WHITE_UCIS = [
+  'b1c3',
+  'g1f3',
+  'd2d4',
+  'e2e4',
+  'f3e5',
+  'c3e4',
+  'e5f7',
+  'e4c5',
+  'c5b7',
+  'b7d8',
+  'c1e3',
+  'd4e5',
+  'f2e3',
+  'a1d1',
+  'f1c4',
+];
 
 describe('Boss Luffy Evolving Raid Mode — Gear Curve, 10m Cooldown, Pity Scaling & Voice Reward', () => {
   it('evolves Gears accurately at move 10 (Gear 3), move 20 (Gear 4), move 30 (Gear 5) and early material deficit', () => {
@@ -81,13 +100,15 @@ describe('Boss Luffy Evolving Raid Mode — Gear Curve, 10m Cooldown, Pity Scali
       // Calling start again 3 minutes later MUST fail with 429 Cooldown
       expect(() => db.startLuffyBossChallenge(user.id, t0 + 3 * 60_000)).toThrow(/hồi sức/i);
 
-      // Early resign on move 2 (4 plies) does NOT increment Pity counter!
+      // Early resign on move 2 (or forged 22-ply PGN without authoritative server moves!) does NOT increment Pity counter!
+      db.playLuffyBossMove(user.id, { attemptId: att1.attemptId, moveUci: 'e2e4' }, t0 + 2_000, () => 0);
+      db.playLuffyBossMove(user.id, { attemptId: att1.attemptId, moveUci: 'g1f3' }, t0 + 4_000, () => 0);
       const earlyResign = db.completeLuffyBossChallenge(
         user.id,
         {
           attemptId: att1.attemptId,
           outcome: 'resign',
-          pgn: '1. e4 e5 2. Nf3 Nc6 0-1',
+          pgn: TWENTY_TWO_PLY_GAME_PGN,
           playerColor: 'w',
         },
         t0 + 30_000,
@@ -95,7 +116,7 @@ describe('Boss Luffy Evolving Raid Mode — Gear Curve, 10m Cooldown, Pity Scali
       expect(earlyResign.pityIncremented).toBe(false);
       expect(earlyResign.status.validFailCount).toBe(0);
 
-      // 2. Simulate 4 real fought losses (>= 20 plies, spaced > 10 minutes apart) to reach Attempt #3 (Tier 2) & Attempt #5 (Tier 3 = 1000 Elo)
+      // 2. Simulate 4 real fought losses (>= 20 authoritative plies via playLuffyBossMove, spaced > 10m apart)
       let clock = t0 + 11 * 60_000;
       for (let failIdx = 1; failIdx <= 4; failIdx += 1) {
         const started = db.startLuffyBossChallenge(user.id, clock);
@@ -104,12 +125,29 @@ describe('Boss Luffy Evolving Raid Mode — Gear Curve, 10m Cooldown, Pity Scali
           expect(started.difficultyTier).toBe(2);
           expect(started.gearElos[1]).toBe(1250);
         }
+        let curFen = new Chess().fen();
+        for (let turnNo = 0; turnNo < 10; turnNo += 1) {
+          const c = new Chess(curFen);
+          const nonMateMove = c
+            .moves({ verbose: true })
+            .find((m) => !m.san.includes('#'));
+          expect(nonMateMove).toBeDefined();
+          const uci = `${nonMateMove!.from}${nonMateMove!.to}${nonMateMove!.promotion || ''}`;
+          const stepOut = db.playLuffyBossMove(
+            user.id,
+            { attemptId: started.attemptId, moveUci: uci },
+            clock + (turnNo + 1) * 3_000,
+            () => 0,
+          );
+          curFen = stepOut.fenAfter;
+          if (stepOut.isBossCheckmate || stepOut.isDraw) break;
+        }
         const done = db.completeLuffyBossChallenge(
           user.id,
           {
             attemptId: started.attemptId,
             outcome: 'loss',
-            pgn: TWENTY_TWO_PLY_GAME_PGN,
+            pgn: '',
             playerColor: 'w',
           },
           clock + 4 * 60_000,
@@ -124,40 +162,81 @@ describe('Boss Luffy Evolving Raid Mode — Gear Curve, 10m Cooldown, Pity Scali
       expect(att5.difficultyTier).toBe(3);
       expect(att5.gearElos).toEqual({ 1: 1000, 3: 1250, 4: 1500, 5: 1750 });
 
-      // Forged win claim without Checkmate on board MUST be rejected with 400!
+      // CRITICAL-02: Forged Scholar's Mate PGN submitted directly WITHOUT server moves MUST be rejected with 400!
       expect(() =>
         db.completeLuffyBossChallenge(
           user.id,
           {
             attemptId: att5.attemptId,
             outcome: 'win',
-            pgn: TWENTY_TWO_PLY_GAME_PGN,
+            pgn: SCHOLARS_MATE_7_PLY_PGN,
             playerColor: 'w',
           },
           clock + 60_000,
         ),
-      ).toThrow(/chiếu hết hợp lệ/i);
+      ).toThrow(/máy chủ|không hợp lệ/i);
       expect(db.getVoiceUnlockForUser(user.id, 'luffy').unlocked).toBe(false);
 
-      // Genuine legal Checkmate PGN unlocks Voice Luffy permanently!
+      // Play genuine 15-move authoritative game via `playLuffyBossMove` resulting in legal Checkmate!
+      let lastTurnOut: { isCheckmateByPlayer: boolean; pliesCount: number } | null = null;
+      for (let i = 0; i < TIER3_AUTHORITATIVE_WIN_WHITE_UCIS.length; i += 1) {
+        lastTurnOut = db.playLuffyBossMove(
+          user.id,
+          { attemptId: att5.attemptId, moveUci: TIER3_AUTHORITATIVE_WIN_WHITE_UCIS[i] },
+          clock + (i + 1) * 1_000,
+          () => 0.34,
+        );
+      }
+      expect(lastTurnOut?.isCheckmateByPlayer).toBe(true);
+
+      // CRITICAL-02: Submitting victory in < 8 seconds elapsed time (`clock + 3_000`) MUST be rejected!
+      expect(() =>
+        db.completeLuffyBossChallenge(
+          user.id,
+          {
+            attemptId: att5.attemptId,
+            outcome: 'win',
+            pgn: '',
+            playerColor: 'w',
+          },
+          clock + 3_000,
+        ),
+      ).toThrow(/Thời gian ván đấu bất thường/i);
+
+      // Genuine authoritative Checkmate after >= 8s unlocks Voice Luffy + 5 Gems permanently!
       const victory = db.completeLuffyBossChallenge(
         user.id,
         {
           attemptId: att5.attemptId,
           outcome: 'win',
-          pgn: SCHOLARS_MATE_7_PLY_PGN,
+          pgn: '',
           playerColor: 'w',
         },
         clock + 90_000,
       );
       expect(victory.voiceUnlocked).toBe(true);
       expect(victory.voiceNewlyUnlocked).toBe(true);
+      expect(victory.gemsAwarded).toBe(5);
       expect(db.getVoiceUnlockForUser(user.id, 'luffy').unlocked).toBe(true);
       expect(
         db
           .getVoiceUnlocksForUser(user.id)
           .some((u: { voiceId: string }) => u.voiceId === 'luffy'),
       ).toBe(true);
+
+      // MEDIUM-02: Replaying `completeLuffyBossChallenge` on the already-consumed attemptId MUST throw 409!
+      expect(() =>
+        db.completeLuffyBossChallenge(
+          user.id,
+          {
+            attemptId: att5.attemptId,
+            outcome: 'win',
+            pgn: '',
+            playerColor: 'w',
+          },
+          clock + 91_000,
+        ),
+      ).toThrow(/kết thúc|không tồn tại|trước đó/i);
     } finally {
       db.close();
     }

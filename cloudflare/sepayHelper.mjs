@@ -14,14 +14,14 @@ export const VOICE_CHEST_COST_GEMS = 10;
 
 export const VOICE_CHEST_POOL = [
   {
-    voiceId: 'mahiru',
-    nameVi: 'Trợ Lý Mahiru',
+    voiceId: 'doraemon',
+    nameVi: 'Mèo Ú Doraemon',
     rarity: 'milspec',
     rarityLabelVi: 'Tinh Anh',
     colorHex: '#38BDF8',
     weight: 24,
-    thumbSrc: '/assets/chest/voices/mahiru.png',
-    taglineVi: 'Giọng trợ lý học đường dịu dàng, chuẩn mực và rõ chữ',
+    thumbSrc: '/assets/chest/voices/doraemon.png',
+    taglineVi: 'Giọng Mèo Ú thế kỷ 22 lanh lảnh, vui nhộn kèm túi bảo bối chiến thuật',
   },
   {
     voiceId: 'dopamine',
@@ -73,12 +73,26 @@ function cryptoRandomFloat() {
 
 const GIFT_CODE_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789'; // 36 chars (252 = 36 * 7 unbiased threshold)
 
+export const LEGACY_VOICE_CHEST_META = {
+  mahiru: {
+    voiceId: 'mahiru',
+    nameVi: 'Trợ Lý Mahiru',
+    rarity: 'milspec',
+    rarityLabelVi: 'Tinh Anh',
+    colorHex: '#38BDF8',
+    weight: 0,
+    thumbSrc: '/assets/chest/voices/mahiru.png',
+    taglineVi: 'Giọng trợ lý học đường dịu dàng, chuẩn mực và rõ chữ',
+  },
+};
+
 export const VOICE_INVITE_CODE_SALTS = {
   mahiru: 'duckchess-mahiru-internal-v1:',
   dopamine: 'duckchess-dopamine-internal-v1:',
   aatrox: 'duckchess-aatrox-internal-v1:',
   rem: 'duckchess-rem-internal-v1:',
   luffy: 'duckchess-luffy-internal-v1:',
+  doraemon: 'duckchess-doraemon-internal-v1:',
 };
 
 export function generateRandomAlnum16() {
@@ -145,10 +159,38 @@ export function pickRandomVoiceFromChest(
   return VOICE_CHEST_POOL[VOICE_CHEST_POOL.length - 1];
 }
 
-export function mapVoiceChestHistoryRow(row) {
+export function pickRandomUnownedVoiceFromChest(
+  ownedVoiceIds = [],
+  randomFloatFn = cryptoRandomFloat,
+) {
+  const ownedSet = new Set(
+    (Array.isArray(ownedVoiceIds) ? ownedVoiceIds : []).map((v) => String(v || '').trim()),
+  );
+  const candidates = VOICE_CHEST_POOL.filter((item) => !ownedSet.has(item.voiceId));
+  if (candidates.length === 0) return null;
+  const totalWeight = candidates.reduce((sum, item) => sum + item.weight, 0);
+  const rand = Math.max(0, Math.min(0.999999999, Number(randomFloatFn()) || 0));
+  let cursor = rand * totalWeight;
+  for (const item of candidates) {
+    cursor -= item.weight;
+    if (cursor <= 0) return item;
+  }
+  return candidates[candidates.length - 1];
+}
+
+export function mapVoiceChestHistoryRow(row, resolvedGiftCode = undefined) {
   const vid = String(row?.voice_id || '');
-  const meta = VOICE_CHEST_POOL.find((p) => p.voiceId === vid) || VOICE_CHEST_POOL[0];
+  const meta =
+    VOICE_CHEST_POOL.find((p) => p.voiceId === vid) ||
+    LEGACY_VOICE_CHEST_META[vid] ||
+    VOICE_CHEST_POOL[0];
   const outcomeType = row?.outcome_type === 'duplicate_code' ? 'duplicate_code' : 'unlocked';
+  const rawGift =
+    resolvedGiftCode !== undefined
+      ? resolvedGiftCode
+      : row?.gift_code
+        ? String(row.gift_code)
+        : null;
   return {
     id: Number(row?.id || 0),
     voiceId: meta.voiceId,
@@ -158,7 +200,7 @@ export function mapVoiceChestHistoryRow(row) {
     colorHex: meta.colorHex,
     thumbSrc: meta.thumbSrc,
     outcomeType,
-    giftCode: outcomeType === 'duplicate_code' && row?.gift_code ? String(row.gift_code) : null,
+    giftCode: outcomeType === 'duplicate_code' && rawGift ? String(rawGift) : null,
     codeRedeemed: Boolean(row?.redeemed_user_id),
     codeRedeemedAt: row?.redeemed_at ? String(row.redeemed_at) : null,
     spentGems: Number(row?.spent_gems || VOICE_CHEST_COST_GEMS),
@@ -242,6 +284,52 @@ export function buildSepayTransferMemo(publicCode) {
   return `DCGEM${suffix}`;
 }
 
+export function normalizeSepayBankAccount(raw) {
+  return String(raw ?? '')
+    .replace(/[^A-Z0-9]/gi, '')
+    .toUpperCase();
+}
+
+export function buildCanonicalSepayTxKey(payload) {
+  const rawBodyId =
+    payload?.id !== undefined && payload?.id !== null ? String(payload.id).trim() : '';
+  const rawRefCode =
+    payload?.referenceCode !== undefined && payload?.referenceCode !== null
+      ? String(payload.referenceCode).trim()
+      : '';
+  if (rawBodyId && rawBodyId.length <= 64) {
+    return `id:${rawBodyId}`;
+  }
+  if (rawRefCode && rawRefCode.length <= 64) {
+    const gwNorm = String(payload?.gateway || 'unk').trim().toUpperCase().slice(0, 24) || 'UNK';
+    return `ref:${gwNorm}:${rawRefCode}`;
+  }
+  return '';
+}
+
+/**
+ * Returns `true` when a single transfer memo attempts "double-dipping" by embedding BOTH
+ * a Gem Donate prefix (`DCGEM...`) AND an Extension VIP token (`DUCK...` / `DC-123456`).
+ */
+export function hasConflictingDualSepayMemos(payloadOrText) {
+  const combined =
+    typeof payloadOrText === 'string'
+      ? payloadOrText
+      : [payloadOrText?.code, payloadOrText?.content, payloadOrText?.description]
+          .filter(Boolean)
+          .map((v) => String(v))
+          .join(' ');
+  const upper = combined.toUpperCase();
+  const hasGemCode = /DCGEM[\s._-]*(?:DC[\s._-]*)?[0-9A-Z]{6}(?![0-9A-Z])/i.test(upper);
+  if (!hasGemCode) return false;
+  // Strip legitimate `DCGEM...` occurrences, then test if an Extension VIP `DUCK...` or `DC-...` token STILL remains!
+  const stripped = upper.replace(/DCGEM[\s._-]*(?:DC[\s._-]*)?[0-9A-Z]{6}(?![0-9A-Z])/gi, ' ');
+  const hasExtVipCode =
+    /\b(?:DUCK|DC)[\s._-]*\d{5,8}\b/.test(stripped) ||
+    /\bDUCK[\s._-]*[A-Z0-9]{4,16}\b/.test(stripped);
+  return hasExtVipCode;
+}
+
 /**
  * Extracts normalized `DC-XXXXXX` public code strictly from Gem-prefixed SePay webhook payloads
  * (`code`, `content`, `description`), preventing cross-crediting with Extension VIP webhooks.
@@ -251,6 +339,7 @@ export function extractPublicCodeFromSepayPayload(payload) {
     .filter(Boolean)
     .map((v) => String(v))
     .join(' ');
+  if (hasConflictingDualSepayMemos(combined)) return null;
   const match = /DCGEM[\s._-]*(?:DC[\s._-]*)?([0-9A-Z]{6})(?![0-9A-Z])/i.exec(combined);
   if (!match) return null;
   return `DC-${match[1].toUpperCase()}`;

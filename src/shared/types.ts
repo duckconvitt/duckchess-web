@@ -11,7 +11,8 @@ export type VoiceGender =
   | 'dopamine'
   | 'aatrox'
   | 'rem'
-  | 'luffy';
+  | 'luffy'
+  | 'doraemon';
 
 export type EloTier = 'beginner' | 'novice' | 'intermediate' | 'club' | 'advanced';
 
@@ -544,7 +545,7 @@ export type GemTransactionKind =
   | 'sepay_donate'
   | 'voice_chest_open';
 
-export type SpecialVoiceId = 'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy';
+export type SpecialVoiceId = 'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy' | 'doraemon';
 
 export type VoiceChestRarity =
   | 'milspec'

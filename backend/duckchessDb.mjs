@@ -15,6 +15,7 @@ import {
 import {
   buildLuffyBossStatusPayload,
   computeLuffyRaidTier,
+  executeAuthoritativeLuffyTurn,
   formatLuffyCooldownVi,
   LUFFY_BOSS_ATTEMPT_TTL_MS,
   LUFFY_BOSS_COOLDOWN_MS,
@@ -22,7 +23,9 @@ import {
   LUFFY_TIER_ELOS,
   verifyLuffyBossMatchPgn,
 } from '../cloudflare/luffyBossValidator.mjs';
+import { maskRedeemedGiftCode } from '../cloudflare/mahiruPack.mjs';
 import {
+  buildCanonicalSepayTxKey,
   buildSepayDonateClientConfig,
   CAMPAIGN_FULL_REWARD_GEMS,
   computeDonateGemsFromVnd,
@@ -32,9 +35,13 @@ import {
   extractPublicCodeFromSepayPayload,
   generateRandomAlnum16,
   getVietnamDateYmd,
+  hasConflictingDualSepayMemos,
   LUFFY_WIN_REWARD_GEMS,
   mapVoiceChestHistoryRow,
+  normalizeSepayBankAccount,
+  pickRandomUnownedVoiceFromChest,
   pickRandomVoiceFromChest,
+  SEPAY_MIN_DONATE_VND,
   VOICE_CHEST_COST_GEMS,
   VOICE_INVITE_CODE_SALTS,
 } from '../cloudflare/sepayHelper.mjs';
@@ -131,6 +138,55 @@ function rowToMatchRecord(row) {
   return rec;
 }
 
+function deriveGiftCodeAesKeySync(rawSecret) {
+  const baseSecret = String(rawSecret || '').trim();
+  const material =
+    baseSecret.length >= 16 ? baseSecret : 'duckchess-default-local-gift-vault-key-v1';
+  return crypto
+    .createHash('sha256')
+    .update(`duckchess-gift-code-aes-gcm-v1:${material}`, 'utf8')
+    .digest();
+}
+
+function encryptGiftCodeSync(plainCode, rawSecret) {
+  const text = String(plainCode || '').trim();
+  if (!text) return null;
+  const key = deriveGiftCodeAesKeySync(rawSecret);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const enc = Buffer.concat([cipher.update(text, 'utf8'), cipher.final(), cipher.getAuthTag()]);
+  return `enc:v1:${iv.toString('hex')}:${enc.toString('hex')}`;
+}
+
+function decryptGiftCodeSync(storedValue, rawSecret) {
+  if (!storedValue) return null;
+  const raw = String(storedValue).trim();
+  if (!raw) return null;
+  if (!raw.startsWith('enc:v1:')) return raw;
+  const parts = raw.split(':');
+  if (
+    parts.length !== 4 ||
+    !/^[0-9a-f]{24}$/i.test(parts[2]) ||
+    parts[3].length < 34 ||
+    parts[3].length % 2 !== 0 ||
+    !/^[0-9a-f]+$/i.test(parts[3])
+  ) {
+    return null;
+  }
+  try {
+    const key = deriveGiftCodeAesKeySync(rawSecret);
+    const iv = Buffer.from(parts[2], 'hex');
+    const fullBuf = Buffer.from(parts[3], 'hex');
+    const cipherBytes = fullBuf.subarray(0, fullBuf.length - 16);
+    const authTag = fullBuf.subarray(fullBuf.length - 16);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(authTag);
+    return Buffer.concat([decipher.update(cipherBytes), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
 export function createDuckChessDatabase(dbFilePath = ':memory:') {
   if (dbFilePath !== ':memory:') fs.mkdirSync(path.dirname(path.resolve(dbFilePath)), { recursive: true });
   const db = new DatabaseSync(dbFilePath);
@@ -147,19 +203,53 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     CREATE TABLE IF NOT EXISTS friendships (id INTEGER PRIMARY KEY AUTOINCREMENT, requester_id TEXT NOT NULL, addressee_id TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(requester_id, addressee_id), FOREIGN KEY (requester_id) REFERENCES users(id) ON DELETE CASCADE, FOREIGN KEY (addressee_id) REFERENCES users(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS voice_code_redemptions (code_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE, redeemed_at TEXT NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS voice_pack_redemptions (code_hash TEXT PRIMARY KEY, voice_id TEXT NOT NULL, user_id TEXT NOT NULL, redeemed_at TEXT NOT NULL, UNIQUE(user_id, voice_id), FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE);
-    CREATE TABLE IF NOT EXISTS boss_raid_progress (user_id TEXT NOT NULL, boss_id TEXT NOT NULL DEFAULT 'luffy', valid_fail_count INTEGER NOT NULL DEFAULT 0, total_attempts INTEGER NOT NULL DEFAULT 0, wins_count INTEGER NOT NULL DEFAULT 0, full_power_win INTEGER NOT NULL DEFAULT 0, best_win_ply INTEGER, active_attempt_id TEXT, active_tier INTEGER NOT NULL DEFAULT 1, active_started_at TEXT, cooldown_until TEXT, first_won_at TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, boss_id));
+    CREATE TABLE IF NOT EXISTS boss_raid_progress (user_id TEXT NOT NULL, boss_id TEXT NOT NULL DEFAULT 'luffy', valid_fail_count INTEGER NOT NULL DEFAULT 0, total_attempts INTEGER NOT NULL DEFAULT 0, wins_count INTEGER NOT NULL DEFAULT 0, full_power_win INTEGER NOT NULL DEFAULT 0, best_win_ply INTEGER, active_attempt_id TEXT, active_tier INTEGER NOT NULL DEFAULT 1, active_started_at TEXT, active_moves_json TEXT, cooldown_until TEXT, first_won_at TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, boss_id));
     CREATE TABLE IF NOT EXISTS gem_wallets (user_id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0), total_earned INTEGER NOT NULL DEFAULT 0, total_donated_vnd INTEGER NOT NULL DEFAULT 0, last_checkin_date_vn TEXT, checkin_streak INTEGER NOT NULL DEFAULT 0, total_checkins INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS gem_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, delta_gems INTEGER NOT NULL, balance_after INTEGER NOT NULL, note_vi TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sepay_webhook_logs (sepay_tx_id TEXT PRIMARY KEY, gateway TEXT, transaction_date TEXT, account_number TEXT, transfer_type TEXT NOT NULL, transfer_amount INTEGER NOT NULL, reference_code TEXT, content TEXT, matched_user_id TEXT, matched_public_code TEXT, gems_awarded INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS sepay_processed_tx (sepay_tx_id TEXT PRIMARY KEY, channel TEXT NOT NULL, created_at_ms INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS voice_chest_history (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, voice_id TEXT NOT NULL, outcome_type TEXT NOT NULL, gift_code TEXT, code_hash TEXT UNIQUE, spent_gems INTEGER NOT NULL DEFAULT 10, created_at TEXT NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE);
     CREATE INDEX IF NOT EXISTS idx_matches_user_played ON matches(user_id, played_at DESC);
     CREATE INDEX IF NOT EXISTS idx_friendships_req ON friendships(requester_id);
     CREATE INDEX IF NOT EXISTS idx_friendships_addr ON friendships(addressee_id);
     CREATE INDEX IF NOT EXISTS idx_voice_redemptions_user ON voice_code_redemptions(user_id);
     CREATE INDEX IF NOT EXISTS idx_voice_pack_redemptions_user ON voice_pack_redemptions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_gem_tx_user_created ON gem_transactions(user_id, id DESC);
     CREATE INDEX IF NOT EXISTS idx_voice_chest_history_user ON voice_chest_history(user_id, id DESC);
     CREATE INDEX IF NOT EXISTS idx_voice_chest_history_hash ON voice_chest_history(code_hash);
   `);
+  try {
+    db.exec('ALTER TABLE boss_raid_progress ADD COLUMN active_moves_json TEXT');
+  } catch {
+    // Column already exists
+  }
+
+  let txDepth = 0;
+  function runAtomicTx(fn) {
+    const sp = `sp_${txDepth}`;
+    if (txDepth === 0) db.exec('BEGIN IMMEDIATE');
+    else db.exec(`SAVEPOINT ${sp}`);
+    txDepth += 1;
+    try {
+      const out = fn();
+      txDepth -= 1;
+      if (txDepth === 0) db.exec('COMMIT');
+      else db.exec(`RELEASE SAVEPOINT ${sp}`);
+      return out;
+    } catch (err) {
+      txDepth -= 1;
+      try {
+        if (txDepth === 0) db.exec('ROLLBACK');
+        else {
+          db.exec(`ROLLBACK TO SAVEPOINT ${sp}`);
+          db.exec(`RELEASE SAVEPOINT ${sp}`);
+        }
+      } catch {
+        // Ignore rollback cleanup errors
+      }
+      throw err;
+    }
+  }
   const insertUserStmt = db.prepare('INSERT INTO users (id, username, public_code, password_hash, display_name, bio, provider, avatar_color, elo_rating, tier, xp, streak, is_pro, license_key, onboarding_completed, learner_track, profile_json, terms_accepted_at, privacy_accepted_at, consent_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
 
   if (Number(db.prepare('SELECT COUNT(*) AS cnt FROM users').get()?.cnt ?? 0) === 0) {
@@ -317,6 +407,13 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     }
     if (SEEDED_USER_IDS.has(row.id)) {
       const err = new Error('Không thể nâng cấp tài khoản mẫu hệ thống.');
+      err.statusCode = 403;
+      throw err;
+    }
+    if (row.provider === 'google') {
+      const err = new Error(
+        'Tài khoản liên kết Google không thể chuyển đổi qua luồng nâng cấp tài khoản khách.',
+      );
       err.statusCode = 403;
       throw err;
     }
@@ -620,7 +717,10 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       row.id,
     );
     const nextProfile = rowToUserProfile(db.prepare('SELECT * FROM users WHERE id = ?').get(row.id));
-    if (evaluateCurriculumCompletion(nextProfile).isFullCompleted) {
+    const isAccountSecured = Boolean(
+      row.password_hash || row.provider === 'password' || row.provider === 'google',
+    );
+    if (isAccountSecured && evaluateCurriculumCompletion(nextProfile).isFullCompleted) {
       awardGemsIdempotent({
         userId: row.id,
         idempotencyKey: `milestone:campaign_full:${row.id}`,
@@ -779,25 +879,29 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     const uid = String(userId || '').trim();
     const hash = String(codeHash || '').trim().toLowerCase();
     const vid =
-      voiceId === 'luffy'
-        ? 'luffy'
-        : voiceId === 'rem'
-          ? 'rem'
-          : voiceId === 'aatrox'
-            ? 'aatrox'
-            : voiceId === 'dopamine'
-              ? 'dopamine'
-              : 'mahiru';
+      voiceId === 'doraemon'
+        ? 'doraemon'
+        : voiceId === 'luffy'
+          ? 'luffy'
+          : voiceId === 'rem'
+            ? 'rem'
+            : voiceId === 'aatrox'
+              ? 'aatrox'
+              : voiceId === 'dopamine'
+                ? 'dopamine'
+                : 'mahiru';
     const voiceLabelVi =
-      vid === 'luffy'
-        ? 'Thuyền Trưởng Luffy'
-        : vid === 'rem'
-          ? 'Hầu Gái Rem'
-          : vid === 'aatrox'
-            ? 'Quỷ Kiếm Aatrox'
-            : vid === 'dopamine'
-              ? 'Full Thanh Đôpamine'
-              : 'Trợ Lý Mahiru';
+      vid === 'doraemon'
+        ? 'Mèo Ú Doraemon'
+        : vid === 'luffy'
+          ? 'Thuyền Trưởng Luffy'
+          : vid === 'rem'
+            ? 'Hầu Gái Rem'
+            : vid === 'aatrox'
+              ? 'Quỷ Kiếm Aatrox'
+              : vid === 'dopamine'
+                ? 'Full Thanh Đôpamine'
+                : 'Trợ Lý Mahiru';
     if (!uid || hash.length !== 64) {
       const err = new Error('Thông tin tài khoản hoặc mã nội bộ không hợp lệ.');
       err.statusCode = 400;
@@ -871,15 +975,17 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
   } = {}) {
     const hash = String(submissionHash || '').trim().toLowerCase();
     const vid =
-      voiceId === 'luffy'
-        ? 'luffy'
-        : voiceId === 'rem'
-          ? 'rem'
-          : voiceId === 'aatrox'
-            ? 'aatrox'
-            : voiceId === 'dopamine'
-              ? 'dopamine'
-              : 'mahiru';
+      voiceId === 'doraemon'
+        ? 'doraemon'
+        : voiceId === 'luffy'
+          ? 'luffy'
+          : voiceId === 'rem'
+            ? 'rem'
+            : voiceId === 'aatrox'
+              ? 'aatrox'
+              : voiceId === 'dopamine'
+                ? 'dopamine'
+                : 'mahiru';
     if (hash.length !== 64) {
       return { granted: false, reason: 'invalid_hash' };
     }
@@ -975,19 +1081,35 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     const nowIso = new Date(nowMs).toISOString();
     const cooldownUntilIso = new Date(nowMs + LUFFY_BOSS_COOLDOWN_MS).toISOString();
 
-    db.prepare(
-      `INSERT INTO boss_raid_progress (
-         user_id, boss_id, valid_fail_count, total_attempts, wins_count, full_power_win,
-         best_win_ply, active_attempt_id, active_tier, active_started_at, cooldown_until, updated_at
-       ) VALUES (?, 'luffy', 0, 1, 0, 0, NULL, ?, ?, ?, ?, ?)
-       ON CONFLICT(user_id, boss_id) DO UPDATE SET
-         total_attempts = boss_raid_progress.total_attempts + 1,
-         active_attempt_id = excluded.active_attempt_id,
-         active_tier = excluded.active_tier,
-         active_started_at = excluded.active_started_at,
-         cooldown_until = excluded.cooldown_until,
-         updated_at = excluded.updated_at`,
-    ).run(uid, attemptId, difficultyTier, nowIso, cooldownUntilIso, nowIso);
+    const startUpsert = db
+      .prepare(
+        `INSERT INTO boss_raid_progress (
+           user_id, boss_id, valid_fail_count, total_attempts, wins_count, full_power_win,
+           best_win_ply, active_attempt_id, active_tier, active_started_at, active_moves_json, cooldown_until, updated_at
+         ) VALUES (?, 'luffy', 0, 1, 0, 0, NULL, ?, ?, ?, '[]', ?, ?)
+         ON CONFLICT(user_id, boss_id) DO UPDATE SET
+           total_attempts = boss_raid_progress.total_attempts + 1,
+           active_attempt_id = excluded.active_attempt_id,
+           active_tier = excluded.active_tier,
+           active_started_at = excluded.active_started_at,
+           active_moves_json = '[]',
+           cooldown_until = excluded.cooldown_until,
+           updated_at = excluded.updated_at
+         WHERE boss_raid_progress.cooldown_until IS NULL OR boss_raid_progress.cooldown_until <= ?`,
+      )
+      .run(uid, attemptId, difficultyTier, nowIso, cooldownUntilIso, nowIso, nowIso);
+
+    if (Number(startUpsert?.changes ?? 0) !== 1) {
+      const latest = db
+        .prepare('SELECT cooldown_until FROM boss_raid_progress WHERE user_id = ? AND boss_id = ? LIMIT 1')
+        .get(uid, 'luffy');
+      const cdMs = latest?.cooldown_until ? Date.parse(String(latest.cooldown_until)) : nowMs + 60_000;
+      const remSec = Math.max(1, Math.ceil((cdMs - nowMs) / 1000));
+      const err = new Error(formatLuffyCooldownVi(remSec));
+      err.statusCode = 429;
+      err.retryAfterSec = remSec;
+      throw err;
+    }
 
     const status = getLuffyBossStatus(uid, nowMs);
     return {
@@ -995,6 +1117,76 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       difficultyTier,
       gearElos: { ...LUFFY_TIER_ELOS[difficultyTier] },
       status,
+    };
+  }
+
+  function playLuffyBossMove(userId, payload = {}, nowMs = Date.now(), rngFn = undefined) {
+    const uid = String(userId || '').trim();
+    const attemptId = String(payload?.attemptId || '').trim();
+    const playerMoveUci = String(payload?.moveUci || payload?.playerMoveUci || '').trim();
+    if (!uid || !attemptId || !playerMoveUci) {
+      const err = new Error('Thông tin nước đi khiêu chiến Boss Luffy không hợp lệ.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const row = db
+      .prepare('SELECT * FROM boss_raid_progress WHERE user_id = ? AND boss_id = ? LIMIT 1')
+      .get(uid, 'luffy');
+    if (!row || !row.active_attempt_id || String(row.active_attempt_id) !== attemptId) {
+      const err = new Error('Lượt khiêu chiến Boss Luffy đã kết thúc hoặc không tồn tại.');
+      err.statusCode = 409;
+      throw err;
+    }
+
+    if (row.active_started_at) {
+      const startedMs = Date.parse(String(row.active_started_at));
+      if (Number.isFinite(startedMs) && nowMs - startedMs > LUFFY_BOSS_ATTEMPT_TTL_MS) {
+        db.prepare(
+          'UPDATE boss_raid_progress SET active_attempt_id = NULL, updated_at = ? WHERE user_id = ? AND boss_id = ? AND active_attempt_id = ?',
+        ).run(new Date(nowMs).toISOString(), uid, 'luffy', attemptId);
+        const err = new Error('Lượt khiêu chiến đã quá hạn 25 phút.');
+        err.statusCode = 410;
+        throw err;
+      }
+    }
+
+    const prevJson = row.active_moves_json ? String(row.active_moves_json) : '[]';
+    const activeTier = Math.max(1, Math.min(3, Number(row.active_tier || 1)));
+    const turnOut = executeAuthoritativeLuffyTurn({
+      activeMovesJson: prevJson,
+      playerMoveUci,
+      difficultyTier: activeTier,
+      rngFn,
+    });
+
+    const nextJson = JSON.stringify(turnOut.nextMovesUci);
+    const upd = db
+      .prepare(
+        `UPDATE boss_raid_progress
+            SET active_moves_json = ?,
+                updated_at = ?
+          WHERE user_id = ? AND boss_id = 'luffy' AND active_attempt_id = ? AND COALESCE(active_moves_json, '[]') = ?`,
+      )
+      .run(nextJson, new Date(nowMs).toISOString(), uid, attemptId, prevJson);
+
+    if (Number(upd?.changes ?? 0) !== 1) {
+      const err = new Error('Xung đột đồng bộ nước đi với Boss Luffy. Vui lòng thử lại.');
+      err.statusCode = 409;
+      throw err;
+    }
+
+    return {
+      attemptId,
+      playerMoveSan: turnOut.playerMoveSan,
+      bossMoveUci: turnOut.bossMoveUci,
+      bossMoveSan: turnOut.bossMoveSan,
+      fenAfter: turnOut.fenAfter,
+      evalAfterCp: turnOut.evalAfterCp,
+      isCheckmateByPlayer: turnOut.isCheckmateByPlayer,
+      isBossCheckmate: turnOut.isBossCheckmate,
+      isDraw: turnOut.isDraw,
+      pliesCount: turnOut.pliesCount,
     };
   }
 
@@ -1011,6 +1203,9 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     const row = db
       .prepare('SELECT * FROM boss_raid_progress WHERE user_id = ? AND boss_id = ? LIMIT 1')
       .get(uid, 'luffy');
+    const userRow = db
+      .prepare('SELECT id, provider, password_hash FROM users WHERE id = ? LIMIT 1')
+      .get(uid);
     if (!row || !row.active_attempt_id || String(row.active_attempt_id) !== attemptId) {
       const err = new Error('Lượt khiêu chiến Boss Luffy đã kết thúc hoặc không tồn tại.');
       err.statusCode = 409;
@@ -1020,8 +1215,8 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       const startedMs = Date.parse(String(row.active_started_at));
       if (Number.isFinite(startedMs) && nowMs - startedMs > LUFFY_BOSS_ATTEMPT_TTL_MS) {
         db.prepare(
-          'UPDATE boss_raid_progress SET active_attempt_id = NULL, updated_at = ? WHERE user_id = ? AND boss_id = ?',
-        ).run(new Date(nowMs).toISOString(), uid, 'luffy');
+          'UPDATE boss_raid_progress SET active_attempt_id = NULL, updated_at = ? WHERE user_id = ? AND boss_id = ? AND active_attempt_id = ?',
+        ).run(new Date(nowMs).toISOString(), uid, 'luffy', attemptId);
         const err = new Error('Lượt khiêu chiến đã quá hạn 25 phút.');
         err.statusCode = 410;
         throw err;
@@ -1031,6 +1226,10 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       pgn: payload?.pgn || '',
       playerColor,
       outcome,
+      authoritativeMovesJson: row.active_moves_json ?? '[]',
+      finalMoveUci: payload?.finalMoveUci || '',
+      startedAtIso: row.active_started_at || undefined,
+      nowMs,
     });
     if (!pgnCheck.valid) {
       const err = new Error(pgnCheck.errorVi || 'Biên bản ván đấu Boss không hợp lệ.');
@@ -1041,11 +1240,6 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     const nowIso = new Date(nowMs).toISOString();
     const activeTier = Math.max(1, Math.min(3, Number(row.active_tier || 1)));
     if (outcome === 'win') {
-      const existingUnlock = getVoiceUnlockForUser(uid, 'luffy');
-      const rewardCodeHash = `boss_luffy_win_${uid}`.slice(0, 64);
-      db.prepare(
-        'INSERT OR IGNORE INTO voice_pack_redemptions (code_hash, voice_id, user_id, redeemed_at) VALUES (?, ?, ?, ?)',
-      ).run(rewardCodeHash, 'luffy', uid, nowIso);
       const prevBestPly =
         row.best_win_ply !== null && row.best_win_ply !== undefined
           ? Number(row.best_win_ply)
@@ -1053,25 +1247,49 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       const nextBestPly =
         prevBestPly === null ? pgnCheck.pliesCount : Math.min(prevBestPly, pgnCheck.pliesCount);
       const nextFullPower = row.full_power_win || activeTier === 1 ? 1 : 0;
+
+      const winUpd = db
+        .prepare(
+          `UPDATE boss_raid_progress
+           SET wins_count = wins_count + 1,
+               full_power_win = ?,
+               best_win_ply = ?,
+               first_won_at = COALESCE(first_won_at, ?),
+               active_attempt_id = NULL,
+               active_moves_json = NULL,
+               updated_at = ?
+           WHERE user_id = ? AND boss_id = 'luffy' AND active_attempt_id = ?`,
+        )
+        .run(nextFullPower, nextBestPly, nowIso, nowIso, uid, attemptId);
+
+      if (Number(winUpd?.changes ?? 0) !== 1) {
+        const err = new Error('Lượt khiêu chiến Boss Luffy đã được ghi nhận trước đó.');
+        err.statusCode = 409;
+        throw err;
+      }
+
+      const existingUnlock = getVoiceUnlockForUser(uid, 'luffy');
+      const rewardCodeHash = `boss_luffy_win_${uid}`.slice(0, 64);
       db.prepare(
-        `UPDATE boss_raid_progress
-         SET wins_count = wins_count + 1,
-             full_power_win = ?,
-             best_win_ply = ?,
-             first_won_at = COALESCE(first_won_at, ?),
-             active_attempt_id = NULL,
-             updated_at = ?
-         WHERE user_id = ? AND boss_id = 'luffy'`,
-      ).run(nextFullPower, nextBestPly, nowIso, nowIso, uid);
+        'INSERT OR IGNORE INTO voice_pack_redemptions (code_hash, voice_id, user_id, redeemed_at) VALUES (?, ?, ?, ?)',
+      ).run(rewardCodeHash, 'luffy', uid, nowIso);
       const status = getLuffyBossStatus(uid, nowMs);
-      const luffyGemAward = awardGemsIdempotent({
-        userId: uid,
-        idempotencyKey: `milestone:luffy_win:${uid}`,
-        kind: 'luffy_win',
-        deltaGems: LUFFY_WIN_REWARD_GEMS,
-        noteVi: 'Chiến thắng Boss Tiến Hóa Luffy (+5 Gems)',
-        nowMs,
-      });
+      const isIdentified = Boolean(
+        userRow &&
+          (userRow.provider === 'password' ||
+            userRow.provider === 'google' ||
+            Boolean(userRow.password_hash)),
+      );
+      const luffyGemAward = isIdentified
+        ? awardGemsIdempotent({
+            userId: uid,
+            idempotencyKey: `milestone:luffy_win:${uid}`,
+            kind: 'luffy_win',
+            deltaGems: LUFFY_WIN_REWARD_GEMS,
+            noteVi: 'Chiến thắng Boss Tiến Hóa Luffy (+5 Gems)',
+            nowMs,
+          })
+        : { addedGems: 0, balance: 0 };
       return {
         outcome: 'win',
         voiceUnlocked: true,
@@ -1092,13 +1310,23 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     }
 
     const pityIncremented = pgnCheck.pliesCount >= LUFFY_BOSS_PITY_MIN_PLIES;
-    db.prepare(
-      `UPDATE boss_raid_progress
-       SET valid_fail_count = valid_fail_count + ?,
-           active_attempt_id = NULL,
-           updated_at = ?
-       WHERE user_id = ? AND boss_id = 'luffy'`,
-    ).run(pityIncremented ? 1 : 0, nowIso, uid);
+    const lossUpd = db
+      .prepare(
+        `UPDATE boss_raid_progress
+         SET valid_fail_count = valid_fail_count + ?,
+             active_attempt_id = NULL,
+             active_moves_json = NULL,
+             updated_at = ?
+         WHERE user_id = ? AND boss_id = 'luffy' AND active_attempt_id = ?`,
+      )
+      .run(pityIncremented ? 1 : 0, nowIso, uid, attemptId);
+
+    if (Number(lossUpd?.changes ?? 0) !== 1) {
+      const err = new Error('Lượt khiêu chiến Boss Luffy đã kết thúc trước đó.');
+      err.statusCode = 409;
+      throw err;
+    }
+
     const status = getLuffyBossStatus(uid, nowMs);
     return {
       outcome,
@@ -1120,6 +1348,22 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     ).run(uid, nowIso);
   }
 
+  function assertIdentifiedUserForGemEconomy(userRow) {
+    const ok = Boolean(
+      userRow &&
+        (userRow.provider === 'password' ||
+          userRow.provider === 'google' ||
+          Boolean(userRow.password_hash)),
+    );
+    if (!ok) {
+      const err = new Error(
+        'Vui lòng đặt mật khẩu bảo vệ tài khoản hoặc đăng nhập Google trước khi điểm danh nhận Gem và mở Rương Giọng Đọc.',
+      );
+      err.statusCode = 403;
+      throw err;
+    }
+  }
+
   function awardGemsIdempotent({
     userId,
     idempotencyKey,
@@ -1136,53 +1380,52 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     const vnd = Math.max(0, Math.floor(Number(donatedVnd) || 0));
     const nowIso = new Date(nowMs).toISOString();
 
-    ensureUserGemWalletRow(uid, nowIso);
-    if (!uid || !idem || delta <= 0) {
-      const w = db.prepare('SELECT balance FROM gem_wallets WHERE user_id = ?').get(uid);
-      return { newlyCredited: false, addedGems: 0, balance: Number(w?.balance || 0) };
-    }
+    return runAtomicTx(() => {
+      ensureUserGemWalletRow(uid, nowIso);
+      if (!uid || !idem || delta <= 0) {
+        const w = db.prepare('SELECT balance FROM gem_wallets WHERE user_id = ?').get(uid);
+        return { newlyCredited: false, addedGems: 0, balance: Number(w?.balance || 0) };
+      }
 
-    const ins = db
-      .prepare(
-        'INSERT OR IGNORE INTO gem_transactions (user_id, idempotency_key, kind, delta_gems, balance_after, note_vi, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)',
-      )
-      .run(uid, idem, kind, delta, String(noteVi || ''), nowIso);
+      const ins = db
+        .prepare(
+          `INSERT OR IGNORE INTO gem_transactions (user_id, idempotency_key, kind, delta_gems, balance_after, note_vi, created_at)
+           VALUES (?, ?, ?, ?, COALESCE((SELECT balance FROM gem_wallets WHERE user_id = ?), 0) + ?, ?, ?)`,
+        )
+        .run(uid, idem, kind, delta, uid, delta, String(noteVi || ''), nowIso);
 
-    if (Number(ins?.changes ?? 0) !== 1) {
-      const w = db.prepare('SELECT balance FROM gem_wallets WHERE user_id = ?').get(uid);
-      return { newlyCredited: false, addedGems: 0, balance: Number(w?.balance || 0) };
-    }
+      if (Number(ins?.changes ?? 0) !== 1) {
+        const w = db.prepare('SELECT balance FROM gem_wallets WHERE user_id = ?').get(uid);
+        return { newlyCredited: false, addedGems: 0, balance: Number(w?.balance || 0) };
+      }
 
-    if (checkinUpdate) {
-      db.prepare(
-        `UPDATE gem_wallets
-         SET balance = balance + ?,
-             total_earned = total_earned + ?,
-             last_checkin_date_vn = ?,
-             checkin_streak = ?,
-             total_checkins = total_checkins + 1,
-             updated_at = ?
-         WHERE user_id = ?`,
-      ).run(delta, delta, checkinUpdate.todayVn, checkinUpdate.nextStreak, nowIso, uid);
-    } else {
-      db.prepare(
-        `UPDATE gem_wallets
-         SET balance = balance + ?,
-             total_earned = total_earned + ?,
-             total_donated_vnd = total_donated_vnd + ?,
-             updated_at = ?
-         WHERE user_id = ?`,
-      ).run(delta, delta, vnd, nowIso, uid);
-    }
+      if (checkinUpdate) {
+        db.prepare(
+          `UPDATE gem_wallets
+           SET balance = balance + ?,
+               total_earned = total_earned + ?,
+               last_checkin_date_vn = ?,
+               checkin_streak = ?,
+               total_checkins = total_checkins + 1,
+               updated_at = ?
+           WHERE user_id = ?`,
+        ).run(delta, delta, checkinUpdate.todayVn, checkinUpdate.nextStreak, nowIso, uid);
+      } else {
+        db.prepare(
+          `UPDATE gem_wallets
+           SET balance = balance + ?,
+               total_earned = total_earned + ?,
+               total_donated_vnd = total_donated_vnd + ?,
+               updated_at = ?
+           WHERE user_id = ?`,
+        ).run(delta, delta, vnd, nowIso, uid);
+      }
 
-    const newBalance = Number(
-      db.prepare('SELECT balance FROM gem_wallets WHERE user_id = ?').get(uid)?.balance || 0,
-    );
-    db.prepare('UPDATE gem_transactions SET balance_after = ? WHERE idempotency_key = ?').run(
-      newBalance,
-      idem,
-    );
-    return { newlyCredited: true, addedGems: delta, balance: newBalance };
+      const newBalance = Number(
+        db.prepare('SELECT balance FROM gem_wallets WHERE user_id = ?').get(uid)?.balance || 0,
+      );
+      return { newlyCredited: true, addedGems: delta, balance: newBalance };
+    });
   }
 
   function hasLuffyBossVictoryInDb(uid) {
@@ -1204,12 +1447,18 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       err.statusCode = 404;
       throw err;
     }
+    assertIdentifiedUserForGemEconomy(userRow);
+
     ensureUserGemWalletRow(uid, new Date(nowMs).toISOString());
     const profile = rowToUserProfile(userRow);
     const curriculumInfo = evaluateCurriculumCompletion(profile);
     const luffyWon = hasLuffyBossVictoryInDb(uid);
 
-    if (curriculumInfo.isFullCompleted) {
+    const isAccountSecured = Boolean(
+      userRow.password_hash || userRow.provider === 'password' || userRow.provider === 'google',
+    );
+
+    if (isAccountSecured && curriculumInfo.isFullCompleted) {
       awardGemsIdempotent({
         userId: uid,
         idempotencyKey: `milestone:campaign_full:${uid}`,
@@ -1219,7 +1468,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
         nowMs,
       });
     }
-    if (luffyWon) {
+    if (isAccountSecured && luffyWon) {
       awardGemsIdempotent({
         userId: uid,
         idempotencyKey: `milestone:luffy_win:${uid}`,
@@ -1249,10 +1498,22 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
            FROM voice_chest_history h
            LEFT JOIN voice_pack_redemptions r ON r.code_hash = h.code_hash
           WHERE h.user_id = ?
-          ORDER BY h.id DESC
+          ORDER BY CASE WHEN h.outcome_type = 'duplicate_code' AND r.user_id IS NULL THEN 0 ELSE 1 END ASC, h.id DESC
           LIMIT 30`,
       )
       .all(uid);
+
+    const vaultSecret = envLike?.VOICE_GRANT_HMAC_SECRET || '';
+    const resolvedChestHistory = chestRows.map((row) => {
+      if (row?.outcome_type !== 'duplicate_code' || !row?.gift_code) {
+        return mapVoiceChestHistoryRow(row, null);
+      }
+      const decrypted = decryptGiftCodeSync(row.gift_code, vaultSecret);
+      const visibleCode = row?.redeemed_user_id
+        ? maskRedeemedGiftCode(decrypted || '')
+        : decrypted;
+      return mapVoiceChestHistoryRow(row, visibleCode);
+    });
 
     const todayVn = getVietnamDateYmd(nowMs);
     const lastCheckin = walletRow?.last_checkin_date_vn ? String(walletRow.last_checkin_date_vn) : null;
@@ -1293,19 +1554,23 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
         noteVi: String(t.note_vi || ''),
         createdAt: String(t.created_at),
       })),
-      chestHistory: chestRows.map(mapVoiceChestHistoryRow),
+      chestHistory: resolvedChestHistory,
       donate: buildSepayDonateClientConfig(envLike, userRow.public_code),
     };
   }
 
   function claimDailyGemCheckin(userId, envLike = process.env, nowMs = Date.now()) {
     const uid = String(userId || '').trim();
-    const userRow = db.prepare('SELECT id FROM users WHERE id = ? LIMIT 1').get(uid);
+    const userRow = db
+      .prepare('SELECT id, provider, password_hash FROM users WHERE id = ? LIMIT 1')
+      .get(uid);
     if (!userRow) {
       const err = new Error('Không tìm thấy tài khoản người dùng.');
       err.statusCode = 404;
       throw err;
     }
+    assertIdentifiedUserForGemEconomy(userRow);
+
     const todayVn = getVietnamDateYmd(nowMs);
     ensureUserGemWalletRow(uid, new Date(nowMs).toISOString());
     const walletRow = db
@@ -1349,6 +1614,8 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       err.statusCode = 404;
       throw err;
     }
+    assertIdentifiedUserForGemEconomy(userRow);
+
     const key = String(milestoneKey || '').trim();
     if (key === 'campaign_full') {
       const curInfo = evaluateCurriculumCompletion(rowToUserProfile(userRow));
@@ -1438,25 +1705,24 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     randomFloatFn = undefined,
   ) {
     const uid = String(userId || '').trim();
-    const userRow = db.prepare('SELECT id FROM users WHERE id = ? LIMIT 1').get(uid);
+    const userRow = db
+      .prepare('SELECT id, provider, password_hash FROM users WHERE id = ? LIMIT 1')
+      .get(uid);
     if (!userRow) {
       const err = new Error('Không tìm thấy tài khoản người dùng.');
       err.statusCode = 404;
       throw err;
     }
+    assertIdentifiedUserForGemEconomy(userRow);
 
     const nowIso = new Date(nowMs).toISOString();
     ensureUserGemWalletRow(uid, nowIso);
 
-    const deductRes = db
-      .prepare(
-        'UPDATE gem_wallets SET balance = balance - ?, updated_at = ? WHERE user_id = ? AND balance >= ?',
-      )
-      .run(VOICE_CHEST_COST_GEMS, nowIso, uid, VOICE_CHEST_COST_GEMS);
-
-    if (Number(deductRes?.changes ?? 0) !== 1) {
-      const wRow = db.prepare('SELECT balance FROM gem_wallets WHERE user_id = ? LIMIT 1').get(uid);
-      const curBal = Number(wRow?.balance || 0);
+    const walletBefore = db
+      .prepare('SELECT balance, total_donated_vnd FROM gem_wallets WHERE user_id = ? LIMIT 1')
+      .get(uid);
+    const curBal = Number(walletBefore?.balance || 0);
+    if (curBal < VOICE_CHEST_COST_GEMS) {
       const err = new Error(
         `Số dư hiện tại của bạn là ${curBal} Gems — cần đủ ${VOICE_CHEST_COST_GEMS} Gems để mở Rương Giọng Đọc.`,
       );
@@ -1464,61 +1730,114 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       throw err;
     }
 
+    const isVerifiedDonor = Number(walletBefore?.total_donated_vnd || 0) >= SEPAY_MIN_DONATE_VND;
     const existingUnlocks = getVoiceUnlocksForUser(uid);
     const ownedSet = new Set(existingUnlocks.map((u) => u.voiceId));
-    const winner = pickRandomVoiceFromChest([...ownedSet], randomFloatFn);
+    let winner = pickRandomVoiceFromChest([...ownedSet], randomFloatFn);
+
+    if (ownedSet.has(winner.voiceId) && !isVerifiedDonor) {
+      const unownedCandidate = pickRandomUnownedVoiceFromChest([...ownedSet], randomFloatFn);
+      if (!unownedCandidate) {
+        const err = new Error(
+          'Bạn đã sưu tầm đủ 5/5 giọng đọc trong Rương! Tính năng đúc Mã Gift Code trùng để tặng bạn bè chỉ mở cho tài khoản đã từng ủng hộ qua SePay (tối thiểu 10.000đ). Hệ thống giữ nguyên số Gem của bạn.',
+        );
+        err.statusCode = 403;
+        throw err;
+      }
+      winner = unownedCandidate;
+    }
 
     let outcomeType = 'unlocked';
     let giftCode = null;
+    let encryptedGiftCode = null;
     let historyCodeHash = null;
 
-    if (!ownedSet.has(winner.voiceId)) {
-      const directHash = `gem_chest_${uid}_${winner.voiceId}`.slice(0, 64);
-      const unlockIns = db
-        .prepare(
-          'INSERT OR IGNORE INTO voice_pack_redemptions (code_hash, voice_id, user_id, redeemed_at) VALUES (?, ?, ?, ?)',
-        )
-        .run(directHash, winner.voiceId, uid, nowIso);
-
-      if (Number(unlockIns?.changes ?? 0) !== 1) {
-        const minted = mintNodeVoiceGiftCodeSync(winner.voiceId);
-        outcomeType = 'duplicate_code';
-        giftCode = minted.giftCode;
-        historyCodeHash = minted.codeHash;
-      }
-    } else {
+    if (ownedSet.has(winner.voiceId)) {
       const minted = mintNodeVoiceGiftCodeSync(winner.voiceId);
       outcomeType = 'duplicate_code';
       giftCode = minted.giftCode;
       historyCodeHash = minted.codeHash;
+      encryptedGiftCode = encryptGiftCodeSync(
+        minted.giftCode,
+        envLike?.VOICE_GRANT_HMAC_SECRET || '',
+      );
     }
 
-    const histIns = db
-      .prepare(
-        'INSERT INTO voice_chest_history (user_id, voice_id, outcome_type, gift_code, code_hash, spent_gems, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      )
-      .run(uid, winner.voiceId, outcomeType, giftCode, historyCodeHash, VOICE_CHEST_COST_GEMS, nowIso);
-    const chestHistoryId = Number(histIns?.lastInsertRowid || 0);
-
-    const wAfter = db.prepare('SELECT balance FROM gem_wallets WHERE user_id = ? LIMIT 1').get(uid);
-    const balanceAfter = Number(wAfter?.balance || 0);
     const idemKey = `chest_open:${uid}:${winner.voiceId}:${nowMs}_${crypto.randomBytes(4).toString('hex')}`;
     const txNoteVi =
       outcomeType === 'duplicate_code'
         ? `Mở Rương Giọng Đọc (-${VOICE_CHEST_COST_GEMS} Gems) → Trùng ${winner.nameVi} (Nhận Mã Code)`
         : `Mở Rương Giọng Đọc (-${VOICE_CHEST_COST_GEMS} Gems) → Mở khóa ${winner.nameVi}`;
 
-    db.prepare(
-      'INSERT INTO gem_transactions (user_id, idempotency_key, kind, delta_gems, balance_after, note_vi, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    ).run(
-      uid,
-      idemKey,
-      'voice_chest_open',
-      -VOICE_CHEST_COST_GEMS,
-      balanceAfter,
-      txNoteVi,
-      nowIso,
-    );
+    let chestHistoryId = 0;
+    try {
+      runAtomicTx(() => {
+        const deductRes = db
+          .prepare(
+            'UPDATE gem_wallets SET balance = balance - ?, updated_at = ? WHERE user_id = ? AND balance >= ?',
+          )
+          .run(VOICE_CHEST_COST_GEMS, nowIso, uid, VOICE_CHEST_COST_GEMS);
+
+        if (Number(deductRes?.changes ?? 0) !== 1) {
+          const wRow = db
+            .prepare('SELECT balance FROM gem_wallets WHERE user_id = ? LIMIT 1')
+            .get(uid);
+          const err = new Error(
+            `Số dư hiện tại của bạn là ${Number(wRow?.balance || 0)} Gems — cần đủ ${VOICE_CHEST_COST_GEMS} Gems để mở Rương Giọng Đọc.`,
+          );
+          err.statusCode = 400;
+          throw err;
+        }
+
+        if (outcomeType === 'unlocked') {
+          const directHash = `gem_chest_${uid}_${winner.voiceId}`.slice(0, 64);
+          db.prepare(
+            'INSERT INTO voice_pack_redemptions (code_hash, voice_id, user_id, redeemed_at) VALUES (?, ?, ?, ?)',
+          ).run(directHash, winner.voiceId, uid, nowIso);
+        }
+
+        const histIns = db
+          .prepare(
+            'INSERT INTO voice_chest_history (user_id, voice_id, outcome_type, gift_code, code_hash, spent_gems, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          )
+          .run(
+            uid,
+            winner.voiceId,
+            outcomeType,
+            encryptedGiftCode,
+            historyCodeHash,
+            VOICE_CHEST_COST_GEMS,
+            nowIso,
+          );
+        chestHistoryId = Number(histIns?.lastInsertRowid || 0);
+
+        const wAfter = db
+          .prepare('SELECT balance FROM gem_wallets WHERE user_id = ? LIMIT 1')
+          .get(uid);
+        const balanceAfter = Number(wAfter?.balance || 0);
+
+        db.prepare(
+          'INSERT INTO gem_transactions (user_id, idempotency_key, kind, delta_gems, balance_after, note_vi, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ).run(
+          uid,
+          idemKey,
+          'voice_chest_open',
+          -VOICE_CHEST_COST_GEMS,
+          balanceAfter,
+          txNoteVi,
+          nowIso,
+        );
+      });
+    } catch (txErr) {
+      if (String(txErr?.message || txErr).toUpperCase().includes('UNIQUE')) {
+        const err = new Error(
+          'Phiên mở rương bị trùng thao tác đồng thời — hệ thống giữ nguyên số Gem của bạn.',
+        );
+        err.statusCode = 409;
+        throw err;
+      }
+      throw txErr;
+    }
 
     const updatedUnlocks = getVoiceUnlocksForUser(uid);
     const status = getGemWalletStatus(uid, envLike, nowMs);
@@ -1542,17 +1861,51 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     };
   }
 
-  function processSepayWebhook(payload = {}, nowMs = Date.now()) {
+  function processSepayWebhook(payload = {}, envOrNowMs = process.env, maybeNowMs = undefined) {
+    const envLike =
+      typeof envOrNowMs === 'number' || envOrNowMs === null || envOrNowMs === undefined
+        ? process.env
+        : envOrNowMs;
+    const nowMs =
+      typeof envOrNowMs === 'number'
+        ? envOrNowMs
+        : typeof maybeNowMs === 'number'
+          ? maybeNowMs
+          : Date.now();
+
+    const normExpectedAccount = normalizeSepayBankAccount(envLike?.SEPAY_ACCOUNT_NUMBER);
+    if (!normExpectedAccount || normExpectedAccount.length < 6) {
+      const err = new Error('Beneficiary bank account SEPAY_ACCOUNT_NUMBER is not configured.');
+      err.statusCode = 503;
+      throw err;
+    }
+
     const rawTxId = payload?.id !== undefined && payload?.id !== null ? String(payload.id).trim() : '';
-    if (!rawTxId || rawTxId.length > 64) {
+    const canonicalTxKey = buildCanonicalSepayTxKey(payload);
+    if (!rawTxId || rawTxId.length > 64 || !canonicalTxKey) {
       const err = new Error('Missing or invalid SePay transaction id.');
       err.statusCode = 400;
       throw err;
     }
+
+    const crossLock = db
+      .prepare('SELECT channel FROM sepay_processed_tx WHERE sepay_tx_id = ? LIMIT 1')
+      .get(canonicalTxKey);
+    if (crossLock && crossLock.channel !== 'gem_donate') {
+      return {
+        success: true,
+        duplicate: true,
+        granted: false,
+        status: 'already_credited_other_channel',
+        reason: 'already_credited_other_channel',
+        gemsAwarded: 0,
+      };
+    }
+
     const existingLog = db
       .prepare('SELECT status, gems_awarded, matched_user_id FROM sepay_webhook_logs WHERE sepay_tx_id = ? LIMIT 1')
       .get(rawTxId);
-    if (existingLog) {
+    if (existingLog && existingLog.status !== 'unmatched_user') {
       return {
         success: true,
         duplicate: true,
@@ -1580,6 +1933,30 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       return { success: true, duplicate: false, status: 'ignored_out', gemsAwarded: 0 };
     }
 
+    const normAcct = normalizeSepayBankAccount(payload?.accountNumber);
+    const normSubAcct = normalizeSepayBankAccount(payload?.subAccount);
+    if (normAcct !== normExpectedAccount && normSubAcct !== normExpectedAccount) {
+      return {
+        success: true,
+        duplicate: false,
+        granted: false,
+        status: 'account_mismatch',
+        reason: 'account_mismatch',
+        gemsAwarded: 0,
+      };
+    }
+
+    if (hasConflictingDualSepayMemos(payload)) {
+      return {
+        success: true,
+        duplicate: false,
+        granted: false,
+        status: 'ambiguous_dual_memo',
+        reason: 'ambiguous_dual_memo',
+        gemsAwarded: 0,
+      };
+    }
+
     const extractedPublicCode = extractPublicCodeFromSepayPayload(payload);
     const targetUser = extractedPublicCode
       ? db.prepare('SELECT id, public_code FROM users WHERE public_code = ? COLLATE NOCASE LIMIT 1').get(extractedPublicCode)
@@ -1587,7 +1964,18 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
 
     if (!targetUser) {
       db.prepare(
-        "INSERT OR IGNORE INTO sepay_webhook_logs (sepay_tx_id, gateway, transaction_date, account_number, transfer_type, transfer_amount, reference_code, content, matched_user_id, matched_public_code, gems_awarded, status, created_at) VALUES (?, ?, ?, ?, 'in', ?, ?, ?, NULL, ?, 0, 'unmatched_user', ?)",
+        `INSERT INTO sepay_webhook_logs (sepay_tx_id, gateway, transaction_date, account_number, transfer_type, transfer_amount, reference_code, content, matched_user_id, matched_public_code, gems_awarded, status, created_at)
+         VALUES (?, ?, ?, ?, 'in', ?, ?, ?, NULL, ?, 0, 'unmatched_user', ?)
+         ON CONFLICT(sepay_tx_id) DO UPDATE SET
+           gateway = excluded.gateway,
+           transaction_date = excluded.transaction_date,
+           account_number = excluded.account_number,
+           transfer_amount = excluded.transfer_amount,
+           reference_code = excluded.reference_code,
+           content = excluded.content,
+           matched_public_code = excluded.matched_public_code,
+           created_at = excluded.created_at
+         WHERE sepay_webhook_logs.status = 'unmatched_user'`,
       ).run(rawTxId, gateway, transactionDate, accountNumber, transferAmount, referenceCode, content, extractedPublicCode, nowIso);
       return { success: true, duplicate: false, status: 'unmatched_user', gemsAwarded: 0 };
     }
@@ -1595,40 +1983,130 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     const gemsToAward = computeDonateGemsFromVnd(transferAmount);
     if (gemsToAward <= 0) {
       db.prepare(
-        "INSERT OR IGNORE INTO sepay_webhook_logs (sepay_tx_id, gateway, transaction_date, account_number, transfer_type, transfer_amount, reference_code, content, matched_user_id, matched_public_code, gems_awarded, status, created_at) VALUES (?, ?, ?, ?, 'in', ?, ?, ?, ?, ?, 0, 'below_minimum', ?)",
+        `INSERT INTO sepay_webhook_logs (sepay_tx_id, gateway, transaction_date, account_number, transfer_type, transfer_amount, reference_code, content, matched_user_id, matched_public_code, gems_awarded, status, created_at)
+         VALUES (?, ?, ?, ?, 'in', ?, ?, ?, ?, ?, 0, 'below_minimum', ?)
+         ON CONFLICT(sepay_tx_id) DO UPDATE SET
+           matched_user_id = excluded.matched_user_id,
+           matched_public_code = excluded.matched_public_code,
+           status = 'below_minimum',
+           created_at = excluded.created_at
+         WHERE sepay_webhook_logs.status = 'unmatched_user'`,
       ).run(rawTxId, gateway, transactionDate, accountNumber, transferAmount, referenceCode, content, targetUser.id, targetUser.public_code, nowIso);
       return { success: true, duplicate: false, status: 'below_minimum', gemsAwarded: 0, userId: targetUser.id };
     }
 
-    const logIns = db
-      .prepare(
-        "INSERT OR IGNORE INTO sepay_webhook_logs (sepay_tx_id, gateway, transaction_date, account_number, transfer_type, transfer_amount, reference_code, content, matched_user_id, matched_public_code, gems_awarded, status, created_at) VALUES (?, ?, ?, ?, 'in', ?, ?, ?, ?, ?, ?, 'credited', ?)",
-      )
-      .run(rawTxId, gateway, transactionDate, accountNumber, transferAmount, referenceCode, content, targetUser.id, targetUser.public_code, gemsToAward, nowIso);
-
-    if (Number(logIns?.changes ?? 0) !== 1) {
-      return { success: true, duplicate: true, status: 'credited', gemsAwarded: 0, userId: targetUser.id };
-    }
-
+    ensureUserGemWalletRow(targetUser.id, nowIso);
     const vndFormatted = transferAmount.toLocaleString('vi-VN');
-    const awarded = awardGemsIdempotent({
-      userId: targetUser.id,
-      idempotencyKey: `sepay:tx:${rawTxId}`,
-      kind: 'sepay_donate',
-      deltaGems: gemsToAward,
-      donatedVnd: transferAmount,
-      noteVi: `Tri ân ủng hộ ${vndFormatted}đ qua SePay (+${gemsToAward} Gems)`,
-      nowMs,
-    });
-    return {
-      success: true,
-      duplicate: !awarded.newlyCredited,
-      status: 'credited',
-      gemsAwarded: awarded.addedGems,
-      balance: awarded.balance,
-      userId: targetUser.id,
-      publicCode: targetUser.public_code,
-    };
+    const idemKey = `sepay:tx:${rawTxId}`;
+    const noteVi = `Tri ân ủng hộ ${vndFormatted}đ qua SePay (+${gemsToAward} Gems)`;
+
+    try {
+      let nextBalance = 0;
+      let logChanges = 0;
+      runAtomicTx(() => {
+        db.prepare(
+          "INSERT INTO sepay_processed_tx (sepay_tx_id, channel, created_at_ms) VALUES (?, 'gem_donate', ?)",
+        ).run(canonicalTxKey, nowMs);
+
+        const logIns = db
+          .prepare(
+            `INSERT INTO sepay_webhook_logs (sepay_tx_id, gateway, transaction_date, account_number, transfer_type, transfer_amount, reference_code, content, matched_user_id, matched_public_code, gems_awarded, status, created_at)
+             VALUES (?, ?, ?, ?, 'in', ?, ?, ?, ?, ?, ?, 'credited', ?)
+             ON CONFLICT(sepay_tx_id) DO UPDATE SET
+               gateway = excluded.gateway,
+               transaction_date = excluded.transaction_date,
+               account_number = excluded.account_number,
+               transfer_amount = excluded.transfer_amount,
+               reference_code = excluded.reference_code,
+               content = excluded.content,
+               matched_user_id = excluded.matched_user_id,
+               matched_public_code = excluded.matched_public_code,
+               gems_awarded = excluded.gems_awarded,
+               status = 'credited',
+               created_at = excluded.created_at
+             WHERE sepay_webhook_logs.status = 'unmatched_user'`,
+          )
+          .run(
+            rawTxId,
+            gateway,
+            transactionDate,
+            accountNumber,
+            transferAmount,
+            referenceCode,
+            content,
+            targetUser.id,
+            targetUser.public_code,
+            gemsToAward,
+            nowIso,
+          );
+        logChanges = Number(logIns?.changes ?? 0);
+        if (logChanges === 1) {
+          db.prepare(
+            `INSERT INTO gem_transactions (user_id, idempotency_key, kind, delta_gems, balance_after, note_vi, created_at)
+             VALUES (?, ?, 'sepay_donate', ?, COALESCE((SELECT balance FROM gem_wallets WHERE user_id = ?), 0) + ?, ?, ?)`,
+          ).run(targetUser.id, idemKey, gemsToAward, targetUser.id, gemsToAward, noteVi, nowIso);
+
+          db.prepare(
+            `UPDATE gem_wallets
+                SET balance = balance + ?,
+                    total_earned = total_earned + ?,
+                    total_donated_vnd = total_donated_vnd + ?,
+                    updated_at = ?
+              WHERE user_id = ?`,
+          ).run(gemsToAward, gemsToAward, transferAmount, nowIso, targetUser.id);
+        }
+
+        const wAfter = db
+          .prepare('SELECT balance FROM gem_wallets WHERE user_id = ? LIMIT 1')
+          .get(targetUser.id);
+        nextBalance = Number(wAfter?.balance || 0);
+      });
+
+      if (logChanges !== 1) {
+        return {
+          success: true,
+          duplicate: true,
+          status: 'credited',
+          gemsAwarded: 0,
+          balance: nextBalance,
+          userId: targetUser.id,
+        };
+      }
+
+      return {
+        success: true,
+        duplicate: false,
+        status: 'credited',
+        gemsAwarded: gemsToAward,
+        balance: nextBalance,
+        userId: targetUser.id,
+        publicCode: targetUser.public_code,
+      };
+    } catch (txErr) {
+      if (String(txErr?.message || txErr).toUpperCase().includes('UNIQUE')) {
+        const afterCross = db
+          .prepare('SELECT channel FROM sepay_processed_tx WHERE sepay_tx_id = ? LIMIT 1')
+          .get(canonicalTxKey);
+        if (afterCross && afterCross.channel !== 'gem_donate') {
+          return {
+            success: true,
+            duplicate: true,
+            granted: false,
+            status: 'already_credited_other_channel',
+            reason: 'already_credited_other_channel',
+            gemsAwarded: 0,
+          };
+        }
+        return {
+          success: true,
+          duplicate: true,
+          status: 'credited',
+          gemsAwarded: 0,
+          userId: targetUser.id,
+        };
+      }
+      throw txErr;
+    }
   }
 
   return {
@@ -1636,7 +2114,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     getUserBySessionToken, getUserById, syncLocalUser, updateUserProfile, applyProgressAction, searchUsers, sendFriendRequest,
     respondFriendRequest, getFriendshipOverview, recordMatch, listMatches,
     getVoiceUnlocksForUser, getVoiceUnlockForUser, redeemVoiceInviteCode, grantVoiceFromFormSubmission,
-    getLuffyBossStatus, startLuffyBossChallenge, completeLuffyBossChallenge,
+    getLuffyBossStatus, startLuffyBossChallenge, playLuffyBossMove, completeLuffyBossChallenge,
     getGemWalletStatus, claimDailyGemCheckin, claimGemMilestone, isValidChestGiftCodeHash, openVoiceChest, processSepayWebhook,
   };
 }

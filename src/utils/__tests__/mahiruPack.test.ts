@@ -8,11 +8,14 @@ import {
 import {
   composeDynamicChessPhraseSlugs,
   concatMp3Buffers,
+  decryptStoredGiftCode,
   detectInviteCodeVoiceId,
+  encryptGiftCodeForStorage,
   getVerifiedInternalCodeInfo,
   getVerifiedMahiruCodeHash,
   issueInternalVoiceGrant,
   issueMahiruUserGrant,
+  maskRedeemedGiftCode,
   resolveMahiruPackAudioBytes,
   verifyInternalVoiceGrant,
   verifyMahiruInviteCode,
@@ -268,12 +271,32 @@ describe('Protected Mahiru Pack Security & Dynamic Phrase Composer', () => {
       expect(detectInviteCodeVoiceId(luffyCode)).toBe('luffy');
       const rLuffyA = db.redeemVoiceInviteCode(userA.id, luffyHash, 'luffy');
       expect(rLuffyA.status).toBe('redeemed');
+
+      const doraemonCode = 'duckchess-doraemon-3333444455556666';
+      const doraemonHash = await mkHash('duckchess-doraemon-internal-v1:', doraemonCode);
+      expect(detectInviteCodeVoiceId(doraemonCode)).toBe('doraemon');
+      const rDorA = db.redeemVoiceInviteCode(userA.id, doraemonHash, 'doraemon');
+      expect(rDorA.status).toBe('redeemed');
+
+      // AES-256-GCM gift code vault encryption + redeemed gift code masking (`MEDIUM-03`)
+      const cipherGift = await encryptGiftCodeForStorage(
+        doraemonCode,
+        TEST_DEDICATED_GRANT_SECRET,
+      );
+      expect(cipherGift).toMatch(/^enc:v1:[0-9a-f]{24}:[0-9a-f]+$/);
+      expect(cipherGift).not.toContain(doraemonCode);
+      expect(await decryptStoredGiftCode(cipherGift, TEST_DEDICATED_GRANT_SECRET)).toBe(
+        doraemonCode,
+      );
+      expect(await decryptStoredGiftCode(cipherGift, 'wrong_secret_key_that_fails_tag_check')).toBeNull();
+      expect(maskRedeemedGiftCode(doraemonCode)).toBe('duckchess-doraemon-3333********6666');
+
       expect(
         db
           .getVoiceUnlocksForUser(userA.id)
           .map((u: { voiceId: string }) => u.voiceId)
           .sort(),
-      ).toEqual(['aatrox', 'dopamine', 'luffy', 'mahiru', 'rem']);
+      ).toEqual(['aatrox', 'dopamine', 'doraemon', 'luffy', 'mahiru', 'rem']);
     } finally {
       db.close();
     }
