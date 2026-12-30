@@ -92,15 +92,31 @@ describe('Boss Luffy Evolving Raid Mode — Gear Curve, 20m Cooldown, Pity Scali
       expect(initial.gearElos[1]).toBe(1500);
       expect(initial.voiceUnlocked).toBe(false);
 
-      // 1. Start Attempt #1 -> immediately locks 20-minute cooldown (1200s)
+      // 1. Start Attempt #1 -> cooldown is NOT running during the live match (0s)
       const att1 = db.startLuffyBossChallenge(user.id, t0);
       expect(att1.difficultyTier).toBe(1);
-      expect(att1.status.remainingCooldownSec).toBe(1200);
+      expect(att1.status.remainingCooldownSec).toBe(0);
 
-      // Calling start again 15 minutes later MUST still fail with 429 Cooldown
-      expect(() => db.startLuffyBossChallenge(user.id, t0 + 15 * 60_000)).toThrow(/hồi sức/i);
+      // Calling start again mid-match (or F5 bypass attempt) MUST seal the abandoned attempt and fail with 429!
+      const att1CheckDupDb = createDuckChessDatabase(':memory:');
+      try {
+        const { user: u2 } = att1CheckDupDb.registerAccount({
+          username: 'f5_bypasser',
+          password: 'StrongPassword123!',
+          displayName: 'Bypasser',
+          acceptTerms: true,
+          acceptPrivacy: true,
+        });
+        att1CheckDupDb.startLuffyBossChallenge(u2.id, t0);
+        expect(() => att1CheckDupDb.startLuffyBossChallenge(u2.id, t0 + 15 * 60_000)).toThrow(
+          /hồi sức/i,
+        );
+      } finally {
+        att1CheckDupDb.close();
+      }
 
-      // Early resign on move 2 (or forged 22-ply PGN without authoritative server moves!) does NOT increment Pity counter!
+      // Early resign on move 2 (or forged 22-ply PGN without authoritative server moves!) does NOT increment Pity counter,
+      // AND starts the full 20-minute (1200s) cooldown strictly at the moment the match ends (`t0 + 30_000`)!
       db.playLuffyBossMove(user.id, { attemptId: att1.attemptId, moveUci: 'e2e4' }, t0 + 2_000, () => 0);
       db.playLuffyBossMove(user.id, { attemptId: att1.attemptId, moveUci: 'g1f3' }, t0 + 4_000, () => 0);
       const earlyResign = db.completeLuffyBossChallenge(
@@ -115,8 +131,12 @@ describe('Boss Luffy Evolving Raid Mode — Gear Curve, 20m Cooldown, Pity Scali
       );
       expect(earlyResign.pityIncremented).toBe(false);
       expect(earlyResign.status.validFailCount).toBe(0);
+      expect(earlyResign.status.remainingCooldownSec).toBe(1200);
 
-      // 2. Simulate 4 real fought losses (>= 20 authoritative plies via playLuffyBossMove, spaced > 20m apart)
+      // 19 minutes after match start (only 18.5m after match end at t0 + 30s) MUST STILL be on cooldown!
+      expect(() => db.startLuffyBossChallenge(user.id, t0 + 19 * 60_000)).toThrow(/hồi sức/i);
+
+      // 2. Simulate 4 real fought losses (>= 20 authoritative plies via playLuffyBossMove, spaced > 20m after each game's END)
       let clock = t0 + 21 * 60_000;
       for (let failIdx = 1; failIdx <= 4; failIdx += 1) {
         const started = db.startLuffyBossChallenge(user.id, clock);
@@ -154,6 +174,7 @@ describe('Boss Luffy Evolving Raid Mode — Gear Curve, 20m Cooldown, Pity Scali
         );
         expect(done.pityIncremented).toBe(true);
         expect(done.status.validFailCount).toBe(failIdx);
+        expect(done.status.remainingCooldownSec).toBe(1200); // Full 20:00 starting from match finish (`clock + 4m`), NOT 16:00!
         clock += 25 * 60_000;
       }
 

@@ -1100,29 +1100,51 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
         throw err;
       }
     }
+    const nowIso = new Date(nowMs).toISOString();
+    if (row?.active_attempt_id) {
+      const lastTouchMs = Date.parse(String(row.updated_at || row.active_started_at || ''));
+      const implicitEndMs = Number.isFinite(lastTouchMs) ? Math.min(nowMs, lastTouchMs) : nowMs;
+      const abandonedCdUntilMs = implicitEndMs + LUFFY_BOSS_COOLDOWN_MS;
+      if (abandonedCdUntilMs > nowMs) {
+        const abandonedCdIso = new Date(abandonedCdUntilMs).toISOString();
+        db.prepare(
+          `UPDATE boss_raid_progress
+           SET active_attempt_id = NULL,
+               active_moves_json = NULL,
+               cooldown_until = ?,
+               updated_at = ?
+           WHERE user_id = ? AND boss_id = 'luffy' AND active_attempt_id = ?`,
+        ).run(abandonedCdIso, nowIso, uid, String(row.active_attempt_id));
+        const remSec = Math.max(1, Math.ceil((abandonedCdUntilMs - nowMs) / 1000));
+        const err = new Error(formatLuffyCooldownVi(remSec));
+        err.statusCode = 429;
+        err.retryAfterSec = remSec;
+        throw err;
+      }
+    }
     const validFailCount = Math.max(0, Number(row?.valid_fail_count || 0));
     const difficultyTier = computeLuffyRaidTier(validFailCount);
     const attemptId = `luffy_att_${nowMs}_${crypto.randomBytes(8).toString('hex')}`;
-    const nowIso = new Date(nowMs).toISOString();
-    const cooldownUntilIso = new Date(nowMs + LUFFY_BOSS_COOLDOWN_MS).toISOString();
+    const staleActiveCutoffIso = new Date(nowMs - LUFFY_BOSS_COOLDOWN_MS).toISOString();
 
     const startUpsert = db
       .prepare(
         `INSERT INTO boss_raid_progress (
            user_id, boss_id, valid_fail_count, total_attempts, wins_count, full_power_win,
            best_win_ply, active_attempt_id, active_tier, active_started_at, active_moves_json, cooldown_until, updated_at
-         ) VALUES (?, 'luffy', 0, 1, 0, 0, NULL, ?, ?, ?, '[]', ?, ?)
+         ) VALUES (?, 'luffy', 0, 1, 0, 0, NULL, ?, ?, ?, '[]', NULL, ?)
          ON CONFLICT(user_id, boss_id) DO UPDATE SET
            total_attempts = boss_raid_progress.total_attempts + 1,
            active_attempt_id = excluded.active_attempt_id,
            active_tier = excluded.active_tier,
            active_started_at = excluded.active_started_at,
            active_moves_json = '[]',
-           cooldown_until = excluded.cooldown_until,
+           cooldown_until = NULL,
            updated_at = excluded.updated_at
-         WHERE boss_raid_progress.cooldown_until IS NULL OR boss_raid_progress.cooldown_until <= ?`,
+         WHERE (boss_raid_progress.cooldown_until IS NULL OR boss_raid_progress.cooldown_until <= ?)
+           AND (boss_raid_progress.active_attempt_id IS NULL OR boss_raid_progress.updated_at <= ?)`,
       )
-      .run(uid, attemptId, difficultyTier, nowIso, cooldownUntilIso, nowIso, nowIso);
+      .run(uid, attemptId, difficultyTier, nowIso, nowIso, nowIso, staleActiveCutoffIso);
 
     if (Number(startUpsert?.changes ?? 0) !== 1) {
       const latest = db
@@ -1263,6 +1285,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     }
 
     const nowIso = new Date(nowMs).toISOString();
+    const cooldownUntilIso = new Date(nowMs + LUFFY_BOSS_COOLDOWN_MS).toISOString();
     const activeTier = Math.max(1, Math.min(3, Number(row.active_tier || 1)));
     if (outcome === 'win') {
       const prevBestPly =
@@ -1282,10 +1305,11 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
                first_won_at = COALESCE(first_won_at, ?),
                active_attempt_id = NULL,
                active_moves_json = NULL,
+               cooldown_until = ?,
                updated_at = ?
            WHERE user_id = ? AND boss_id = 'luffy' AND active_attempt_id = ?`,
         )
-        .run(nextFullPower, nextBestPly, nowIso, nowIso, uid, attemptId);
+        .run(nextFullPower, nextBestPly, nowIso, cooldownUntilIso, nowIso, uid, attemptId);
 
       if (Number(winUpd?.changes ?? 0) !== 1) {
         const err = new Error('Lượt khiêu chiến Boss Luffy đã được ghi nhận trước đó.');
@@ -1341,10 +1365,11 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
          SET valid_fail_count = valid_fail_count + ?,
              active_attempt_id = NULL,
              active_moves_json = NULL,
+             cooldown_until = ?,
              updated_at = ?
          WHERE user_id = ? AND boss_id = 'luffy' AND active_attempt_id = ?`,
       )
-      .run(pityIncremented ? 1 : 0, nowIso, uid, attemptId);
+      .run(pityIncremented ? 1 : 0, cooldownUntilIso, nowIso, uid, attemptId);
 
     if (Number(lossUpd?.changes ?? 0) !== 1) {
       const err = new Error('Lượt khiêu chiến Boss Luffy đã kết thúc trước đó.');

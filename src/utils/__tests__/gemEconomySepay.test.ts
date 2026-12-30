@@ -143,9 +143,9 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
       expect(win1.gemsAwarded).toBe(5);
       expect(win1.gemBalance).toBe(7);
 
-      // Winning Boss Luffy a 2nd time after 12m cooldown -> 0 extra Gems (one-time milestone!)
-      const raid2 = db.startLuffyBossChallenge(guestUser.id, day2Ms + 12 * 60_000);
-      playAuthoritativeWin(raid2.attemptId, day2Ms + 12 * 60_000);
+      // Winning Boss Luffy a 2nd time after 20m post-finish cooldown -> 0 extra Gems (one-time milestone!)
+      const raid2 = db.startLuffyBossChallenge(guestUser.id, day2Ms + 22 * 60_000);
+      playAuthoritativeWin(raid2.attemptId, day2Ms + 22 * 60_000);
       const win2 = db.completeLuffyBossChallenge(
         guestUser.id,
         {
@@ -154,7 +154,7 @@ describe('Gem Economy, Daily Check-in, Milestones & SePay Real-time Donate Webho
           pgn: '',
           playerColor: 'w',
         },
-        day2Ms + 13 * 60_000,
+        day2Ms + 23 * 60_000,
       );
       expect(win2.gemsAwarded).toBe(0);
       expect(win2.gemBalance).toBe(7);

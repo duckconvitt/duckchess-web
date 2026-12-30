@@ -544,6 +544,17 @@ export const SparringView: React.FC<SparringViewProps> = ({
     if (raid) {
       stopLuffyGear5Drums();
       const finalKind = raidEndKind ?? outcome;
+      const optimisticCooldownIso = new Date(Date.now() + 20 * 60_000).toISOString();
+      setLuffyCooldownSec(20 * 60);
+      setLuffyBossStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              cooldownUntil: optimisticCooldownIso,
+              remainingCooldownSec: 20 * 60,
+            }
+          : prev,
+      );
       if (finalKind === 'win') {
         const line = speakLuffyRaidCue('16_player_victory');
         setCoachMood('celebrate');
@@ -1165,6 +1176,9 @@ export const SparringView: React.FC<SparringViewProps> = ({
   };
 
   const handleExitLuffyRaidToNormal = () => {
+    if (luffyRaidRef.current && !recordedMatchRef.current) {
+      recordSparringMatch('loss', movesHistoryRef.current, playerColor, startFen, 'resign');
+    }
     const saved = preRaidSettingsRef.current;
     const restoredElo = saved?.botElo ?? 1200;
     const restoredTc = saved?.timeControl ?? 'unlimited';
