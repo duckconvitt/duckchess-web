@@ -1,12 +1,14 @@
-import React from 'react';
+import React, { useId, useState } from 'react';
 import { Flame, Music, Music2, Sparkles, Timer, Trophy, Undo2, Volume2 } from 'lucide-react';
 import { GameIcon } from '@/components/GameIcon';
+import { StrawHatMiniEmblem } from '@/components/StrawHatBoardWatermark';
 import {
   LUFFY_GEAR_ORDER,
   LUFFY_GEAR_SPECS,
   type LuffyGearPhase,
 } from '@/shared/luffyBossConfig';
 import type { LuffyBossRaidStatus } from '@/shared/types';
+import { playMoveSound } from '@/utils/chessSounds';
 
 export function formatBossCooldownMmSs(totalSec: number): string {
   const s = Math.max(0, Math.ceil(totalSec));
@@ -14,6 +16,281 @@ export function formatBossCooldownMmSs(totalSec: number): string {
   const ss = s % 60;
   return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
 }
+
+const CHAIN_FLAT_CENTERS = [
+  -256, -224, -192, -160, -128, -96, -64, -32, 0, 32, 64, 96, 128, 160, 192, 224, 256,
+];
+const CHAIN_EDGE_CENTERS = [
+  -240, -208, -176, -144, -112, -80, -48, -16, 16, 48, 80, 112, 144, 176, 208, 240,
+];
+
+function buildFlatChainLinkPath(cx: number, cy: number): string {
+  // Outer stadium: 26x14.4 (rx=7.2), Inner cutout hole: 12.4x4.8 (rx=2.4)
+  const ox0 = cx - 5.8;
+  const ox1 = cx + 5.8;
+  const or = 7.2;
+  const ix0 = cx - 3.8;
+  const ix1 = cx + 3.8;
+  const ir = 2.4;
+  return [
+    `M ${ox0} ${cy - or}`,
+    `H ${ox1}`,
+    `A ${or} ${or} 0 0 1 ${ox1} ${cy + or}`,
+    `H ${ox0}`,
+    `A ${or} ${or} 0 0 1 ${ox0} ${cy - or}`,
+    'Z',
+    `M ${ix0} ${cy - ir}`,
+    `H ${ix1}`,
+    `A ${ir} ${ir} 0 0 1 ${ix1} ${cy + ir}`,
+    `H ${ix0}`,
+    `A ${ir} ${ir} 0 0 1 ${ix0} ${cy - ir}`,
+    'Z',
+  ].join(' ');
+}
+
+const BossChainStrand: React.FC<{
+  angleDeg: number;
+  flatGradId: string;
+  barGradId: string;
+  shadowId: string;
+}> = ({ angleDeg, flatGradId, barGradId, shadowId }) => (
+  <g transform={`rotate(${angleDeg} 230 50)`} filter={`url(#${shadowId})`}>
+    {/* Pass 1: Face-on forged steel links with real cutout holes */}
+    {CHAIN_FLAT_CENTERS.map((dx) => {
+      const cx = 230 + dx;
+      return (
+        <g key={`flat-${dx}`}>
+          <path
+            d={buildFlatChainLinkPath(cx, 50)}
+            fillRule="evenodd"
+            fill={`url(#${flatGradId})`}
+            stroke="#090D14"
+            strokeWidth="1.25"
+          />
+          {/* Specular top rim glint */}
+          <path
+            d={`M ${cx - 5.5} 44.1 H ${cx + 5.5}`}
+            stroke="rgba(248,250,252,0.58)"
+            strokeWidth="1.15"
+            strokeLinecap="round"
+          />
+        </g>
+      );
+    })}
+
+    {/* Pass 2: Edge-on cylindrical connector links threading through adjacent holes */}
+    {CHAIN_EDGE_CENTERS.map((dx) => {
+      const cx = 230 + dx;
+      return (
+        <g key={`edge-${dx}`}>
+          {/* Dark socket depth at both ends where the link plunges into adjacent holes */}
+          <circle cx={cx - 8.2} cy={50} r={2.3} fill="#070A0F" opacity="0.85" />
+          <circle cx={cx + 8.2} cy={50} r={2.3} fill="#070A0F" opacity="0.85" />
+          <rect
+            x={cx - 10.2}
+            y={46.6}
+            width={20.4}
+            height={6.8}
+            rx={3.4}
+            fill={`url(#${barGradId})`}
+            stroke="#090D14"
+            strokeWidth="1.15"
+          />
+          <line
+            x1={cx - 7.4}
+            y1={48.4}
+            x2={cx + 7.4}
+            y2={48.4}
+            stroke="rgba(255,255,255,0.65)"
+            strokeWidth="0.95"
+            strokeLinecap="round"
+          />
+        </g>
+      );
+    })}
+  </g>
+);
+
+const BossChainLockOverlay: React.FC<{
+  cooldownText: string;
+}> = ({ cooldownText }) => {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const flatGradId = `chainFlat_${uid}`;
+  const barGradId = `chainBar_${uid}`;
+  const shadowBaseId = `chainShadowA_${uid}`;
+  const shadowTopId = `chainShadowB_${uid}`;
+  const shackleGradId = `lockShackle_${uid}`;
+  const brassGradId = `lockBrass_${uid}`;
+  const ironCoreGradId = `lockCore_${uid}`;
+
+  return (
+    <div
+      data-testid="luffy-boss-chain-lock-overlay"
+      className="pointer-events-none absolute inset-0 z-20 overflow-hidden rounded-2xl select-none"
+    >
+      {/* Dark iron radial vignette so chains & golden padlock pop cleanly */}
+      <div
+        className="absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(ellipse at center, rgba(10,12,16,0.66) 0%, rgba(12,13,17,0.46) 55%, rgba(9,10,14,0.74) 100%)',
+        }}
+      />
+
+      {/* Corner-to-Corner 3D Interlocking Crossed Iron Chains (X) */}
+      <svg
+        viewBox="0 0 460 100"
+        preserveAspectRatio="xMidYMid slice"
+        className="absolute inset-0 h-full w-full"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={flatGradId} x1="0" y1="42" x2="0" y2="58" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#E2E8F0" />
+            <stop offset="28%" stopColor="#94A3B8" />
+            <stop offset="68%" stopColor="#475569" />
+            <stop offset="100%" stopColor="#1E293B" />
+          </linearGradient>
+
+          <linearGradient id={barGradId} x1="0" y1="46.5" x2="0" y2="53.5" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#475569" />
+            <stop offset="32%" stopColor="#F8FAFC" />
+            <stop offset="65%" stopColor="#64748B" />
+            <stop offset="100%" stopColor="#0F172A" />
+          </linearGradient>
+
+          <filter id={shadowBaseId} x="-10%" y="-30%" width="120%" height="160%">
+            <feDropShadow dx="0" dy="3" stdDeviation="2.4" floodColor="#000000" floodOpacity="0.82" />
+          </filter>
+
+          <filter id={shadowTopId} x="-10%" y="-30%" width="120%" height="160%">
+            <feDropShadow dx="0" dy="4" stdDeviation="3.2" floodColor="#000000" floodOpacity="0.92" />
+          </filter>
+        </defs>
+
+        <BossChainStrand
+          angleDeg={14.5}
+          flatGradId={flatGradId}
+          barGradId={barGradId}
+          shadowId={shadowBaseId}
+        />
+        <BossChainStrand
+          angleDeg={-14.5}
+          flatGradId={flatGradId}
+          barGradId={barGradId}
+          shadowId={shadowTopId}
+        />
+      </svg>
+
+      {/* Center Forged Padlock & Cooldown Timer Medallion */}
+      <div className="relative z-10 flex h-full w-full flex-col items-center justify-center">
+        <svg
+          width="48"
+          height="54"
+          viewBox="0 0 48 54"
+          className="drop-shadow-[0_6px_14px_rgba(0,0,0,0.92)]"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id={shackleGradId} x1="12" y1="4" x2="36" y2="26" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#F8FAFC" />
+              <stop offset="45%" stopColor="#94A3B8" />
+              <stop offset="100%" stopColor="#334155" />
+            </linearGradient>
+
+            <linearGradient id={brassGradId} x1="6" y1="20" x2="42" y2="50" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#FDE68A" />
+              <stop offset="38%" stopColor="#F59E0B" />
+              <stop offset="82%" stopColor="#B45309" />
+              <stop offset="100%" stopColor="#78350F" />
+            </linearGradient>
+
+            <linearGradient id={ironCoreGradId} x1="10" y1="23" x2="38" y2="48" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#334155" />
+              <stop offset="55%" stopColor="#1E293B" />
+              <stop offset="100%" stopColor="#0F172A" />
+            </linearGradient>
+          </defs>
+
+          {/* Hardened Steel U-Shackle */}
+          <path
+            d="M 14.5 23 V 15.5 A 9.5 9.5 0 0 1 33.5 15.5 V 23"
+            fill="none"
+            stroke="#090D14"
+            strokeWidth="8"
+            strokeLinecap="round"
+          />
+          <path
+            d="M 14.5 23 V 15.5 A 9.5 9.5 0 0 1 33.5 15.5 V 23"
+            fill="none"
+            stroke={`url(#${shackleGradId})`}
+            strokeWidth="5.4"
+            strokeLinecap="round"
+          />
+          {/* Shackle specular highlight */}
+          <path
+            d="M 13.4 20.5 V 15.5 A 10.6 10.6 0 0 1 22.5 5.6"
+            fill="none"
+            stroke="rgba(255,255,255,0.72)"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+          />
+
+          {/* Heavy Antique-Gold Outer Padlock Body */}
+          <rect
+            x="7"
+            y="20.5"
+            width="34"
+            height="28.5"
+            rx="6.5"
+            fill={`url(#${brassGradId})`}
+            stroke="#090D14"
+            strokeWidth="1.6"
+          />
+
+          {/* Recessed Gunmetal Iron Core Plate */}
+          <rect
+            x="10.2"
+            y="23.7"
+            width="27.6"
+            height="22.1"
+            rx="4.2"
+            fill={`url(#${ironCoreGradId})`}
+            stroke="rgba(253,230,138,0.35)"
+            strokeWidth="0.9"
+          />
+
+          {/* 4 Corner Forged Rivets */}
+          <circle cx="13.2" cy="26.7" r="1.2" fill="#FDE68A" />
+          <circle cx="34.8" cy="26.7" r="1.2" fill="#FDE68A" />
+          <circle cx="13.2" cy="42.8" r="1.2" fill="#D97706" />
+          <circle cx="34.8" cy="42.8" r="1.2" fill="#D97706" />
+
+          {/* Glowing Amber Keyhole */}
+          <circle cx="24" cy="32.6" r="3.4" fill="#070A0F" stroke="#F59E0B" strokeWidth="1.1" />
+          <path
+            d="M 22.5 34.4 L 21.6 41.2 H 26.4 L 25.5 34.4 Z"
+            fill="#070A0F"
+            stroke="#F59E0B"
+            strokeWidth="0.95"
+            strokeLinejoin="round"
+          />
+        </svg>
+
+        {/* Live Countdown Seal Pill Pinned to Padlock Base */}
+        <div
+          data-testid="luffy-boss-cooldown-badge"
+          className="-mt-2 inline-flex items-center gap-1.5 rounded-full border border-[#F59E0B]/65 bg-[#12100E]/95 px-2.5 py-0.5 shadow-[0_4px_12px_rgba(0,0,0,0.9)]"
+        >
+          <Timer className="h-3 w-3 text-[#F59E0B]" />
+          <span className="font-mono text-[11px] font-black tracking-wider tabular-nums text-[#FDE68A]">
+            {cooldownText}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export const LuffyBossChallengeCard: React.FC<{
   status: LuffyBossRaidStatus | null;
@@ -33,19 +310,50 @@ export const LuffyBossChallengeCard: React.FC<{
   errorTextVi,
 }) => {
   const coolingDown = liveCooldownSec > 0 && !isRaidActive;
+  const [rattling, setRattling] = useState(false);
+
+  const handleLockedRattle = () => {
+    if (!coolingDown) return;
+    playMoveSound('wrong');
+    setRattling(false);
+    window.requestAnimationFrame(() => {
+      setRattling(true);
+    });
+  };
 
   return (
     <div
       data-testid="luffy-boss-challenge-card"
-      className={`shrink-0 rounded-xl border p-2.5 transition-all ${
-        isRaidActive
-          ? 'border-[#F59E0B] bg-gradient-to-br from-[#2B1F14] via-[#211A16] to-[#1A1614] shadow-[0_0_20px_rgba(245,158,11,0.22)]'
-          : 'border-[#3E352B] bg-gradient-to-br from-[#25201B] via-[#1E1C19] to-[#181715] hover:border-[#F59E0B]/60'
+      onClick={coolingDown ? handleLockedRattle : undefined}
+      onAnimationEnd={() => setRattling(false)}
+      title={
+        coolingDown
+          ? `Boss Luffy đang khóa hồi lượt — mở khóa sau ${formatBossCooldownMmSs(liveCooldownSec)}`
+          : 'Thách đấu Boss Tiến Hóa Monkey D. Luffy (4 Gear · 5 phút · Cấm đi lại & gợi ý)'
+      }
+      className={`group relative shrink-0 overflow-hidden rounded-2xl border px-3 py-2.5 transition-all duration-200 ${
+        rattling ? 'animate-shake' : ''
+      } ${
+        coolingDown
+          ? 'cursor-not-allowed border-[#475569]/75 bg-[#151619] shadow-[0_10px_26px_rgba(0,0,0,0.6)]'
+          : isRaidActive
+            ? 'border-[#F59E0B] bg-gradient-to-br from-[#2B1F14] via-[#211A16] to-[#1A1614] shadow-[0_0_22px_rgba(245,158,11,0.25)]'
+            : 'border-[#854D1E]/85 bg-[linear-gradient(135deg,#261A12_0%,#1B1613_52%,#251711_100%)] shadow-[0_10px_26px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,214,153,0.12)] hover:border-[#F59E0B]/80'
       }`}
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-[#F59E0B]/70 shadow-md">
+      {/* Subtle Straw Hat Pirate Watermark in Standalone Boss Card Background */}
+      <div className="pointer-events-none absolute -right-3 -top-4 opacity-[0.07] transition-transform duration-300 group-hover:scale-105">
+        <StrawHatMiniEmblem accentHex="#F59E0B" className="h-24 w-24" />
+      </div>
+
+      {/* Main Boss Raid Card Content (Dims cleanly underneath chains when locked) */}
+      <div
+        className={`relative z-10 flex items-center justify-between gap-2.5 transition-all duration-200 ${
+          coolingDown ? 'opacity-[0.26] saturate-[0.25] contrast-90 select-none' : ''
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border-2 border-[#F59E0B]/80 bg-[#14110E] shadow-[0_0_16px_rgba(245,158,11,0.24)]">
             <img
               src={
                 isLuffyVoiceUnlocked
@@ -55,33 +363,43 @@ export const LuffyBossChallengeCard: React.FC<{
               alt="Boss Monkey D. Luffy"
               className="h-full w-full object-cover select-none"
             />
-            <span className="absolute bottom-0 inset-x-0 bg-black/75 py-[0.5px] text-center font-mono text-[8.5px] font-black text-[#FCD34D]">
+            <span className="absolute inset-x-0 bottom-0 bg-black/80 py-[0.5px] text-center font-mono text-[8px] font-black tracking-wider text-[#FCD34D]">
               4 GEAR
             </span>
           </div>
 
           <div className="min-w-0">
-            <div className="truncate text-xs font-black tracking-tight text-white">
-              BOSS TIẾN HÓA · LUFFY
+            <div className="flex items-center gap-1.5">
+              <span className="shrink-0 whitespace-nowrap rounded border border-[#EA580C]/45 bg-[#EA580C]/20 px-1.5 py-[0.5px] text-[9px] font-black uppercase tracking-wider text-[#FDBA74]">
+                Đấu Boss
+              </span>
+              <span className="truncate whitespace-nowrap font-mono text-[10px] font-bold text-[#A69F95]">
+                5P · 4 Gear
+              </span>
             </div>
+
+            <div className="mt-0.5 truncate text-[13px] font-black leading-tight tracking-tight text-white">
+              MONKEY D. LUFFY
+            </div>
+
             <div className="mt-1 flex items-center gap-1.5">
               {status?.fullPowerWin ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#F59E0B]/20 px-2 py-0.5 text-[10px] font-extrabold text-[#FDE68A] ring-1 ring-[#F59E0B]/50">
-                  <Trophy className="h-2.5 w-2.5" />
+                <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-[#F59E0B]/20 px-2 py-[1px] text-[9.5px] font-extrabold text-[#FDE68A] ring-1 ring-[#F59E0B]/50">
+                  <Trophy className="h-2.5 w-2.5 shrink-0" />
                   Tứ Hoàng • Voice Luffy
                 </span>
               ) : isLuffyVoiceUnlocked ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#81B64C]/20 px-2 py-0.5 text-[10px] font-extrabold text-[#A7DC74] ring-1 ring-[#81B64C]/40">
+                <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-[#81B64C]/20 px-2 py-[1px] text-[9.5px] font-extrabold text-[#A7DC74] ring-1 ring-[#81B64C]/40">
                   Đã nhận: Voice Luffy
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#F59E0B]/15 px-2 py-0.5 text-[10px] font-extrabold text-[#FCD34D] ring-1 ring-[#F59E0B]/40">
-                  <Volume2 className="h-2.5 w-2.5 text-[#F59E0B]" />
-                  <span>Phần thưởng: Voice Luffy + 5</span>
+                <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-[#F59E0B]/15 px-2 py-[1px] text-[9.5px] font-extrabold text-[#FCD34D] ring-1 ring-[#F59E0B]/40">
+                  <Volume2 className="h-2.5 w-2.5 shrink-0 text-[#F59E0B]" />
+                  <span>Voice Luffy + 5</span>
                   <img
                     src="/assets/icons/gem.png"
                     alt="Gem"
-                    className="h-3 w-3 object-contain select-none"
+                    className="h-3 w-3 shrink-0 object-contain select-none"
                   />
                 </span>
               )}
@@ -94,19 +412,21 @@ export const LuffyBossChallengeCard: React.FC<{
             type="button"
             data-testid="start-luffy-boss-raid-btn"
             disabled={coolingDown || startingRaid}
-            onClick={onStartRaid}
-            className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-[11px] font-black transition ${
+            onClick={(e) => {
+              if (coolingDown) {
+                e.stopPropagation();
+                handleLockedRattle();
+                return;
+              }
+              onStartRaid();
+            }}
+            className={`shrink-0 inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-[11.5px] font-black transition ${
               coolingDown
-                ? 'cursor-not-allowed border border-[#3A3632] bg-[#1A1917] text-[#9E9B95]'
-                : 'bg-gradient-to-r from-[#EA580C] to-[#F59E0B] text-[#14110E] shadow-[0_3px_12px_rgba(234,88,12,0.4)] hover:brightness-110'
+                ? 'pointer-events-none border border-[#3A3632] bg-[#1A1917] text-[#9E9B95]'
+                : 'bg-gradient-to-r from-[#EA580C] via-[#F97316] to-[#F59E0B] text-[#14100C] shadow-[0_4px_14px_rgba(234,88,12,0.45)] hover:brightness-110 active:translate-y-[1px]'
             }`}
           >
-            {coolingDown ? (
-              <>
-                <Timer className="h-3.5 w-3.5 text-[#F59E0B]" />
-                <span className="font-mono">{formatBossCooldownMmSs(liveCooldownSec)}</span>
-              </>
-            ) : startingRaid ? (
+            {startingRaid ? (
               <span>Đang mở...</span>
             ) : (
               <>
@@ -118,8 +438,13 @@ export const LuffyBossChallengeCard: React.FC<{
         )}
       </div>
 
-      {errorTextVi && (
-        <p className="mt-1.5 rounded-lg bg-[#EF4444]/15 px-2.5 py-1 text-[10.5px] font-bold text-[#FCA5A5]">
+      {/* Heavy 3D Crossed Iron Chains + Forged Padlock Seal when on 10-minute Cooldown */}
+      {coolingDown && (
+        <BossChainLockOverlay cooldownText={formatBossCooldownMmSs(liveCooldownSec)} />
+      )}
+
+      {errorTextVi && !coolingDown && (
+        <p className="relative z-10 mt-2 rounded-lg bg-[#EF4444]/15 px-2.5 py-1 text-[10.5px] font-bold text-[#FCA5A5]">
           {errorTextVi}
         </p>
       )}

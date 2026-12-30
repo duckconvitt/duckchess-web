@@ -177,7 +177,7 @@ export const LuffyBossRaidSidePanel: React.FC<LuffyBossRaidSidePanelProps> = ({
   return (
     <div
       data-testid="luffy-boss-raid-side-panel"
-      className="flex shrink-0 flex-col rounded-2xl border-2 bg-[#1A1614] transition-all duration-500 chess-panel-height chess-side-panel lg:my-8 overflow-hidden"
+      className="flex shrink-0 flex-col rounded-2xl border-2 bg-[#1A1614] transition-all duration-500 chess-side-panel lg:h-[calc(var(--board-size)+68px)] lg:max-h-[calc(100vh-52px)] overflow-hidden"
       style={{
         borderColor: palette.panelBorderHex,
         boxShadow: palette.ambientShadow,

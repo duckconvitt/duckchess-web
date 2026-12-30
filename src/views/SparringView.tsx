@@ -1752,8 +1752,21 @@ export const SparringView: React.FC<SparringViewProps> = ({
           onExitRaidToNormal={handleExitLuffyRaidToNormal}
         />
       ) : (
-      <div className="flex shrink-0 flex-col rounded-xl border border-[#3B3936] bg-[#262421] shadow-2xl chess-panel-height chess-side-panel lg:my-8 overflow-visible">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border-b border-[#1E1D1A] bg-[#21201D] px-4 py-3">
+      <div className="flex shrink-0 flex-col gap-2.5 chess-side-panel lg:min-h-[calc(var(--board-size)+68px)]">
+        {/* 1. Standalone Raid Boss Card: Monkey D. Luffy (Separate from Normal Bot Gia Sư Frame) */}
+        <LuffyBossChallengeCard
+          status={luffyBossStatus}
+          liveCooldownSec={luffyCooldownSec}
+          isRaidActive={false}
+          startingRaid={startingLuffyRaid}
+          isLuffyVoiceUnlocked={isLuffyUnlocked || Boolean(luffyBossStatus?.voiceUnlocked)}
+          onStartRaid={() => void handleStartLuffyBossRaid()}
+          errorTextVi={luffyRaidError}
+        />
+
+        {/* 2. Normal Sparring Bot Gia Sư Control & Speaking Coach Frame */}
+        <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-[#3B3936] bg-[#262421] shadow-2xl overflow-visible">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border-b border-[#1E1D1A] bg-[#21201D] px-3.5 py-2.5">
           <div className="flex items-center gap-2 text-sm font-extrabold text-white">
             <GameIcon name="robot-antennas" className="h-4 w-4 text-[#81B64C]" />
             Đấu Với Bot Gia Sư
@@ -1779,7 +1792,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
         </div>
 
         {/* Speaking Human Coach */}
-        <div className="relative z-30 border-b border-[#1E1D1A] bg-[#262421] px-3.5 py-3 overflow-visible">
+        <div className="relative z-30 border-b border-[#1E1D1A] bg-[#262421] px-3.5 py-2.5 overflow-visible">
           <HumanCoachHeader
             messageVi={coachMsg}
             turnLabel={
@@ -1793,7 +1806,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
           />
         </div>
 
-        <div className="flex flex-1 flex-col gap-2.5 p-3.5 min-h-0 overflow-hidden">
+        <div className="flex flex-1 flex-col gap-2 p-3 min-h-0 overflow-hidden">
           {customScenarioLabel && (
             <div className="flex items-center justify-between gap-2 rounded-lg border border-[#F5C563]/45 bg-[#F5C563]/10 px-3 py-1.5 text-[11px]">
               <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-bold text-[#FFE29A]">
@@ -1994,17 +2007,6 @@ export const SparringView: React.FC<SparringViewProps> = ({
             </div>
           </div>
 
-          {/* Evolving Raid Boss Challenge: Monkey D. Luffy (4 Gears, 5m Clock, 10m Cooldown, Voice Reward) */}
-          <LuffyBossChallengeCard
-            status={luffyBossStatus}
-            liveCooldownSec={luffyCooldownSec}
-            isRaidActive={false}
-            startingRaid={startingLuffyRaid}
-            isLuffyVoiceUnlocked={isLuffyUnlocked || Boolean(luffyBossStatus?.voiceUnlocked)}
-            onStartRaid={() => void handleStartLuffyBossRaid()}
-            errorTextVi={luffyRaidError}
-          />
-
           {/* Elo + Time Control (Bot always plays at fast pacing) */}
           <div className="grid grid-cols-2 gap-2 shrink-0">
             <div>
@@ -2161,7 +2163,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
           )}
 
           {/* 2-Column PGN Move Sheet */}
-          <div className="flex-1 min-h-[110px] overflow-y-auto rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
+          <div className="flex-1 min-h-[60px] overflow-y-auto rounded-lg border border-[#3B3936] bg-[#21201D] p-2">
             {movePairs.length === 0 ? (
               <div className="flex h-full items-center justify-center text-xs text-[#787570] text-center px-4">
                 Chưa có nước đi nào — kéo quân trên bàn cờ để bắt đầu và nghe Gia sư bình luận trực tiếp!
@@ -2243,7 +2245,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
         </div>
 
         {/* Footer Controls */}
-        <div className="flex gap-2 rounded-b-xl border-t border-[#1E1D1A] bg-[#21201D] p-3.5">
+        <div className="flex gap-2 rounded-b-xl border-t border-[#1E1D1A] bg-[#21201D] px-3 py-2.5">
           {!gameOverText && !pendingBlunderWarning && moveHistorySan.length >= 2 && (
             <button
               type="button"
@@ -2285,6 +2287,7 @@ export const SparringView: React.FC<SparringViewProps> = ({
             <RotateCcw className="h-3.5 w-3.5" />
             Ván mới
           </button>
+        </div>
         </div>
       </div>
       )}
