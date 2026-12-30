@@ -420,9 +420,127 @@
   will-change: transform, opacity;
 }
 
+/* ============================================================================
+   Lightweight GPU-Composited Boss Luffy Burning Fire & Ember Animations
+   (Strictly transform + opacity — zero CPU repaint / filter lag)
+   ============================================================================ */
+@keyframes ct-boss-flame-a {
+  0%, 100% {
+    opacity: 0.86;
+    transform: scale3d(1, 0.92, 1) skewX(-2deg);
+  }
+  28% {
+    opacity: 1;
+    transform: scale3d(1.04, 1.18, 1) skewX(3.5deg);
+  }
+  58% {
+    opacity: 0.9;
+    transform: scale3d(0.97, 1.04, 1) skewX(-3deg);
+  }
+  82% {
+    opacity: 1;
+    transform: scale3d(1.02, 1.22, 1) skewX(2deg);
+  }
+}
+
+@keyframes ct-boss-flame-b {
+  0%, 100% {
+    opacity: 0.92;
+    transform: scale3d(1.02, 1.14, 1) skewX(3deg);
+  }
+  35% {
+    opacity: 0.82;
+    transform: scale3d(0.96, 0.88, 1) skewX(-4deg);
+  }
+  68% {
+    opacity: 1;
+    transform: scale3d(1.05, 1.24, 1) skewX(2.5deg);
+  }
+}
+
+@keyframes ct-boss-flame-core {
+  0%, 100% {
+    opacity: 0.78;
+    transform: scale3d(1, 0.9, 1);
+  }
+  45% {
+    opacity: 1;
+    transform: scale3d(1.06, 1.25, 1);
+  }
+  75% {
+    opacity: 0.88;
+    transform: scale3d(0.96, 1.08, 1);
+  }
+}
+
+@keyframes ct-boss-fire-glow {
+  0%, 100% {
+    opacity: 0.58;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes ct-boss-ember-rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale3d(0.75, 0.75, 1);
+  }
+  20% {
+    opacity: 1;
+    transform: translate3d(calc(var(--ember-dx, 10px) * 0.25), -12px, 0) scale3d(1.1, 1.1, 1);
+  }
+  75% {
+    opacity: 0.82;
+    transform: translate3d(calc(var(--ember-dx, 10px) * 0.8), -48px, 0) scale3d(0.7, 0.7, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--ember-dx, 10px), -68px, 0) scale3d(0.25, 0.25, 1);
+  }
+}
+
+.animate-ct-boss-flame-a {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: ct-boss-flame-a 1.25s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-ct-boss-flame-b {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: ct-boss-flame-b 1.05s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-ct-boss-flame-core {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: ct-boss-flame-core 0.88s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-ct-boss-fire-glow {
+  animation: ct-boss-fire-glow 1.8s ease-in-out infinite;
+  will-change: opacity;
+}
+
+.animate-ct-boss-ember {
+  animation: ct-boss-ember-rise var(--ember-dur, 2.2s) ease-out infinite;
+  animation-delay: var(--ember-delay, 0s);
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-ct-tab-slide-right,
-  .animate-ct-tab-slide-left {
+  .animate-ct-tab-slide-left,
+  .animate-ct-boss-flame-a,
+  .animate-ct-boss-flame-b,
+  .animate-ct-boss-flame-core,
+  .animate-ct-boss-fire-glow,
+  .animate-ct-boss-ember {
     animation: none;
   }
 }

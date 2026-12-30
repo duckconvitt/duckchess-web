@@ -111,6 +111,195 @@ const BossChainStrand: React.FC<{
   </g>
 );
 
+const BOSS_FIRE_EMBERS: ReadonlyArray<{
+  leftPct: string;
+  sizePx: number;
+  dxPx: string;
+  dur: string;
+  delay: string;
+  color: string;
+}> = [
+  { leftPct: '5%', sizePx: 3.5, dxPx: '12px', dur: '1.9s', delay: '0s', color: '#FDE047' },
+  { leftPct: '13%', sizePx: 2.5, dxPx: '-9px', dur: '2.3s', delay: '0.45s', color: '#FB923C' },
+  { leftPct: '21%', sizePx: 3, dxPx: '14px', dur: '2.05s', delay: '1.1s', color: '#FBBF24' },
+  { leftPct: '33%', sizePx: 2.5, dxPx: '8px', dur: '2.6s', delay: '0.3s', color: '#F97316' },
+  { leftPct: '47%', sizePx: 2.5, dxPx: '-11px', dur: '2.4s', delay: '0.9s', color: '#FDE047' },
+  { leftPct: '61%', sizePx: 3, dxPx: '10px', dur: '2.15s', delay: '0.2s', color: '#FB923C' },
+  { leftPct: '74%', sizePx: 3.5, dxPx: '-14px', dur: '1.85s', delay: '0.7s', color: '#FDE047' },
+  { leftPct: '83%', sizePx: 2.5, dxPx: '9px', dur: '2.25s', delay: '1.35s', color: '#F97316' },
+  { leftPct: '90%', sizePx: 3.5, dxPx: '-12px', dur: '1.95s', delay: '0.55s', color: '#FEF08A' },
+  { leftPct: '95%', sizePx: 2.5, dxPx: '-7px', dur: '2.5s', delay: '1.05s', color: '#FB923C' },
+];
+
+const BossBurningFireAura: React.FC = () => {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const deepFlameGrad = `bossFlameDeep_${uid}`;
+  const midFlameGrad = `bossFlameMid_${uid}`;
+  const coreFlameGrad = `bossFlameCore_${uid}`;
+  const baseHeatGrad = `bossHeatBase_${uid}`;
+
+  return (
+    <div
+      data-testid="luffy-boss-fire-aura"
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 z-[1] overflow-hidden rounded-2xl select-none"
+    >
+      {/* Breathing Molten Rim & Under-Glow (GPU opacity-only pulse) */}
+      <div
+        className="animate-ct-boss-fire-glow absolute inset-0 rounded-2xl"
+        style={{
+          background:
+            'radial-gradient(120% 85% at 10% 100%, rgba(234,88,12,0.44) 0%, rgba(234,88,12,0) 54%), radial-gradient(110% 85% at 92% 100%, rgba(249,115,22,0.46) 0%, rgba(249,115,22,0) 54%), linear-gradient(0deg, rgba(220,38,38,0.34) 0%, rgba(234,88,12,0.12) 38%, rgba(0,0,0,0) 72%)',
+          boxShadow: 'inset 0 0 16px rgba(249,115,22,0.32)',
+        }}
+      />
+
+      {/* Multi-Layered Dancing Vector Flame Tongues */}
+      <svg
+        viewBox="0 0 460 100"
+        preserveAspectRatio="none"
+        className="absolute inset-0 h-full w-full"
+      >
+        <defs>
+          <linearGradient id={deepFlameGrad} x1="0" y1="100" x2="0" y2="28" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#DC2626" stopOpacity="0.92" />
+            <stop offset="55%" stopColor="#EA580C" stopOpacity="0.72" />
+            <stop offset="100%" stopColor="#F97316" stopOpacity="0" />
+          </linearGradient>
+
+          <linearGradient id={midFlameGrad} x1="0" y1="100" x2="0" y2="42" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#EA580C" stopOpacity="0.95" />
+            <stop offset="52%" stopColor="#F97316" stopOpacity="0.85" />
+            <stop offset="100%" stopColor="#FBBF24" stopOpacity="0" />
+          </linearGradient>
+
+          <linearGradient id={coreFlameGrad} x1="0" y1="100" x2="0" y2="62" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#FEF08A" stopOpacity="0.95" />
+            <stop offset="58%" stopColor="#FBBF24" stopOpacity="0.8" />
+            <stop offset="100%" stopColor="#F59E0B" stopOpacity="0" />
+          </linearGradient>
+
+          <linearGradient id={baseHeatGrad} x1="0" y1="100" x2="0" y2="78" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#F97316" stopOpacity="0.75" />
+            <stop offset="100%" stopColor="#EA580C" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+
+        {/* Continuous hot ember bed along bottom border */}
+        <rect x="0" y="80" width="460" height="20" fill={`url(#${baseHeatGrad})`} />
+
+        {/* Tier 1: Tall Deep Crimson-Orange Back Flames (Taller at left avatar & right CTA corners) */}
+        <path
+          d="M -6 102 C -2 78, 8 60, 14 40 C 19 58, 25 68, 30 52 C 36 66, 44 76, 52 58 C 58 74, 67 80, 76 68 L 84 102 Z"
+          fill={`url(#${deepFlameGrad})`}
+          className="animate-ct-boss-flame-a"
+        />
+        <path
+          d="M 70 102 C 80 82, 90 74, 98 64 C 106 78, 116 84, 126 70 C 135 83, 146 86, 156 73 L 168 102 Z"
+          fill={`url(#${deepFlameGrad})`}
+          className="animate-ct-boss-flame-b"
+          style={{ animationDelay: '-0.35s' }}
+        />
+        <path
+          d="M 156 102 C 168 85, 180 78, 190 70 C 200 84, 212 86, 224 74 C 236 86, 248 84, 260 72 L 274 102 Z"
+          fill={`url(#${deepFlameGrad})`}
+          className="animate-ct-boss-flame-a"
+          style={{ animationDelay: '-0.7s' }}
+        />
+        <path
+          d="M 264 102 C 276 82, 288 76, 300 66 C 310 80, 322 83, 334 68 C 344 80, 356 76, 366 60 L 378 102 Z"
+          fill={`url(#${deepFlameGrad})`}
+          className="animate-ct-boss-flame-b"
+          style={{ animationDelay: '-0.2s' }}
+        />
+        <path
+          d="M 364 102 C 374 76, 384 64, 394 48 C 402 66, 410 70, 420 50 C 428 66, 438 56, 448 36 C 455 58, 462 74, 468 102 Z"
+          fill={`url(#${deepFlameGrad})`}
+          className="animate-ct-boss-flame-a"
+          style={{ animationDelay: '-0.5s' }}
+        />
+
+        {/* Tier 2: Blazing Amber-Tangerine Mid Flames (Counter-phase flicker) */}
+        <path
+          d="M -2 102 C 4 82, 12 68, 20 54 C 26 72, 34 76, 42 62 C 50 78, 58 82, 68 72 L 76 102 Z"
+          fill={`url(#${midFlameGrad})`}
+          className="animate-ct-boss-flame-b"
+          style={{ animationDelay: '-0.15s' }}
+        />
+        <path
+          d="M 82 102 C 92 86, 104 80, 114 72 C 124 86, 136 88, 148 76 L 160 102 Z"
+          fill={`url(#${midFlameGrad})`}
+          className="animate-ct-boss-flame-a"
+          style={{ animationDelay: '-0.6s' }}
+        />
+        <path
+          d="M 174 102 C 186 88, 198 82, 208 75 C 218 88, 232 88, 244 77 L 258 102 Z"
+          fill={`url(#${midFlameGrad})`}
+          className="animate-ct-boss-flame-b"
+          style={{ animationDelay: '-0.85s' }}
+        />
+        <path
+          d="M 278 102 C 290 86, 304 80, 316 71 C 328 85, 340 84, 352 70 L 366 102 Z"
+          fill={`url(#${midFlameGrad})`}
+          className="animate-ct-boss-flame-a"
+          style={{ animationDelay: '-0.4s' }}
+        />
+        <path
+          d="M 372 102 C 382 80, 394 70, 404 56 C 412 74, 422 74, 432 58 C 440 72, 450 66, 458 52 L 466 102 Z"
+          fill={`url(#${midFlameGrad})`}
+          className="animate-ct-boss-flame-b"
+          style={{ animationDelay: '-0.3s' }}
+        />
+
+        {/* Tier 3: White-Hot Golden Flame Cores Along the Rim */}
+        <path
+          d="M 2 102 C 10 88, 16 78, 24 70 C 30 84, 38 86, 46 76 C 54 88, 62 90, 72 82 L 80 102 Z"
+          fill={`url(#${coreFlameGrad})`}
+          className="animate-ct-boss-flame-core"
+        />
+        <path
+          d="M 110 102 C 122 90, 134 86, 146 80 C 158 92, 172 92, 184 83 L 198 102 Z"
+          fill={`url(#${coreFlameGrad})`}
+          className="animate-ct-boss-flame-core"
+          style={{ animationDelay: '-0.42s' }}
+        />
+        <path
+          d="M 246 102 C 258 90, 272 86, 284 80 C 296 91, 310 90, 322 82 L 336 102 Z"
+          fill={`url(#${coreFlameGrad})`}
+          className="animate-ct-boss-flame-core"
+          style={{ animationDelay: '-0.22s' }}
+        />
+        <path
+          d="M 380 102 C 390 86, 400 78, 410 68 C 418 84, 428 84, 438 70 C 446 82, 454 78, 460 70 L 465 102 Z"
+          fill={`url(#${coreFlameGrad})`}
+          className="animate-ct-boss-flame-core"
+          style={{ animationDelay: '-0.55s' }}
+        />
+      </svg>
+
+      {/* Rising Glowing Ember Sparks */}
+      {BOSS_FIRE_EMBERS.map((e, idx) => (
+        <span
+          key={idx}
+          className="animate-ct-boss-ember absolute bottom-1 rounded-full"
+          style={
+            {
+              left: e.leftPct,
+              width: `${e.sizePx}px`,
+              height: `${e.sizePx}px`,
+              backgroundColor: e.color,
+              boxShadow: `0 0 6px ${e.color}`,
+              '--ember-dx': e.dxPx,
+              '--ember-dur': e.dur,
+              '--ember-delay': e.delay,
+            } as React.CSSProperties
+          }
+        />
+      ))}
+    </div>
+  );
+};
+
 const BossChainLockOverlay: React.FC<{
   cooldownText: string;
 }> = ({ cooldownText }) => {
@@ -310,6 +499,7 @@ export const LuffyBossChallengeCard: React.FC<{
   errorTextVi,
 }) => {
   const coolingDown = liveCooldownSec > 0 && !isRaidActive;
+  const isReadyToChallenge = !coolingDown && !isRaidActive;
   const [rattling, setRattling] = useState(false);
 
   const handleLockedRattle = () => {
@@ -338,9 +528,12 @@ export const LuffyBossChallengeCard: React.FC<{
           ? 'cursor-not-allowed border-[#475569]/75 bg-[#151619] shadow-[0_10px_26px_rgba(0,0,0,0.6)]'
           : isRaidActive
             ? 'border-[#F59E0B] bg-gradient-to-br from-[#2B1F14] via-[#211A16] to-[#1A1614] shadow-[0_0_22px_rgba(245,158,11,0.25)]'
-            : 'border-[#854D1E]/85 bg-[linear-gradient(135deg,#261A12_0%,#1B1613_52%,#251711_100%)] shadow-[0_10px_26px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,214,153,0.12)] hover:border-[#F59E0B]/80'
+            : 'border-[#EA580C]/90 bg-[linear-gradient(135deg,#2B160D_0%,#1C130F_50%,#2A140B_100%)] shadow-[0_10px_28px_rgba(0,0,0,0.5),0_0_22px_rgba(234,88,12,0.32),inset_0_1px_0_rgba(254,215,170,0.2)] hover:border-[#FBBF24] hover:shadow-[0_10px_30px_rgba(0,0,0,0.55),0_0_28px_rgba(249,115,22,0.48)]'
       }`}
     >
+      {/* Active Burning Fire & Rising Embers Aura when Boss is Ready to Challenge */}
+      {isReadyToChallenge && <BossBurningFireAura />}
+
       {/* Subtle Straw Hat Pirate Watermark in Standalone Boss Card Background */}
       <div className="pointer-events-none absolute -right-3 -top-4 opacity-[0.07] transition-transform duration-300 group-hover:scale-105">
         <StrawHatMiniEmblem accentHex="#F59E0B" className="h-24 w-24" />
@@ -353,7 +546,13 @@ export const LuffyBossChallengeCard: React.FC<{
         }`}
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border-2 border-[#F59E0B]/80 bg-[#14110E] shadow-[0_0_16px_rgba(245,158,11,0.24)]">
+          <div
+            className={`relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border-2 bg-[#14110E] ${
+              isReadyToChallenge
+                ? 'border-[#FB923C] shadow-[0_0_18px_rgba(249,115,22,0.55)]'
+                : 'border-[#F59E0B]/80 shadow-[0_0_16px_rgba(245,158,11,0.24)]'
+            }`}
+          >
             <img
               src={
                 isLuffyVoiceUnlocked
@@ -378,7 +577,7 @@ export const LuffyBossChallengeCard: React.FC<{
               </span>
             </div>
 
-            <div className="mt-0.5 truncate text-[13px] font-black leading-tight tracking-tight text-white">
+            <div className="mt-0.5 truncate text-[13px] font-black leading-tight tracking-tight text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
               MONKEY D. LUFFY
             </div>
 
@@ -430,7 +629,7 @@ export const LuffyBossChallengeCard: React.FC<{
               <span>Đang mở...</span>
             ) : (
               <>
-                <Flame className="h-3.5 w-3.5 fill-current" />
+                <Flame className="h-3.5 w-3.5 fill-current animate-ct-boss-flame-core" />
                 <span>Khiêu Chiến</span>
               </>
             )}
