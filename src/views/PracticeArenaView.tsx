@@ -26,6 +26,9 @@ export const PracticeArenaView: React.FC<PracticeArenaViewProps> = ({
   onPlayPositionVsBot,
 }) => {
   const [activePillar, setActivePillar] = useState<PracticePillarTab>('tactics');
+  const [preferredRushMode, setPreferredRushMode] = useState<'blitz_3m' | 'survival_3' | undefined>(
+    undefined,
+  );
   const [slideDir, setSlideDir] = useState<'left' | 'right' | null>(null);
 
   const selectPillar = (next: PracticePillarTab) => {
@@ -132,6 +135,7 @@ export const PracticeArenaView: React.FC<PracticeArenaViewProps> = ({
       >
         {activePillar === 'tactics' && (
           <TacticalRushSection
+            initialCompetitiveMode={preferredRushMode}
             onPlayPositionVsBot={onPlayPositionVsBot}
             onOpenLeaderboard={() => selectPillar('leaderboard')}
           />
@@ -141,7 +145,12 @@ export const PracticeArenaView: React.FC<PracticeArenaViewProps> = ({
         )}
         {activePillar === 'skills' && <VisionAndEndgameSection />}
         {activePillar === 'leaderboard' && (
-          <PuzzleLeaderboardSection onStartSolving={() => selectPillar('tactics')} />
+          <PuzzleLeaderboardSection
+            onStartSolving={(targetMode) => {
+              setPreferredRushMode(targetMode);
+              selectPillar('tactics');
+            }}
+          />
         )}
       </div>
     </div>

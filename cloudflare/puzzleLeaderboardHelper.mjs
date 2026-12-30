@@ -9,7 +9,7 @@ import { PUZZLE_SOLUTIONS_CATALOG } from './puzzleSolutionsCatalog.mjs';
 import { getVietnamDateYmd } from './sepayHelper.mjs';
 
 export const VALID_PUZZLE_LB_PERIODS = new Set(['day', 'month', 'total']);
-export const VALID_PUZZLE_LB_METRICS = new Set(['solved', 'blitz_3m', 'survival_3']);
+export const VALID_PUZZLE_LB_METRICS = new Set(['blitz_3m', 'survival_3']);
 export const VALID_PUZZLE_RUN_MODES = new Set(['blitz_3m', 'survival_3', 'themed']);
 
 export const MAX_CATALOG_PUZZLES = Object.keys(PUZZLE_SOLUTIONS_CATALOG).length;
@@ -144,13 +144,14 @@ export function formatPeriodDisplayVi(periodType, periodKey) {
   return 'Toàn thời gian';
 }
 
-export function formatPuzzleRewardTxNoteVi({ periodType, periodKey, rank, gemAmount }) {
+export function formatPuzzleRewardTxNoteVi({ periodType, periodKey, metric, rank, gemAmount }) {
   const fmt = formatPeriodDisplayVi(periodType, periodKey);
   const unit = Number(gemAmount) === 1 ? 'Gem' : 'Gems';
+  const modeVi = metric === 'survival_3' ? 'Sinh Tồn' : 'Blitz 3p';
   if (periodType === 'day') {
-    return `Thưởng Top #${rank} BXH Puzzle Ngày ${fmt} (+${gemAmount} ${unit})`;
+    return `Thưởng Top #${rank} BXH Puzzle (${modeVi}) Ngày ${fmt} (+${gemAmount} ${unit})`;
   }
-  return `Thưởng Top #${rank} BXH Puzzle Tháng ${fmt} (+${gemAmount} ${unit})`;
+  return `Thưởng Top #${rank} BXH Puzzle (${modeVi}) Tháng ${fmt} (+${gemAmount} ${unit})`;
 }
 
 const UCI_MOVE_RE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
@@ -225,9 +226,9 @@ export function resolvePeriodKeyForType(periodType, nowMs = Date.now()) {
 
 export function normalizeLeaderboardQuery(raw = {}) {
   const rawPeriod = String(raw?.period || 'day').trim().toLowerCase();
-  const rawMetric = String(raw?.metric || 'solved').trim().toLowerCase();
+  const rawMetric = String(raw?.metric || 'blitz_3m').trim().toLowerCase();
   const period = VALID_PUZZLE_LB_PERIODS.has(rawPeriod) ? rawPeriod : 'day';
-  const metric = VALID_PUZZLE_LB_METRICS.has(rawMetric) ? rawMetric : 'solved';
+  const metric = VALID_PUZZLE_LB_METRICS.has(rawMetric) ? rawMetric : 'blitz_3m';
   const rawLimit = Number(raw?.limit);
   const limit = Number.isFinite(rawLimit)
     ? Math.max(1, Math.min(50, Math.floor(rawLimit)))

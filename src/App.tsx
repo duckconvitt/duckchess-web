@@ -724,7 +724,11 @@ export function App() {
             </button>
           </div>
         )}
-        <div className="mx-auto flex w-full max-w-[1960px] flex-1 items-center justify-center">
+        <div
+          className={`mx-auto flex w-full max-w-[1960px] flex-1 justify-center ${
+            activeTab === 'practice' ? 'items-start pt-0.5' : 'items-center'
+          }`}
+        >
           <div className="w-full">
             <Suspense fallback={<StageSuspenseFallback />}>
               {!user.onboardingCompleted && (hasOpenedLearn || activeTab === 'learn') && (

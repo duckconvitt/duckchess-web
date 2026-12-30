@@ -251,11 +251,30 @@ describe('Puzzle Leaderboard (Daily / Monthly / Total UTC+7), Anti-Cheat & Autom
       const guestRec = db.recordVerifiedPuzzleRun(guest.id, guestVerified, startMs + 15_000);
       expect(guestRec).toMatchObject({ recorded: false, reason: 'guest_unsecured' });
 
-      // 7. Public leaderboard response NEVER exposes internal `users.id`
+      // 6b. Untimed 'themed' practice mode does NOT pollute competitive Blitz/Survival leaderboards
+      const themedTicket = await createPuzzleRunToken({
+        userId: player.id,
+        mode: 'themed',
+        secret,
+        nowMs: startMs + 10_000,
+      });
+      const themedVer = await verifyPuzzleSubmission({
+        userId: player.id,
+        mode: 'themed',
+        runToken: themedTicket.runToken,
+        solves: buildValidSolvesSlice(1, 5),
+        secret,
+        nowMs: startMs + 11_000,
+      });
+      const themedRec = db.recordVerifiedPuzzleRun(player.id, themedVer, startMs + 11_000);
+      expect(themedRec).toMatchObject({ recorded: false, reason: 'practice_only' });
+
+      // 7. Public leaderboard response defaults to 'blitz_3m' and NEVER exposes internal `users.id`
       const lb = db.getPuzzleLeaderboard(
         { period: 'day', metric: 'solved', viewerUserId: player.id },
         startMs + 16_000,
       );
+      expect(lb.metric).toBe('blitz_3m');
       expect(lb.entries).toHaveLength(1);
       expect(lb.entries[0].publicCode).toMatch(/^DC-\d{6}$/);
       expect('id' in lb.entries[0]).toBe(false);
@@ -336,22 +355,22 @@ describe('Puzzle Leaderboard (Daily / Monthly / Total UTC+7), Anti-Cheat & Autom
 
       // Check December 2026 monthly board shows `monthlyRewardActive === false`
       const decMonthLb = await cfDb.getPuzzleLeaderboard(
-        { period: 'month', metric: 'solved', viewerUserId: cfPlayers[0].id },
+        { period: 'month', metric: 'blitz_3m', viewerUserId: cfPlayers[0].id },
         dec31PlayMs + 30_000,
       );
       expect(decMonthLb.periodKey).toBe('2026-12');
       expect(decMonthLb.monthlyRewardActive).toBe(false);
 
       // Advance clock to 2027-01-01 01:00 VN (`2026-12-31T18:00:00Z`):
-      // - Daily Top 1, 2, 3 of `2026-12-31` MUST each get +1 Gem (Rank #4 gets 0 Gems)!
+      // - Daily Top 1, 2, 3 of `2026-12-31` (`blitz_3m`) MUST each get +1 Gem (Rank #4 gets 0 Gems)!
       // - Monthly `2026-12` MUST NOT pay out any monthly Voice or monthly Gems!
       const jan01MorningMs = Date.parse('2026-12-31T18:00:00.000Z');
       const janDayLbCf = await cfDb.getPuzzleLeaderboard(
-        { period: 'day', metric: 'solved', viewerUserId: cfPlayers[0].id },
+        { period: 'day', metric: 'blitz_3m', viewerUserId: cfPlayers[0].id },
         jan01MorningMs,
       );
       const janDayLbNode = nodeDb.getPuzzleLeaderboard(
-        { period: 'day', metric: 'solved', viewerUserId: nodePlayers[0].id },
+        { period: 'day', metric: 'blitz_3m', viewerUserId: nodePlayers[0].id },
         jan01MorningMs,
       );
       expect(janDayLbCf.todayDateVn).toBe('2027-01-01');
@@ -405,14 +424,14 @@ describe('Puzzle Leaderboard (Daily / Monthly / Total UTC+7), Anti-Cheat & Autom
       }
 
       // Advance clock to February 1, 2027 00:10 VN (`2027-01-31T17:10:00Z`)!
-      // Both `day: 2027-01-15` (+1 Gem for Top 1-3) AND `month: 2027-01` settle automatically!
+      // Both `day: 2027-01-15` (`survival_3`, +1 Gem for Top 1-3) AND `month: 2027-01` (`survival_3`) settle automatically!
       const feb01Ms = Date.parse('2027-01-31T17:10:00.000Z');
       const febLbCf = await cfDb.getPuzzleLeaderboard(
-        { period: 'month', metric: 'solved', viewerUserId: cfPlayers[0].id },
+        { period: 'month', metric: 'survival_3', viewerUserId: cfPlayers[0].id },
         feb01Ms,
       );
       const febLbNode = nodeDb.getPuzzleLeaderboard(
-        { period: 'month', metric: 'solved', viewerUserId: nodePlayers[0].id },
+        { period: 'month', metric: 'survival_3', viewerUserId: nodePlayers[0].id },
         feb01Ms,
       );
 
@@ -468,17 +487,17 @@ describe('Puzzle Leaderboard (Daily / Monthly / Total UTC+7), Anti-Cheat & Autom
         expect(wNode.balance).toBe(expectedTotals[idx]);
       }
 
-      // Total ('all') leaderboard accumulates across Dec 31 + Jan 15!
+      // Total ('all') leaderboard on 'survival_3' ranks all 11 survival players cleanly!
       const totalLbCf = await cfDb.getPuzzleLeaderboard(
-        { period: 'total', metric: 'solved', viewerUserId: cfPlayers[10].id, limit: 5 },
+        { period: 'total', metric: 'survival_3', viewerUserId: cfPlayers[10].id, limit: 5 },
         feb01Ms + 5000,
       );
       expect(totalLbCf.totalParticipants).toBe(11);
       expect(totalLbCf.entries).toHaveLength(5);
-      expect(totalLbCf.entries[0].solvedCount).toBe(10 + 25); // Player 0: 35 total solved
+      expect(totalLbCf.entries[0].bestSurvival).toBe(25);
       // Viewer (`cfPlayers[10]`, Rank #11) is outside Top 5 limit, so `myEntry` computes exact rank #11!
       expect(totalLbCf.myEntry?.rank).toBe(11);
-      expect(totalLbCf.myEntry?.solvedCount).toBe(5);
+      expect(totalLbCf.myEntry?.bestSurvival).toBe(5);
     } finally {
       nodeDb.close();
       d1Binding.close();

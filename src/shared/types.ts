@@ -654,7 +654,7 @@ export interface GemWalletStatus {
 }
 
 export type PuzzleLeaderboardPeriod = 'day' | 'month' | 'total';
-export type PuzzleLeaderboardMetric = 'solved' | 'blitz_3m' | 'survival_3';
+export type PuzzleLeaderboardMetric = 'blitz_3m' | 'survival_3';
 
 export interface PuzzleSolveProofItem {
   puzzleId: string;
@@ -673,6 +673,7 @@ export interface PuzzlePendingVoiceReward {
   periodType: 'month';
   periodKey: string;
   periodDisplayVi: string;
+  metric: PuzzleLeaderboardMetric;
   rank: number;
   createdAt: string;
 }
@@ -682,6 +683,7 @@ export interface PuzzleRecentRewardItem {
   periodType: 'day' | 'month';
   periodKey: string;
   periodDisplayVi: string;
+  metric: PuzzleLeaderboardMetric;
   rank: number;
   rewardKind: 'gems' | 'voice_choice';
   gemAmount: number;

@@ -928,7 +928,7 @@ export async function apiOpenVoiceChest(): Promise<VoiceChestOpenResult> {
 
 export async function apiFetchPuzzleLeaderboard(
   period: PuzzleLeaderboardPeriod = 'day',
-  metric: PuzzleLeaderboardMetric = 'solved',
+  metric: PuzzleLeaderboardMetric = 'blitz_3m',
 ): Promise<PuzzleLeaderboardResponse> {
   const qs = new URLSearchParams({ period, metric });
   const data = await apiFetch<{ ok: true } & PuzzleLeaderboardResponse>(

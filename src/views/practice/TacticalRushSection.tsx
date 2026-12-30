@@ -36,6 +36,7 @@ import { playMoveSound, playStreakChime } from '@/utils/chessSounds';
 import { speakVietnamese, stopSpeech } from '@/utils/speech';
 
 interface TacticalRushSectionProps {
+  initialCompetitiveMode?: 'blitz_3m' | 'survival_3';
   onPlayPositionVsBot: (params: {
     fen: string;
     labelVi: string;
@@ -77,6 +78,7 @@ function formatSecMmSs(sec: number): string {
 }
 
 export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
+  initialCompetitiveMode,
   onPlayPositionVsBot,
   onOpenLeaderboard,
 }) => {
@@ -94,9 +96,11 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
   const [initialQueue] = useState<TacticalPuzzleItem[]>(() =>
     buildProgressiveRunQueue(TACTICAL_PUZZLES),
   );
-  const [mode, setMode] = useState<PuzzleRunMode>('themed');
+  const [mode, setMode] = useState<PuzzleRunMode>(initialCompetitiveMode ?? 'themed');
   const [selectedMotif, setSelectedMotif] = useState<TacticalMotifCategory | 'all'>('all');
-  const [runStatus, setRunStatus] = useState<'idle' | 'active' | 'finished'>('active');
+  const [runStatus, setRunStatus] = useState<'idle' | 'active' | 'finished'>(
+    initialCompetitiveMode ? 'idle' : 'active',
+  );
   const [reviewingMissedOnly, setReviewingMissedOnly] = useState<boolean>(false);
 
   const [queue, setQueue] = useState<TacticalPuzzleItem[]>(initialQueue);
@@ -138,6 +142,10 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
 
   const requestFreshRunTicket = useCallback((targetMode: PuzzleRunMode) => {
     runTokenRef.current = null;
+    if (targetMode !== 'blitz_3m' && targetMode !== 'survival_3') {
+      runTokenPromiseRef.current = null;
+      return Promise.resolve(null);
+    }
     const p = apiStartPuzzleRun(targetMode)
       .then((res) => {
         const info = { mode: res.mode, token: res.runToken, issuedAtMs: res.issuedAtMs };
@@ -148,11 +156,6 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
     runTokenPromiseRef.current = p;
     return p;
   }, []);
-
-  // Obtain initial signed ticket for instant solving on arrival
-  useEffect(() => {
-    void requestFreshRunTicket('themed');
-  }, [requestFreshRunTicket]);
 
   const submitVerifiedProofs = useCallback(
     async (
@@ -463,12 +466,8 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
     };
     activeStepMovesRef.current = [];
 
-    if (!reviewingMissedOnly) {
-      if (mode === 'themed') {
-        if (!failedOrHintedCurrentRef.current && hintLevel === 0) {
-          void submitVerifiedProofs('themed', [completedProof], true);
-        }
-      } else if (!solvedProofsRef.current.some((x) => x.puzzleId === completedProof.puzzleId)) {
+    if (!reviewingMissedOnly && (mode === 'blitz_3m' || mode === 'survival_3')) {
+      if (!solvedProofsRef.current.some((x) => x.puzzleId === completedProof.puzzleId)) {
         solvedProofsRef.current.push(completedProof);
       }
     }

@@ -438,10 +438,10 @@ export function createCloudflareD1Service(d1) {
         `CREATE TABLE IF NOT EXISTS puzzle_daily_themed_solves (user_id TEXT NOT NULL, day_key TEXT NOT NULL, puzzle_id TEXT NOT NULL, PRIMARY KEY (user_id, day_key, puzzle_id))`,
       ),
       d1.prepare(
-        `CREATE TABLE IF NOT EXISTS puzzle_period_settlements (period_type TEXT NOT NULL, period_key TEXT NOT NULL, settled_at TEXT NOT NULL, winners_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (period_type, period_key))`,
+        `CREATE TABLE IF NOT EXISTS puzzle_period_settlements (period_type TEXT NOT NULL, period_key TEXT NOT NULL, metric TEXT NOT NULL DEFAULT 'blitz_3m', settled_at TEXT NOT NULL, winners_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (period_type, period_key, metric))`,
       ),
       d1.prepare(
-        `CREATE TABLE IF NOT EXISTS puzzle_reward_grants (id INTEGER PRIMARY KEY AUTOINCREMENT, period_type TEXT NOT NULL, period_key TEXT NOT NULL, rank INTEGER NOT NULL, user_id TEXT NOT NULL, reward_kind TEXT NOT NULL, gem_amount INTEGER NOT NULL DEFAULT 0, chosen_voice_id TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL, claimed_at TEXT, UNIQUE(period_type, period_key, user_id))`,
+        `CREATE TABLE IF NOT EXISTS puzzle_reward_grants (id INTEGER PRIMARY KEY AUTOINCREMENT, period_type TEXT NOT NULL, period_key TEXT NOT NULL, metric TEXT NOT NULL DEFAULT 'blitz_3m', rank INTEGER NOT NULL, user_id TEXT NOT NULL, reward_kind TEXT NOT NULL, gem_amount INTEGER NOT NULL DEFAULT 0, chosen_voice_id TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL, claimed_at TEXT, UNIQUE(period_type, period_key, metric, user_id))`,
       ),
       d1.prepare(`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`),
       d1.prepare(
@@ -3330,43 +3330,18 @@ export function createCloudflareD1Service(d1) {
       };
     }
 
-    const { dayKey, monthKey, totalKey } = getVietnamLeaderboardPeriods(nowMs);
-    let effectiveSolvedCount = verifiedCount;
-
-    if (String(verifiedRun?.mode || '') === 'themed') {
-      const ids = Array.isArray(verifiedRun?.verifiedPuzzleIds)
-        ? verifiedRun.verifiedPuzzleIds.map((x) => String(x || '').trim()).filter(Boolean)
-        : [];
-      let newlyCounted = 0;
-      for (const pid of ids) {
-        const ins = await d1
-          .prepare(
-            'INSERT OR IGNORE INTO puzzle_daily_themed_solves (user_id, day_key, puzzle_id) VALUES (?, ?, ?)',
-          )
-          .bind(uid, dayKey, pid)
-          .run();
-        if (Number(ins?.meta?.changes ?? 0) === 1) {
-          newlyCounted += 1;
-        }
-      }
-      await d1
-        .prepare('DELETE FROM puzzle_daily_themed_solves WHERE day_key < ?')
-        .bind(dayKey)
-        .run()
-        .catch(() => {});
-
-      if (newlyCounted <= 0) {
-        return {
-          recorded: false,
-          reason: 'themed_already_counted_today',
-          verifiedCount: 0,
-          blitzScore: 0,
-          survivalScore: 0,
-        };
-      }
-      effectiveSolvedCount = newlyCounted;
+    const runMode = String(verifiedRun?.mode || '');
+    if (runMode !== 'blitz_3m' && runMode !== 'survival_3') {
+      return {
+        recorded: false,
+        reason: 'practice_only',
+        verifiedCount,
+        blitzScore: 0,
+        survivalScore: 0,
+      };
     }
 
+    const { dayKey, monthKey, totalKey } = getVietnamLeaderboardPeriods(nowMs);
     const nowIso = new Date(nowMs).toISOString();
     const periodPairs = [
       ['day', dayKey],
@@ -3390,13 +3365,13 @@ export function createCloudflareD1Service(d1) {
       periodPairs.map(([pType, pKey]) =>
         d1
           .prepare(upsertSql)
-          .bind(uid, pType, pKey, effectiveSolvedCount, blitzScore, survivalScore, nowIso),
+          .bind(uid, pType, pKey, verifiedCount, blitzScore, survivalScore, nowIso),
       ),
     );
 
     return {
       recorded: true,
-      verifiedCount: effectiveSolvedCount,
+      verifiedCount,
       blitzScore,
       survivalScore,
     };
@@ -3407,116 +3382,124 @@ export function createCloudflareD1Service(d1) {
     const { dayKey: todayKey, monthKey: curMonthKey } = getVietnamLeaderboardPeriods(nowMs);
     const nowIso = new Date(nowMs).toISOString();
 
-    const unsettledRes = await d1
-      .prepare(
-        `SELECT DISTINCT s.period_type, s.period_key
-         FROM puzzle_leaderboard_stats s
-         LEFT JOIN puzzle_period_settlements p
-           ON p.period_type = s.period_type AND p.period_key = s.period_key
-         WHERE p.period_key IS NULL
-           AND s.solved_count > 0
-           AND (
-             (s.period_type = 'day' AND s.period_key < ?)
-             OR (s.period_type = 'month' AND s.period_key >= ? AND s.period_key < ?)
-           )
-         ORDER BY s.period_key ASC
-         LIMIT 8`,
-      )
-      .bind(todayKey, MONTHLY_REWARD_START_KEY, curMonthKey)
-      .all();
+    for (const metric of ['blitz_3m', 'survival_3']) {
+      const scoreCol = metric === 'survival_3' ? 's.best_survival' : 's.best_blitz';
+      const tieCol = metric === 'survival_3' ? 's.best_blitz' : 's.best_survival';
 
-    const pendingPeriods = unsettledRes?.results || [];
-    for (const item of pendingPeriods) {
-      const pType = String(item.period_type || '');
-      const pKey = String(item.period_key || '');
-      if (!pType || !pKey) continue;
-
-      const lockRes = await d1
+      const unsettledRes = await d1
         .prepare(
-          'INSERT OR IGNORE INTO puzzle_period_settlements (period_type, period_key, settled_at, winners_count) VALUES (?, ?, ?, 0)',
-        )
-        .bind(pType, pKey, nowIso)
-        .run();
-      if (Number(lockRes?.meta?.changes ?? 0) !== 1) {
-        continue;
-      }
-
-      const maxRank = pType === 'day' ? 3 : 10;
-      const winnersRes = await d1
-        .prepare(
-          `SELECT s.user_id, s.solved_count, s.best_blitz, s.best_survival
+          `SELECT DISTINCT s.period_type, s.period_key
            FROM puzzle_leaderboard_stats s
-           INNER JOIN users u ON u.id = s.user_id
-           WHERE s.period_type = ?
-             AND s.period_key = ?
-             AND s.solved_count > 0
-             AND (u.password_hash IS NOT NULL OR u.provider IN ('password', 'google'))
-             AND u.id NOT LIKE 'vanta_%'
-             AND u.id NOT LIKE 'qburn_%'
-             AND u.id NOT LIKE 'seed_%'
-           ORDER BY s.solved_count DESC, s.best_blitz DESC, s.best_survival DESC, s.updated_at ASC, u.public_code ASC
-           LIMIT ?`,
+           LEFT JOIN puzzle_period_settlements p
+             ON p.period_type = s.period_type
+            AND p.period_key = s.period_key
+            AND p.metric = ?
+           WHERE p.period_key IS NULL
+             AND ${scoreCol} > 0
+             AND (
+               (s.period_type = 'day' AND s.period_key < ?)
+               OR (s.period_type = 'month' AND s.period_key >= ? AND s.period_key < ?)
+             )
+           ORDER BY s.period_key ASC
+           LIMIT 8`,
         )
-        .bind(pType, pKey, maxRank)
+        .bind(metric, todayKey, MONTHLY_REWARD_START_KEY, curMonthKey)
         .all();
 
-      const winners = winnersRes?.results || [];
-      let awardedCount = 0;
+      const pendingPeriods = unsettledRes?.results || [];
+      for (const item of pendingPeriods) {
+        const pType = String(item.period_type || '');
+        const pKey = String(item.period_key || '');
+        if (!pType || !pKey) continue;
 
-      for (let idx = 0; idx < winners.length; idx += 1) {
-        const rank = idx + 1;
-        const winnerUid = String(winners[idx].user_id || '');
-        const spec = getPuzzleRankRewardSpec(pType, pKey, rank);
-        if (!winnerUid || !spec || !spec.activeForPeriod) continue;
+        const lockRes = await d1
+          .prepare(
+            'INSERT OR IGNORE INTO puzzle_period_settlements (period_type, period_key, metric, settled_at, winners_count) VALUES (?, ?, ?, ?, 0)',
+          )
+          .bind(pType, pKey, metric, nowIso)
+          .run();
+        if (Number(lockRes?.meta?.changes ?? 0) !== 1) {
+          continue;
+        }
 
-        if (spec.rewardKind === 'gems' && spec.gemAmount > 0) {
-          const grantIns = await d1
-            .prepare(
-              `INSERT OR IGNORE INTO puzzle_reward_grants (
-                 period_type, period_key, rank, user_id, reward_kind, gem_amount, chosen_voice_id, status, created_at, claimed_at
-               ) VALUES (?, ?, ?, ?, 'gems', ?, NULL, 'credited', ?, ?)`,
-            )
-            .bind(pType, pKey, rank, winnerUid, spec.gemAmount, nowIso, nowIso)
-            .run();
+        const maxRank = pType === 'day' ? 3 : 10;
+        const winnersRes = await d1
+          .prepare(
+            `SELECT s.user_id, s.best_blitz, s.best_survival
+             FROM puzzle_leaderboard_stats s
+             INNER JOIN users u ON u.id = s.user_id
+             WHERE s.period_type = ?
+               AND s.period_key = ?
+               AND ${scoreCol} > 0
+               AND (u.password_hash IS NOT NULL OR u.provider IN ('password', 'google'))
+               AND u.id NOT LIKE 'vanta_%'
+               AND u.id NOT LIKE 'qburn_%'
+               AND u.id NOT LIKE 'seed_%'
+             ORDER BY ${scoreCol} DESC, ${tieCol} DESC, s.updated_at ASC, u.public_code ASC
+             LIMIT ?`,
+          )
+          .bind(pType, pKey, maxRank)
+          .all();
 
-          if (Number(grantIns?.meta?.changes ?? 0) === 1) {
-            await awardGemsIdempotent({
-              userId: winnerUid,
-              idempotencyKey: `puzzle_lb:${pType}:${pKey}:${winnerUid}`,
-              kind: 'puzzle_leaderboard_reward',
-              deltaGems: spec.gemAmount,
-              noteVi: formatPuzzleRewardTxNoteVi({
-                periodType: pType,
-                periodKey: pKey,
-                rank,
-                gemAmount: spec.gemAmount,
-              }),
-              nowMs,
-            });
-            awardedCount += 1;
-          }
-        } else if (spec.rewardKind === 'voice_choice') {
-          const grantIns = await d1
-            .prepare(
-              `INSERT OR IGNORE INTO puzzle_reward_grants (
-                 period_type, period_key, rank, user_id, reward_kind, gem_amount, chosen_voice_id, status, created_at, claimed_at
-               ) VALUES (?, ?, ?, ?, 'voice_choice', 0, NULL, 'pending_choice', ?, NULL)`,
-            )
-            .bind(pType, pKey, rank, winnerUid, nowIso)
-            .run();
+        const winners = winnersRes?.results || [];
+        let awardedCount = 0;
 
-          if (Number(grantIns?.meta?.changes ?? 0) === 1) {
-            awardedCount += 1;
+        for (let idx = 0; idx < winners.length; idx += 1) {
+          const rank = idx + 1;
+          const winnerUid = String(winners[idx].user_id || '');
+          const spec = getPuzzleRankRewardSpec(pType, pKey, rank);
+          if (!winnerUid || !spec || !spec.activeForPeriod) continue;
+
+          if (spec.rewardKind === 'gems' && spec.gemAmount > 0) {
+            const grantIns = await d1
+              .prepare(
+                `INSERT OR IGNORE INTO puzzle_reward_grants (
+                   period_type, period_key, metric, rank, user_id, reward_kind, gem_amount, chosen_voice_id, status, created_at, claimed_at
+                 ) VALUES (?, ?, ?, ?, ?, 'gems', ?, NULL, 'credited', ?, ?)`,
+              )
+              .bind(pType, pKey, metric, rank, winnerUid, spec.gemAmount, nowIso, nowIso)
+              .run();
+
+            if (Number(grantIns?.meta?.changes ?? 0) === 1) {
+              await awardGemsIdempotent({
+                userId: winnerUid,
+                idempotencyKey: `puzzle_lb:${pType}:${pKey}:${metric}:${winnerUid}`,
+                kind: 'puzzle_leaderboard_reward',
+                deltaGems: spec.gemAmount,
+                noteVi: formatPuzzleRewardTxNoteVi({
+                  periodType: pType,
+                  periodKey: pKey,
+                  metric,
+                  rank,
+                  gemAmount: spec.gemAmount,
+                }),
+                nowMs,
+              });
+              awardedCount += 1;
+            }
+          } else if (spec.rewardKind === 'voice_choice') {
+            const grantIns = await d1
+              .prepare(
+                `INSERT OR IGNORE INTO puzzle_reward_grants (
+                   period_type, period_key, metric, rank, user_id, reward_kind, gem_amount, chosen_voice_id, status, created_at, claimed_at
+                 ) VALUES (?, ?, ?, ?, ?, 'voice_choice', 0, NULL, 'pending_choice', ?, NULL)`,
+              )
+              .bind(pType, pKey, metric, rank, winnerUid, nowIso)
+              .run();
+
+            if (Number(grantIns?.meta?.changes ?? 0) === 1) {
+              awardedCount += 1;
+            }
           }
         }
-      }
 
-      await d1
-        .prepare(
-          'UPDATE puzzle_period_settlements SET winners_count = ? WHERE period_type = ? AND period_key = ?',
-        )
-        .bind(awardedCount, pType, pKey)
-        .run();
+        await d1
+          .prepare(
+            'UPDATE puzzle_period_settlements SET winners_count = ? WHERE period_type = ? AND period_key = ? AND metric = ?',
+          )
+          .bind(awardedCount, pType, pKey, metric)
+          .run();
+      }
     }
   }
 
@@ -3618,7 +3601,7 @@ export function createCloudflareD1Service(d1) {
           .prepare(
             'INSERT OR IGNORE INTO voice_pack_redemptions (code_hash, voice_id, user_id, redeemed_at) VALUES (?, ?, ?, ?)',
           )
-          .bind(`pzl_m1_${grantRow.period_key}_${uid}`.slice(0, 64), voiceId, uid, nowIso),
+          .bind(`pzl_m1_${grantId}_${uid}`.slice(0, 64), voiceId, uid, nowIso),
       );
     }
     stmts.push(
@@ -3656,14 +3639,9 @@ export function createCloudflareD1Service(d1) {
     const periods = getVietnamLeaderboardPeriods(nowMs);
     const periodKey = resolvePeriodKeyForType(period, nowMs);
 
-    const scoreCol =
-      metric === 'blitz_3m'
-        ? 's.best_blitz'
-        : metric === 'survival_3'
-          ? 's.best_survival'
-          : 's.solved_count';
-    const tieCol = metric === 'solved' ? 's.best_blitz' : 's.solved_count';
-    const tie2Col = metric === 'survival_3' ? 's.best_blitz' : 's.best_survival';
+    const scoreCol = metric === 'survival_3' ? 's.best_survival' : 's.best_blitz';
+    const tieCol = metric === 'survival_3' ? 's.best_blitz' : 's.best_survival';
+    const tie2Col = 's.solved_count';
 
     const baseWhere = `
       s.period_type = ?
@@ -3726,7 +3704,7 @@ export function createCloudflareD1Service(d1) {
         runsCount: Number(row.runs_count || 0),
         updatedAt: String(row.updated_at || ''),
         isMe: Boolean(viewerUserId && row.user_id === viewerUserId),
-        rewardBadge: metric === 'solved' ? getPuzzleRankRewardSpec(period, periodKey, rank) : null,
+        rewardBadge: getPuzzleRankRewardSpec(period, periodKey, rank),
       };
     });
 
@@ -3754,13 +3732,13 @@ export function createCloudflareD1Service(d1) {
         const [pendingRes, recentRes] = await Promise.all([
           d1
             .prepare(
-              "SELECT id, period_type, period_key, rank, created_at FROM puzzle_reward_grants WHERE user_id = ? AND reward_kind = 'voice_choice' AND status = 'pending_choice' ORDER BY id DESC LIMIT 5",
+              "SELECT id, period_type, period_key, metric, rank, created_at FROM puzzle_reward_grants WHERE user_id = ? AND reward_kind = 'voice_choice' AND status = 'pending_choice' ORDER BY id DESC LIMIT 5",
             )
             .bind(viewerUserId)
             .all(),
           d1
             .prepare(
-              'SELECT id, period_type, period_key, rank, reward_kind, gem_amount, chosen_voice_id, status, created_at, claimed_at FROM puzzle_reward_grants WHERE user_id = ? ORDER BY id DESC LIMIT 6',
+              'SELECT id, period_type, period_key, metric, rank, reward_kind, gem_amount, chosen_voice_id, status, created_at, claimed_at FROM puzzle_reward_grants WHERE user_id = ? ORDER BY id DESC LIMIT 6',
             )
             .bind(viewerUserId)
             .all(),
@@ -3771,6 +3749,7 @@ export function createCloudflareD1Service(d1) {
           periodType: 'month',
           periodKey: String(r.period_key || ''),
           periodDisplayVi: formatPeriodDisplayVi('month', r.period_key),
+          metric: String(r.metric) === 'survival_3' ? 'survival_3' : 'blitz_3m',
           rank: Number(r.rank || 1),
           createdAt: String(r.created_at || ''),
         }));
@@ -3780,6 +3759,7 @@ export function createCloudflareD1Service(d1) {
           periodType: String(r.period_type) === 'month' ? 'month' : 'day',
           periodKey: String(r.period_key || ''),
           periodDisplayVi: formatPeriodDisplayVi(r.period_type, r.period_key),
+          metric: String(r.metric) === 'survival_3' ? 'survival_3' : 'blitz_3m',
           rank: Number(r.rank || 1),
           rewardKind: String(r.reward_kind) === 'voice_choice' ? 'voice_choice' : 'gems',
           gemAmount: Number(r.gem_amount || 0),
@@ -3865,8 +3845,7 @@ export function createCloudflareD1Service(d1) {
             runsCount: Number(myStat.runs_count || 0),
             updatedAt: myUpdated,
             isMe: true,
-            rewardBadge:
-              metric === 'solved' ? getPuzzleRankRewardSpec(period, periodKey, rank) : null,
+            rewardBadge: getPuzzleRankRewardSpec(period, periodKey, rank),
           };
         }
       }
