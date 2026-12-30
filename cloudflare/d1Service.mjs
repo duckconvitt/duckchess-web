@@ -50,6 +50,19 @@ import {
   generateDynamicVoiceGiftCode,
   maskRedeemedGiftCode,
 } from './mahiruPack.mjs';
+import {
+  formatPeriodDisplayVi,
+  formatPuzzleRewardTxNoteVi,
+  getPuzzleRankRewardSpec,
+  getPuzzleVoiceChoiceMeta,
+  getVietnamLeaderboardPeriods,
+  isValidPuzzleRewardVoiceId,
+  MONTHLY_REWARD_START_KEY,
+  normalizeLeaderboardQuery,
+  PUZZLE_NONCE_RETENTION_MS,
+  PUZZLE_VOICE_CHOICE_CATALOG,
+  resolvePeriodKeyForType,
+} from './puzzleLeaderboardHelper.mjs';
 
 export const CONSENT_VERSION_VN = '2026.1-VN';
 export const CONSENT_ERROR_VI =
@@ -415,6 +428,21 @@ export function createCloudflareD1Service(d1) {
       d1.prepare(
         `CREATE TABLE IF NOT EXISTS voice_chest_history (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, voice_id TEXT NOT NULL, outcome_type TEXT NOT NULL, gift_code TEXT, code_hash TEXT UNIQUE, spent_gems INTEGER NOT NULL DEFAULT 10, created_at TEXT NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE)`,
       ),
+      d1.prepare(
+        `CREATE TABLE IF NOT EXISTS puzzle_leaderboard_stats (user_id TEXT NOT NULL, period_type TEXT NOT NULL, period_key TEXT NOT NULL, solved_count INTEGER NOT NULL DEFAULT 0, best_blitz INTEGER NOT NULL DEFAULT 0, best_survival INTEGER NOT NULL DEFAULT 0, runs_count INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, period_type, period_key))`,
+      ),
+      d1.prepare(
+        `CREATE TABLE IF NOT EXISTS puzzle_run_nonces (nonce TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL)`,
+      ),
+      d1.prepare(
+        `CREATE TABLE IF NOT EXISTS puzzle_daily_themed_solves (user_id TEXT NOT NULL, day_key TEXT NOT NULL, puzzle_id TEXT NOT NULL, PRIMARY KEY (user_id, day_key, puzzle_id))`,
+      ),
+      d1.prepare(
+        `CREATE TABLE IF NOT EXISTS puzzle_period_settlements (period_type TEXT NOT NULL, period_key TEXT NOT NULL, settled_at TEXT NOT NULL, winners_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (period_type, period_key))`,
+      ),
+      d1.prepare(
+        `CREATE TABLE IF NOT EXISTS puzzle_reward_grants (id INTEGER PRIMARY KEY AUTOINCREMENT, period_type TEXT NOT NULL, period_key TEXT NOT NULL, rank INTEGER NOT NULL, user_id TEXT NOT NULL, reward_kind TEXT NOT NULL, gem_amount INTEGER NOT NULL DEFAULT 0, chosen_voice_id TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL, claimed_at TEXT, UNIQUE(period_type, period_key, user_id))`,
+      ),
       d1.prepare(`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`),
       d1.prepare(
         `CREATE INDEX IF NOT EXISTS idx_matches_user_played ON matches(user_id, played_at DESC)`,
@@ -435,6 +463,24 @@ export function createCloudflareD1Service(d1) {
       ),
       d1.prepare(
         `CREATE INDEX IF NOT EXISTS idx_voice_chest_history_hash ON voice_chest_history(code_hash)`,
+      ),
+      d1.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_puzzle_lb_solved ON puzzle_leaderboard_stats(period_type, period_key, solved_count DESC, best_blitz DESC, updated_at ASC)`,
+      ),
+      d1.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_puzzle_lb_blitz ON puzzle_leaderboard_stats(period_type, period_key, best_blitz DESC, solved_count DESC, updated_at ASC)`,
+      ),
+      d1.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_puzzle_lb_survival ON puzzle_leaderboard_stats(period_type, period_key, best_survival DESC, solved_count DESC, updated_at ASC)`,
+      ),
+      d1.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_puzzle_run_nonces_created ON puzzle_run_nonces(created_at_ms)`,
+      ),
+      d1.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_puzzle_daily_themed_day ON puzzle_daily_themed_solves(day_key)`,
+      ),
+      d1.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_puzzle_reward_grants_user ON puzzle_reward_grants(user_id, status, id DESC)`,
       ),
     ]);
 
@@ -2464,6 +2510,7 @@ export function createCloudflareD1Service(d1) {
 
     const nowIso = new Date(nowMs).toISOString();
     await ensureUserGemWalletRow(uid, nowIso);
+    await settleCompletedPuzzlePeriods(nowMs);
     const profile = rowToUserProfile(userRow);
     const curriculumInfo = evaluateCurriculumCompletion(profile);
     const luffyWon = await hasLuffyBossVictoryInDb(uid);
@@ -3215,6 +3262,633 @@ export function createCloudflareD1Service(d1) {
     };
   }
 
+  async function recordVerifiedPuzzleRun(userId, verifiedRun, nowMs = Date.now()) {
+    await ensureReady();
+    const uid = String(userId || '').trim();
+    const userRow = await d1
+      .prepare('SELECT id, provider, password_hash FROM users WHERE id = ? LIMIT 1')
+      .bind(uid)
+      .first();
+    if (!userRow || isRevokedTestAccountId(userRow.id) || SEEDED_USER_IDS.has(userRow.id)) {
+      const err = new Error('Không tìm thấy tài khoản người dùng.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const verifiedCount = Math.max(0, Math.floor(Number(verifiedRun?.verifiedCount) || 0));
+    const blitzScore = Math.max(0, Math.floor(Number(verifiedRun?.blitzScore) || 0));
+    const survivalScore = Math.max(0, Math.floor(Number(verifiedRun?.survivalScore) || 0));
+    const nonce = String(verifiedRun?.nonce || '').trim();
+    if (!nonce) {
+      const err = new Error('Thiếu mã định danh phiên giải bài.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const isSecured = Boolean(
+      userRow.password_hash || userRow.provider === 'password' || userRow.provider === 'google',
+    );
+    if (!isSecured) {
+      return {
+        recorded: false,
+        reason: 'guest_unsecured',
+        verifiedCount,
+        blitzScore,
+        survivalScore,
+      };
+    }
+
+    try {
+      await d1
+        .prepare(
+          'INSERT INTO puzzle_run_nonces (nonce, user_id, created_at_ms) VALUES (?, ?, ?)',
+        )
+        .bind(nonce, uid, Math.floor(nowMs))
+        .run();
+    } catch (nonceErr) {
+      if (String(nonceErr?.message || nonceErr).toUpperCase().includes('UNIQUE')) {
+        const err = new Error('Kết quả lượt giải bài này đã được ghi nhận trước đó.');
+        err.statusCode = 409;
+        throw err;
+      }
+      throw nonceErr;
+    }
+
+    await d1
+      .prepare('DELETE FROM puzzle_run_nonces WHERE created_at_ms < ?')
+      .bind(Math.floor(nowMs - PUZZLE_NONCE_RETENTION_MS))
+      .run()
+      .catch(() => {});
+
+    if (verifiedCount <= 0) {
+      return {
+        recorded: false,
+        reason: 'zero_solves',
+        verifiedCount: 0,
+        blitzScore: 0,
+        survivalScore: 0,
+      };
+    }
+
+    const { dayKey, monthKey, totalKey } = getVietnamLeaderboardPeriods(nowMs);
+    let effectiveSolvedCount = verifiedCount;
+
+    if (String(verifiedRun?.mode || '') === 'themed') {
+      const ids = Array.isArray(verifiedRun?.verifiedPuzzleIds)
+        ? verifiedRun.verifiedPuzzleIds.map((x) => String(x || '').trim()).filter(Boolean)
+        : [];
+      let newlyCounted = 0;
+      for (const pid of ids) {
+        const ins = await d1
+          .prepare(
+            'INSERT OR IGNORE INTO puzzle_daily_themed_solves (user_id, day_key, puzzle_id) VALUES (?, ?, ?)',
+          )
+          .bind(uid, dayKey, pid)
+          .run();
+        if (Number(ins?.meta?.changes ?? 0) === 1) {
+          newlyCounted += 1;
+        }
+      }
+      await d1
+        .prepare('DELETE FROM puzzle_daily_themed_solves WHERE day_key < ?')
+        .bind(dayKey)
+        .run()
+        .catch(() => {});
+
+      if (newlyCounted <= 0) {
+        return {
+          recorded: false,
+          reason: 'themed_already_counted_today',
+          verifiedCount: 0,
+          blitzScore: 0,
+          survivalScore: 0,
+        };
+      }
+      effectiveSolvedCount = newlyCounted;
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    const periodPairs = [
+      ['day', dayKey],
+      ['month', monthKey],
+      ['total', totalKey],
+    ];
+
+    const upsertSql = `
+      INSERT INTO puzzle_leaderboard_stats (
+        user_id, period_type, period_key, solved_count, best_blitz, best_survival, runs_count, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+      ON CONFLICT(user_id, period_type, period_key) DO UPDATE SET
+        solved_count = puzzle_leaderboard_stats.solved_count + excluded.solved_count,
+        best_blitz = MAX(puzzle_leaderboard_stats.best_blitz, excluded.best_blitz),
+        best_survival = MAX(puzzle_leaderboard_stats.best_survival, excluded.best_survival),
+        runs_count = puzzle_leaderboard_stats.runs_count + 1,
+        updated_at = excluded.updated_at
+    `;
+
+    await d1.batch(
+      periodPairs.map(([pType, pKey]) =>
+        d1
+          .prepare(upsertSql)
+          .bind(uid, pType, pKey, effectiveSolvedCount, blitzScore, survivalScore, nowIso),
+      ),
+    );
+
+    return {
+      recorded: true,
+      verifiedCount: effectiveSolvedCount,
+      blitzScore,
+      survivalScore,
+    };
+  }
+
+  async function settleCompletedPuzzlePeriods(nowMs = Date.now()) {
+    await ensureReady();
+    const { dayKey: todayKey, monthKey: curMonthKey } = getVietnamLeaderboardPeriods(nowMs);
+    const nowIso = new Date(nowMs).toISOString();
+
+    const unsettledRes = await d1
+      .prepare(
+        `SELECT DISTINCT s.period_type, s.period_key
+         FROM puzzle_leaderboard_stats s
+         LEFT JOIN puzzle_period_settlements p
+           ON p.period_type = s.period_type AND p.period_key = s.period_key
+         WHERE p.period_key IS NULL
+           AND s.solved_count > 0
+           AND (
+             (s.period_type = 'day' AND s.period_key < ?)
+             OR (s.period_type = 'month' AND s.period_key >= ? AND s.period_key < ?)
+           )
+         ORDER BY s.period_key ASC
+         LIMIT 8`,
+      )
+      .bind(todayKey, MONTHLY_REWARD_START_KEY, curMonthKey)
+      .all();
+
+    const pendingPeriods = unsettledRes?.results || [];
+    for (const item of pendingPeriods) {
+      const pType = String(item.period_type || '');
+      const pKey = String(item.period_key || '');
+      if (!pType || !pKey) continue;
+
+      const lockRes = await d1
+        .prepare(
+          'INSERT OR IGNORE INTO puzzle_period_settlements (period_type, period_key, settled_at, winners_count) VALUES (?, ?, ?, 0)',
+        )
+        .bind(pType, pKey, nowIso)
+        .run();
+      if (Number(lockRes?.meta?.changes ?? 0) !== 1) {
+        continue;
+      }
+
+      const maxRank = pType === 'day' ? 3 : 10;
+      const winnersRes = await d1
+        .prepare(
+          `SELECT s.user_id, s.solved_count, s.best_blitz, s.best_survival
+           FROM puzzle_leaderboard_stats s
+           INNER JOIN users u ON u.id = s.user_id
+           WHERE s.period_type = ?
+             AND s.period_key = ?
+             AND s.solved_count > 0
+             AND (u.password_hash IS NOT NULL OR u.provider IN ('password', 'google'))
+             AND u.id NOT LIKE 'vanta_%'
+             AND u.id NOT LIKE 'qburn_%'
+             AND u.id NOT LIKE 'seed_%'
+           ORDER BY s.solved_count DESC, s.best_blitz DESC, s.best_survival DESC, s.updated_at ASC, u.public_code ASC
+           LIMIT ?`,
+        )
+        .bind(pType, pKey, maxRank)
+        .all();
+
+      const winners = winnersRes?.results || [];
+      let awardedCount = 0;
+
+      for (let idx = 0; idx < winners.length; idx += 1) {
+        const rank = idx + 1;
+        const winnerUid = String(winners[idx].user_id || '');
+        const spec = getPuzzleRankRewardSpec(pType, pKey, rank);
+        if (!winnerUid || !spec || !spec.activeForPeriod) continue;
+
+        if (spec.rewardKind === 'gems' && spec.gemAmount > 0) {
+          const grantIns = await d1
+            .prepare(
+              `INSERT OR IGNORE INTO puzzle_reward_grants (
+                 period_type, period_key, rank, user_id, reward_kind, gem_amount, chosen_voice_id, status, created_at, claimed_at
+               ) VALUES (?, ?, ?, ?, 'gems', ?, NULL, 'credited', ?, ?)`,
+            )
+            .bind(pType, pKey, rank, winnerUid, spec.gemAmount, nowIso, nowIso)
+            .run();
+
+          if (Number(grantIns?.meta?.changes ?? 0) === 1) {
+            await awardGemsIdempotent({
+              userId: winnerUid,
+              idempotencyKey: `puzzle_lb:${pType}:${pKey}:${winnerUid}`,
+              kind: 'puzzle_leaderboard_reward',
+              deltaGems: spec.gemAmount,
+              noteVi: formatPuzzleRewardTxNoteVi({
+                periodType: pType,
+                periodKey: pKey,
+                rank,
+                gemAmount: spec.gemAmount,
+              }),
+              nowMs,
+            });
+            awardedCount += 1;
+          }
+        } else if (spec.rewardKind === 'voice_choice') {
+          const grantIns = await d1
+            .prepare(
+              `INSERT OR IGNORE INTO puzzle_reward_grants (
+                 period_type, period_key, rank, user_id, reward_kind, gem_amount, chosen_voice_id, status, created_at, claimed_at
+               ) VALUES (?, ?, ?, ?, 'voice_choice', 0, NULL, 'pending_choice', ?, NULL)`,
+            )
+            .bind(pType, pKey, rank, winnerUid, nowIso)
+            .run();
+
+          if (Number(grantIns?.meta?.changes ?? 0) === 1) {
+            awardedCount += 1;
+          }
+        }
+      }
+
+      await d1
+        .prepare(
+          'UPDATE puzzle_period_settlements SET winners_count = ? WHERE period_type = ? AND period_key = ?',
+        )
+        .bind(awardedCount, pType, pKey)
+        .run();
+    }
+  }
+
+  async function claimPuzzleTop1VoiceReward(
+    userId,
+    payload = {},
+    envLike = {},
+    nowMs = Date.now(),
+  ) {
+    await ensureReady();
+    await settleCompletedPuzzlePeriods(nowMs);
+    const uid = String(userId || '').trim();
+    const grantId = Math.floor(Number(payload?.grantId) || 0);
+    const voiceId = String(payload?.voiceId || '').trim().toLowerCase();
+
+    if (!grantId || !isValidPuzzleRewardVoiceId(voiceId)) {
+      const err = new Error('Giọng đọc hoặc mã phần thưởng bạn chọn không hợp lệ.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const voiceMeta = getPuzzleVoiceChoiceMeta(voiceId);
+    const userRow = await d1
+      .prepare('SELECT id, provider, password_hash FROM users WHERE id = ? LIMIT 1')
+      .bind(uid)
+      .first();
+    if (!userRow || isRevokedTestAccountId(userRow.id) || SEEDED_USER_IDS.has(userRow.id)) {
+      const err = new Error('Không tìm thấy tài khoản người dùng.');
+      err.statusCode = 404;
+      throw err;
+    }
+    assertIdentifiedUserForGemEconomy(userRow);
+
+    const grantRow = await d1
+      .prepare('SELECT * FROM puzzle_reward_grants WHERE id = ? AND user_id = ? LIMIT 1')
+      .bind(grantId, uid)
+      .first();
+    if (!grantRow || String(grantRow.reward_kind) !== 'voice_choice') {
+      const err = new Error('Không tìm thấy phần thưởng Quán Quân BXH Tháng của bạn.');
+      err.statusCode = 404;
+      throw err;
+    }
+    if (String(grantRow.status) !== 'pending_choice') {
+      const err = new Error('Bạn đã nhận phần thưởng Giọng Đọc của kỳ này rồi.');
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const [existingUnlocks, walletRow] = await Promise.all([
+      getVoiceUnlocksForUser(uid),
+      d1.prepare('SELECT total_donated_vnd FROM gem_wallets WHERE user_id = ? LIMIT 1').bind(uid).first(),
+    ]);
+    const ownedSet = new Set(existingUnlocks.map((u) => u.voiceId));
+    const isVerifiedDonor = Number(walletRow?.total_donated_vnd || 0) >= SEPAY_MIN_DONATE_VND;
+    const hasUnownedVoice = PUZZLE_VOICE_CHOICE_CATALOG.some((v) => !ownedSet.has(v.voiceId));
+
+    if (ownedSet.has(voiceId) && hasUnownedVoice && !isVerifiedDonor) {
+      const err = new Error(
+        `Bạn đã sở hữu giọng ${voiceMeta.nameVi}! Vui lòng chọn một giọng đọc khác bạn chưa mở khóa.`,
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    let outcomeType = 'unlocked';
+    let giftCode = null;
+    let encryptedGiftCode = null;
+    let historyCodeHash = null;
+
+    if (ownedSet.has(voiceId)) {
+      const minted = await generateDynamicVoiceGiftCode(voiceId);
+      outcomeType = 'duplicate_code';
+      giftCode = minted.giftCode;
+      historyCodeHash = minted.codeHash;
+      encryptedGiftCode = await encryptGiftCodeForStorage(
+        minted.giftCode,
+        envLike?.VOICE_GRANT_HMAC_SECRET || '',
+      );
+    }
+
+    const claimUpd = await d1
+      .prepare(
+        "UPDATE puzzle_reward_grants SET status = 'claimed', chosen_voice_id = ?, claimed_at = ? WHERE id = ? AND user_id = ? AND status = 'pending_choice'",
+      )
+      .bind(voiceId, nowIso, grantId, uid)
+      .run();
+
+    if (Number(claimUpd?.meta?.changes ?? 0) !== 1) {
+      const err = new Error('Phần thưởng này đã được nhận ở một phiên khác.');
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const stmts = [];
+    if (outcomeType === 'unlocked') {
+      stmts.push(
+        d1
+          .prepare(
+            'INSERT OR IGNORE INTO voice_pack_redemptions (code_hash, voice_id, user_id, redeemed_at) VALUES (?, ?, ?, ?)',
+          )
+          .bind(`pzl_m1_${grantRow.period_key}_${uid}`.slice(0, 64), voiceId, uid, nowIso),
+      );
+    }
+    stmts.push(
+      d1
+        .prepare(
+          'INSERT INTO voice_chest_history (user_id, voice_id, outcome_type, gift_code, code_hash, spent_gems, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
+        )
+        .bind(uid, voiceId, outcomeType, encryptedGiftCode, historyCodeHash, nowIso),
+    );
+    await d1.batch(stmts);
+
+    const updatedUnlocks = await getVoiceUnlocksForUser(uid);
+    const periodFmt = formatPeriodDisplayVi('month', grantRow.period_key);
+
+    return {
+      grantId,
+      periodKey: String(grantRow.period_key),
+      voiceId,
+      voiceNameVi: voiceMeta.nameVi,
+      outcomeType,
+      giftCode,
+      unlockedVoices: updatedUnlocks.map((u) => u.voiceId),
+      messageVi:
+        outcomeType === 'duplicate_code'
+          ? `Quán Quân Tháng ${periodFmt}: Bạn đã sở hữu ${voiceMeta.nameVi} nên hệ thống trao tặng bạn 1 Mã Gift Code ${voiceMeta.nameVi} dùng 1 lần!`
+          : `Chúc mừng Quán Quân Tháng ${periodFmt}! Đã mở khóa vĩnh viễn giọng đọc ${voiceMeta.nameVi}!`,
+    };
+  }
+
+  async function getPuzzleLeaderboard(params = {}, nowMs = Date.now()) {
+    await ensureReady();
+    await settleCompletedPuzzlePeriods(nowMs);
+    const { period, metric, limit } = normalizeLeaderboardQuery(params);
+    const viewerUserId = params?.viewerUserId ? String(params.viewerUserId).trim() : '';
+    const periods = getVietnamLeaderboardPeriods(nowMs);
+    const periodKey = resolvePeriodKeyForType(period, nowMs);
+
+    const scoreCol =
+      metric === 'blitz_3m'
+        ? 's.best_blitz'
+        : metric === 'survival_3'
+          ? 's.best_survival'
+          : 's.solved_count';
+    const tieCol = metric === 'solved' ? 's.best_blitz' : 's.solved_count';
+    const tie2Col = metric === 'survival_3' ? 's.best_blitz' : 's.best_survival';
+
+    const baseWhere = `
+      s.period_type = ?
+      AND s.period_key = ?
+      AND ${scoreCol} > 0
+      AND (u.password_hash IS NOT NULL OR u.provider IN ('password', 'google'))
+      AND u.id NOT LIKE 'vanta_%'
+      AND u.id NOT LIKE 'qburn_%'
+      AND u.id NOT LIKE 'seed_%'
+    `;
+
+    const [topRowsRes, countRow] = await Promise.all([
+      d1
+        .prepare(
+          `SELECT
+             s.user_id,
+             s.solved_count,
+             s.best_blitz,
+             s.best_survival,
+             s.runs_count,
+             s.updated_at,
+             ${scoreCol} AS score_value,
+             u.public_code,
+             u.username,
+             u.display_name,
+             u.avatar_color,
+             u.elo_rating
+           FROM puzzle_leaderboard_stats s
+           INNER JOIN users u ON u.id = s.user_id
+           WHERE ${baseWhere}
+           ORDER BY ${scoreCol} DESC, ${tieCol} DESC, ${tie2Col} DESC, s.updated_at ASC, u.public_code ASC
+           LIMIT ?`,
+        )
+        .bind(period, periodKey, limit)
+        .all(),
+      d1
+        .prepare(
+          `SELECT COUNT(*) AS cnt
+           FROM puzzle_leaderboard_stats s
+           INNER JOIN users u ON u.id = s.user_id
+           WHERE ${baseWhere}`,
+        )
+        .bind(period, periodKey)
+        .first(),
+    ]);
+
+    const entries = (topRowsRes?.results || []).map((row, index) => {
+      const rank = index + 1;
+      return {
+        rank,
+        publicCode: String(row.public_code || ''),
+        username: String(row.username || ''),
+        displayName: String(row.display_name || row.username || 'Kỳ thủ'),
+        avatarColor: String(row.avatar_color || '#10b981'),
+        eloRating: Number(row.elo_rating || 400),
+        scoreValue: Number(row.score_value || 0),
+        solvedCount: Number(row.solved_count || 0),
+        bestBlitz: Number(row.best_blitz || 0),
+        bestSurvival: Number(row.best_survival || 0),
+        runsCount: Number(row.runs_count || 0),
+        updatedAt: String(row.updated_at || ''),
+        isMe: Boolean(viewerUserId && row.user_id === viewerUserId),
+        rewardBadge: metric === 'solved' ? getPuzzleRankRewardSpec(period, periodKey, rank) : null,
+      };
+    });
+
+    let viewerSecured = false;
+    let myEntry = entries.find((e) => e.isMe) || null;
+    let pendingVoiceRewards = [];
+    let recentMyRewards = [];
+
+    if (viewerUserId) {
+      const viewerRow = await d1
+        .prepare(
+          'SELECT id, public_code, username, display_name, avatar_color, elo_rating, provider, password_hash FROM users WHERE id = ? LIMIT 1',
+        )
+        .bind(viewerUserId)
+        .first();
+      viewerSecured = Boolean(
+        viewerRow &&
+          !isRevokedTestAccountId(viewerRow.id) &&
+          (viewerRow.password_hash ||
+            viewerRow.provider === 'password' ||
+            viewerRow.provider === 'google'),
+      );
+
+      if (viewerSecured) {
+        const [pendingRes, recentRes] = await Promise.all([
+          d1
+            .prepare(
+              "SELECT id, period_type, period_key, rank, created_at FROM puzzle_reward_grants WHERE user_id = ? AND reward_kind = 'voice_choice' AND status = 'pending_choice' ORDER BY id DESC LIMIT 5",
+            )
+            .bind(viewerUserId)
+            .all(),
+          d1
+            .prepare(
+              'SELECT id, period_type, period_key, rank, reward_kind, gem_amount, chosen_voice_id, status, created_at, claimed_at FROM puzzle_reward_grants WHERE user_id = ? ORDER BY id DESC LIMIT 6',
+            )
+            .bind(viewerUserId)
+            .all(),
+        ]);
+
+        pendingVoiceRewards = (pendingRes?.results || []).map((r) => ({
+          id: Number(r.id),
+          periodType: 'month',
+          periodKey: String(r.period_key || ''),
+          periodDisplayVi: formatPeriodDisplayVi('month', r.period_key),
+          rank: Number(r.rank || 1),
+          createdAt: String(r.created_at || ''),
+        }));
+
+        recentMyRewards = (recentRes?.results || []).map((r) => ({
+          id: Number(r.id),
+          periodType: String(r.period_type) === 'month' ? 'month' : 'day',
+          periodKey: String(r.period_key || ''),
+          periodDisplayVi: formatPeriodDisplayVi(r.period_type, r.period_key),
+          rank: Number(r.rank || 1),
+          rewardKind: String(r.reward_kind) === 'voice_choice' ? 'voice_choice' : 'gems',
+          gemAmount: Number(r.gem_amount || 0),
+          chosenVoiceId: r.chosen_voice_id ? String(r.chosen_voice_id) : null,
+          status: String(r.status || 'credited'),
+          createdAt: String(r.created_at || ''),
+          claimedAt: r.claimed_at ? String(r.claimed_at) : null,
+        }));
+      }
+
+      if (!myEntry && viewerSecured && viewerRow) {
+        const myStat = await d1
+          .prepare(
+            `SELECT
+               s.solved_count,
+               s.best_blitz,
+               s.best_survival,
+               s.runs_count,
+               s.updated_at,
+               ${scoreCol} AS score_value,
+               ${tieCol} AS tie_value,
+               ${tie2Col} AS tie2_value
+             FROM puzzle_leaderboard_stats s
+             WHERE s.user_id = ? AND s.period_type = ? AND s.period_key = ?
+             LIMIT 1`,
+          )
+          .bind(viewerUserId, period, periodKey)
+          .first();
+
+        const myScore = Number(myStat?.score_value || 0);
+        if (myStat && myScore > 0) {
+          const myTie = Number(myStat.tie_value || 0);
+          const myTie2 = Number(myStat.tie2_value || 0);
+          const myUpdated = String(myStat.updated_at || '');
+          const myCode = String(viewerRow.public_code || '');
+          const aheadRow = await d1
+            .prepare(
+              `SELECT COUNT(*) AS ahead
+               FROM puzzle_leaderboard_stats s
+               INNER JOIN users u ON u.id = s.user_id
+               WHERE ${baseWhere}
+                 AND (
+                   ${scoreCol} > ?
+                   OR (${scoreCol} = ? AND ${tieCol} > ?)
+                   OR (${scoreCol} = ? AND ${tieCol} = ? AND ${tie2Col} > ?)
+                   OR (${scoreCol} = ? AND ${tieCol} = ? AND ${tie2Col} = ? AND s.updated_at < ?)
+                   OR (${scoreCol} = ? AND ${tieCol} = ? AND ${tie2Col} = ? AND s.updated_at = ? AND u.public_code < ?)
+                 )`,
+            )
+            .bind(
+              period,
+              periodKey,
+              myScore,
+              myScore,
+              myTie,
+              myScore,
+              myTie,
+              myTie2,
+              myScore,
+              myTie,
+              myTie2,
+              myUpdated,
+              myScore,
+              myTie,
+              myTie2,
+              myUpdated,
+              myCode,
+            )
+            .first();
+
+          const rank = Number(aheadRow?.ahead || 0) + 1;
+          myEntry = {
+            rank,
+            publicCode: myCode,
+            username: String(viewerRow.username || ''),
+            displayName: String(viewerRow.display_name || viewerRow.username || 'Kỳ thủ'),
+            avatarColor: String(viewerRow.avatar_color || '#10b981'),
+            eloRating: Number(viewerRow.elo_rating || 400),
+            scoreValue: myScore,
+            solvedCount: Number(myStat.solved_count || 0),
+            bestBlitz: Number(myStat.best_blitz || 0),
+            bestSurvival: Number(myStat.best_survival || 0),
+            runsCount: Number(myStat.runs_count || 0),
+            updatedAt: myUpdated,
+            isMe: true,
+            rewardBadge:
+              metric === 'solved' ? getPuzzleRankRewardSpec(period, periodKey, rank) : null,
+          };
+        }
+      }
+    }
+
+    return {
+      period,
+      periodKey,
+      metric,
+      todayDateVn: periods.dayKey,
+      monthKeyVn: periods.monthKey,
+      monthlyRewardStartKey: MONTHLY_REWARD_START_KEY,
+      monthlyRewardActive: period === 'month' ? periodKey >= MONTHLY_REWARD_START_KEY : true,
+      totalParticipants: Number(countRow?.cnt || 0),
+      entries,
+      myEntry,
+      viewerSecured,
+      pendingVoiceRewards,
+      recentMyRewards,
+    };
+  }
+
   return {
     ensureReady,
     registerAccount,
@@ -3253,5 +3927,9 @@ export function createCloudflareD1Service(d1) {
     isValidChestGiftCodeHash,
     openVoiceChest,
     processSepayWebhook,
+    recordVerifiedPuzzleRun,
+    settleCompletedPuzzlePeriods,
+    claimPuzzleTop1VoiceReward,
+    getPuzzleLeaderboard,
   };
 }

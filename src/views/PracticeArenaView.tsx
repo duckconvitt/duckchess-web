@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { GameIcon } from '@/components/GameIcon';
+import { RatingTrophyIcon } from '@/components/ProfileStatIcons';
 import { useApp } from '@/state/AppContext';
 import { OpeningExplorerSection } from './practice/OpeningExplorerSection';
+import { PuzzleLeaderboardSection } from './practice/PuzzleLeaderboardSection';
 import { TacticalRushSection } from './practice/TacticalRushSection';
 import { VisionAndEndgameSection } from './practice/VisionAndEndgameSection';
 
@@ -13,7 +15,7 @@ export interface PracticeArenaViewProps {
   }) => void;
 }
 
-type PracticePillarTab = 'tactics' | 'openings' | 'skills';
+type PracticePillarTab = 'tactics' | 'openings' | 'skills' | 'leaderboard';
 
 export const PracticeArenaView: React.FC<PracticeArenaViewProps> = ({
   onPlayPositionVsBot,
@@ -49,6 +51,12 @@ export const PracticeArenaView: React.FC<PracticeArenaViewProps> = ({
       labelVi: 'Tàn Cuộc & Tọa Độ 60s',
       badge: `${(user?.completedEndgameIds ?? []).length}/6 tàn cuộc`,
       icon: <GameIcon name="crown" className="h-4 w-4 text-[#38BDF8]" />,
+    },
+    {
+      id: 'leaderboard',
+      labelVi: 'Bảng Xếp Hạng',
+      badge: 'Ngày · Tháng · Tổng',
+      icon: <RatingTrophyIcon className="h-4 w-4 text-[#F5C563]" />,
     },
   ];
 
@@ -88,12 +96,18 @@ export const PracticeArenaView: React.FC<PracticeArenaViewProps> = ({
       </div>
 
       {activePillar === 'tactics' && (
-        <TacticalRushSection onPlayPositionVsBot={onPlayPositionVsBot} />
+        <TacticalRushSection
+          onPlayPositionVsBot={onPlayPositionVsBot}
+          onOpenLeaderboard={() => setActivePillar('leaderboard')}
+        />
       )}
       {activePillar === 'openings' && (
         <OpeningExplorerSection onPlayPositionVsBot={onPlayPositionVsBot} />
       )}
       {activePillar === 'skills' && <VisionAndEndgameSection />}
+      {activePillar === 'leaderboard' && (
+        <PuzzleLeaderboardSection onStartSolving={() => setActivePillar('tactics')} />
+      )}
     </div>
   );
 };

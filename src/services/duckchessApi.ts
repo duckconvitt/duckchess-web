@@ -9,6 +9,15 @@ import type {
   MatchGameMode,
   MatchHistoryRecord,
   MatchOutcome,
+  PuzzleClaimVoiceRewardResponse,
+  PuzzleLeaderboardMetric,
+  PuzzleLeaderboardPeriod,
+  PuzzleLeaderboardResponse,
+  PuzzleRunMode,
+  PuzzleRunStartResponse,
+  PuzzleRunSubmitResponse,
+  PuzzleSolveProofItem,
+  SpecialVoiceId,
   UserProfile,
   VoiceChestOpenResult,
 } from '@/shared/types';
@@ -914,5 +923,94 @@ export async function apiOpenVoiceChest(): Promise<VoiceChestOpenResult> {
     unlockedVoices: data.unlockedVoices,
     status: data.status,
     messageVi: data.messageVi,
+  };
+}
+
+export async function apiFetchPuzzleLeaderboard(
+  period: PuzzleLeaderboardPeriod = 'day',
+  metric: PuzzleLeaderboardMetric = 'solved',
+): Promise<PuzzleLeaderboardResponse> {
+  const qs = new URLSearchParams({ period, metric });
+  const data = await apiFetch<{ ok: true } & PuzzleLeaderboardResponse>(
+    `/api/db/puzzle/leaderboard?${qs.toString()}`,
+  );
+  return {
+    period: data.period,
+    periodKey: data.periodKey,
+    metric: data.metric,
+    todayDateVn: data.todayDateVn,
+    monthKeyVn: data.monthKeyVn,
+    monthlyRewardStartKey: data.monthlyRewardStartKey ?? '2027-01',
+    monthlyRewardActive: Boolean(data.monthlyRewardActive),
+    totalParticipants: Number(data.totalParticipants ?? 0),
+    entries: Array.isArray(data.entries) ? data.entries : [],
+    myEntry: data.myEntry ?? null,
+    viewerSecured: Boolean(data.viewerSecured),
+    pendingVoiceRewards: Array.isArray(data.pendingVoiceRewards) ? data.pendingVoiceRewards : [],
+    recentMyRewards: Array.isArray(data.recentMyRewards) ? data.recentMyRewards : [],
+  };
+}
+
+export async function apiClaimPuzzleVoiceReward(params: {
+  grantId: number;
+  voiceId: SpecialVoiceId;
+}): Promise<PuzzleClaimVoiceRewardResponse> {
+  const data = await apiFetch<{ ok: true } & PuzzleClaimVoiceRewardResponse>(
+    '/api/db/puzzle/claim-voice-reward',
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+    },
+  );
+  return {
+    grantId: Number(data.grantId),
+    periodKey: data.periodKey,
+    voiceId: data.voiceId,
+    voiceNameVi: data.voiceNameVi,
+    outcomeType: data.outcomeType,
+    giftCode: data.giftCode ?? null,
+    grant: data.grant ?? null,
+    unlockedVoices: Array.isArray(data.unlockedVoices) ? data.unlockedVoices : [],
+    messageVi: data.messageVi,
+  };
+}
+
+export async function apiStartPuzzleRun(
+  mode: PuzzleRunMode,
+): Promise<PuzzleRunStartResponse> {
+  const activeProfile = readCurrentLocalUserProfile();
+  if (!hasActiveSessionAuth() && activeProfile && activeProfile.provider !== 'password') {
+    await apiSyncLocalAccountSession(activeProfile);
+  }
+  const data = await apiFetch<{ ok: true } & PuzzleRunStartResponse>('/api/db/puzzle/start', {
+    method: 'POST',
+    body: JSON.stringify({ mode }),
+  });
+  return {
+    runToken: data.runToken,
+    mode: data.mode,
+    issuedAtMs: Number(data.issuedAtMs),
+  };
+}
+
+export async function apiSubmitPuzzleRun(params: {
+  mode: PuzzleRunMode;
+  runToken: string;
+  solves: PuzzleSolveProofItem[];
+}): Promise<PuzzleRunSubmitResponse> {
+  const activeProfile = readCurrentLocalUserProfile();
+  if (!hasActiveSessionAuth() && activeProfile && activeProfile.provider !== 'password') {
+    await apiSyncLocalAccountSession(activeProfile);
+  }
+  const data = await apiFetch<{ ok: true } & PuzzleRunSubmitResponse>('/api/db/puzzle/submit', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+  return {
+    recorded: Boolean(data.recorded),
+    reason: data.reason,
+    verifiedCount: Number(data.verifiedCount ?? 0),
+    blitzScore: Number(data.blitzScore ?? 0),
+    survivalScore: Number(data.survivalScore ?? 0),
   };
 }

@@ -10,12 +10,15 @@ import { CapturedMaterialStrip } from '@/components/CapturedMaterialStrip';
 import { GameIcon, type GameIconName, SideColorChip } from '@/components/GameIcon';
 import { HumanCoachHeader } from '@/components/HumanCoachHeader';
 import { InteractiveBoard, type SolvedCelebration } from '@/components/InteractiveBoard';
+import { RatingTrophyIcon } from '@/components/ProfileStatIcons';
 import { applyUciMove, parseUciMove } from '@/core/chess/boardUtils';
 import { isKnightJumpGeometry } from '@/core/coach/boardAnnotations';
 import { TACTICAL_MOTIF_META, TACTICAL_PUZZLES } from '@/data/tacticalPuzzles';
+import { apiStartPuzzleRun, apiSubmitPuzzleRun } from '@/services/duckchessApi';
 import type {
   BoardArrowAnnotation,
   PuzzleRunMode,
+  PuzzleSolveProofItem,
   TacticalMotifCategory,
   TacticalPuzzleItem,
 } from '@/shared/types';
@@ -29,6 +32,7 @@ interface TacticalRushSectionProps {
     labelVi: string;
     playerColor: 'w' | 'b';
   }) => void;
+  onOpenLeaderboard?: () => void;
 }
 
 function buildProgressiveRunQueue(all: TacticalPuzzleItem[]): TacticalPuzzleItem[] {
@@ -56,6 +60,7 @@ function formatSecMmSs(sec: number): string {
 
 export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
   onPlayPositionVsBot,
+  onOpenLeaderboard,
 }) => {
   const {
     user,
@@ -100,6 +105,71 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
   const scoreRef = useRef<number>(0);
   scoreRef.current = score;
 
+  const runTokenRef = useRef<{ mode: PuzzleRunMode; token: string; issuedAtMs: number } | null>(null);
+  const runTokenPromiseRef = useRef<Promise<{ token: string; issuedAtMs: number } | null> | null>(null);
+  const activeStepMovesRef = useRef<string[]>([]);
+  const solvedProofsRef = useRef<PuzzleSolveProofItem[]>([]);
+  const submittedTokensRef = useRef<Set<string>>(new Set());
+  const failedOrHintedCurrentRef = useRef<boolean>(false);
+
+  const requestFreshRunTicket = useCallback((targetMode: PuzzleRunMode) => {
+    runTokenRef.current = null;
+    const p = apiStartPuzzleRun(targetMode)
+      .then((res) => {
+        const info = { mode: res.mode, token: res.runToken, issuedAtMs: res.issuedAtMs };
+        runTokenRef.current = info;
+        return { token: res.runToken, issuedAtMs: res.issuedAtMs };
+      })
+      .catch(() => null);
+    runTokenPromiseRef.current = p;
+    return p;
+  }, []);
+
+  const submitVerifiedProofs = useCallback(
+    async (
+      targetMode: PuzzleRunMode,
+      solvesToSend: PuzzleSolveProofItem[],
+      refreshTicketAfter = false,
+    ) => {
+      if (solvesToSend.length === 0) return;
+      const ticket =
+        runTokenRef.current && runTokenRef.current.mode === targetMode
+          ? { token: runTokenRef.current.token, issuedAtMs: runTokenRef.current.issuedAtMs }
+          : await runTokenPromiseRef.current;
+
+      if (!ticket?.token || submittedTokensRef.current.has(ticket.token)) {
+        if (refreshTicketAfter) {
+          void requestFreshRunTicket(targetMode);
+        }
+        return;
+      }
+
+      submittedTokensRef.current.add(ticket.token);
+      if (refreshTicketAfter) {
+        void requestFreshRunTicket(targetMode);
+      } else {
+        runTokenRef.current = null;
+      }
+
+      const elapsed = Date.now() - ticket.issuedAtMs;
+      const minWait = targetMode === 'themed' ? Math.max(0, 320 - elapsed) : 0;
+      if (minWait > 0) {
+        await new Promise((r) => window.setTimeout(r, minWait));
+      }
+
+      try {
+        await apiSubmitPuzzleRun({
+          mode: targetMode,
+          runToken: ticket.token,
+          solves: solvesToSend,
+        });
+      } catch {
+        // Non-blocking: local practice progress remains intact if offline
+      }
+    },
+    [requestFreshRunTicket],
+  );
+
   const clearStepTimer = () => {
     if (stepTimerRef.current !== null) {
       window.clearTimeout(stepTimerRef.current);
@@ -129,6 +199,8 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
     (p: TacticalPuzzleItem | undefined, announce = false) => {
       if (!p) return;
       clearStepTimer();
+      activeStepMovesRef.current = [];
+      failedOrHintedCurrentRef.current = false;
       setBoardFen(p.fen);
       setPhaseStep(1);
       setLastMoveUci(null);
@@ -149,13 +221,18 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
       setRunStatus('finished');
       playMoveSound('victory');
       setCoachMsg(reasonVi);
+      const proofs = [...solvedProofsRef.current];
+      solvedProofsRef.current = [];
+      if (proofs.length > 0) {
+        void submitVerifiedProofs(runMode, proofs, false);
+      }
       recordPracticeSession({
         mode: runMode,
         score: finalScore,
         puzzlesSolved: finalScore,
       });
     },
-    [recordPracticeSession],
+    [recordPracticeSession, submitVerifiedProofs],
   );
 
   // Blitz 3:00 countdown timer
@@ -196,8 +273,16 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
           : buildProgressiveRunQueue(TACTICAL_PUZZLES);
 
     const safePool = pool.length > 0 ? pool : TACTICAL_PUZZLES;
+    const isMissedReview = Boolean(customList && customList.length > 0);
     setMode(targetMode);
-    setReviewingMissedOnly(Boolean(customList && customList.length > 0));
+    setReviewingMissedOnly(isMissedReview);
+    solvedProofsRef.current = [];
+    activeStepMovesRef.current = [];
+    if (!isMissedReview) {
+      void requestFreshRunTicket(targetMode);
+    } else {
+      runTokenRef.current = null;
+    }
     setQueue(safePool);
     setCursor(0);
     setScore(0);
@@ -254,6 +339,7 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
       setStreak(0);
 
       if (mode === 'themed') {
+        failedOrHintedCurrentRef.current = true;
         const retryMsg =
           'Chưa phải đòn sắc bén nhất! Hãy bấm nút "Gợi ý" để xem quân chủ lực cần sử dụng nhé.';
         setCoachMsg(retryMsg);
@@ -302,6 +388,8 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
     setBoardFen(c.fen());
     setLastMoveUci(matchedUci);
     setHintLevel(0);
+    activeStepMovesRef.current =
+      phaseStep === 1 ? [matchedUci] : [...activeStepMovesRef.current, matchedUci];
 
     // Check if there is a 2nd forcing move after opponent reply
     if (
@@ -341,6 +429,22 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
       labelVi: nextStreak >= 3 ? `Combo x${nextStreak}!` : 'Chính xác!',
     });
     setCoachMsg(activePuzzle.explanationVi);
+
+    const completedProof: PuzzleSolveProofItem = {
+      puzzleId: activePuzzle.id,
+      movesUci: [...activeStepMovesRef.current],
+    };
+    activeStepMovesRef.current = [];
+
+    if (!reviewingMissedOnly) {
+      if (mode === 'themed') {
+        if (!failedOrHintedCurrentRef.current && hintLevel === 0) {
+          void submitVerifiedProofs('themed', [completedProof], true);
+        }
+      } else if (!solvedProofsRef.current.some((x) => x.puzzleId === completedProof.puzzleId)) {
+        solvedProofsRef.current.push(completedProof);
+      }
+    }
 
     if (mode === 'themed') {
       speakCoach(activePuzzle.explanationVi);
@@ -483,18 +587,41 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
             <GameIcon name="power-lightning" className="h-4 w-4 text-[#F5C563]" />
             <span>Đấu Trường Chiến Thuật ({TACTICAL_PUZZLES.length} bài)</span>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-md border border-[#34322F] bg-[#181715] px-2 py-0.5 font-mono text-[11px] font-bold text-[#F5C563]">
-            <span>PB:</span>
-            <span className="inline-flex items-center gap-0.5">
-              <GameIcon name="power-lightning" className="h-3 w-3 text-[#F5C563]" />
-              {user?.puzzleBestBlitz ?? 0}
+          <div className="flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-[#34322F] bg-[#181715] px-2 py-0.5 font-mono text-[11px] font-bold text-[#F5C563]">
+              <span>PB:</span>
+              <span className="inline-flex items-center gap-0.5">
+                <GameIcon name="power-lightning" className="h-3 w-3 text-[#F5C563]" />
+                {user?.puzzleBestBlitz ?? 0}
+              </span>
+              <span className="text-[#5C5954]">·</span>
+              <span className="inline-flex items-center gap-0.5 text-[#FF8A7A]">
+                <GameIcon name="hearts" className="h-3 w-3 text-[#FA412D]" />
+                {user?.puzzleBestSurvival ?? 0}
+              </span>
             </span>
-            <span className="text-[#5C5954]">·</span>
-            <span className="inline-flex items-center gap-0.5 text-[#FF8A7A]">
-              <GameIcon name="hearts" className="h-3 w-3 text-[#FA412D]" />
-              {user?.puzzleBestSurvival ?? 0}
-            </span>
-          </span>
+            {onOpenLeaderboard && (
+              <button
+                type="button"
+                data-testid="tactical-open-leaderboard-btn"
+                onClick={async () => {
+                  if (runStatus === 'active' && mode !== 'themed' && solvedProofsRef.current.length > 0) {
+                    const pending = [...solvedProofsRef.current];
+                    solvedProofsRef.current = [];
+                    clearStepTimer();
+                    setRunStatus('finished');
+                    await submitVerifiedProofs(mode, pending, false);
+                  }
+                  onOpenLeaderboard();
+                }}
+                title="Xem Bảng Xếp Hạng Ngày / Tháng / Tổng"
+                className="inline-flex items-center gap-1 rounded-md border border-[#3B3936] bg-[#181715] px-2 py-0.5 text-[11px] font-extrabold text-[#EBEBEB] transition hover:border-[#81B64C] hover:text-white"
+              >
+                <RatingTrophyIcon className="h-3 w-3 text-[#F5C563]" />
+                <span>BXH</span>
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="relative z-30 border-b border-[#1E1D1A] bg-[#262421] px-3.5 py-2.5 overflow-visible">
@@ -743,6 +870,18 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                 <RotateCcw className="h-3.5 w-3.5" />
                 Chơi lượt mới phá kỷ lục
               </button>
+
+              {onOpenLeaderboard && (
+                <button
+                  type="button"
+                  data-testid="summary-open-leaderboard-btn"
+                  onClick={onOpenLeaderboard}
+                  className="btn-chess-secondary w-full py-2 text-xs text-[#F5C563]"
+                >
+                  <RatingTrophyIcon className="h-3.5 w-3.5 text-[#F5C563]" />
+                  <span>Xem Bảng Xếp Hạng Ngày / Tháng / Tổng</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -768,6 +907,7 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                   type="button"
                   data-testid="themed-puzzle-hint-btn"
                   onClick={() => {
+                    failedOrHintedCurrentRef.current = true;
                     const next = hintLevel === 0 ? 1 : 2;
                     setHintLevel(next);
                     const msg =

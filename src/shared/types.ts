@@ -545,7 +545,8 @@ export type GemTransactionKind =
   | 'campaign_full'
   | 'luffy_win'
   | 'sepay_donate'
-  | 'voice_chest_open';
+  | 'voice_chest_open'
+  | 'puzzle_leaderboard_reward';
 
 export type SpecialVoiceId = 'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy' | 'doraemon';
 
@@ -650,4 +651,101 @@ export interface GemWalletStatus {
   recentTransactions: GemTransactionItem[];
   chestHistory?: VoiceChestHistoryItem[];
   donate: SepayDonateClientConfig;
+}
+
+export type PuzzleLeaderboardPeriod = 'day' | 'month' | 'total';
+export type PuzzleLeaderboardMetric = 'solved' | 'blitz_3m' | 'survival_3';
+
+export interface PuzzleSolveProofItem {
+  puzzleId: string;
+  movesUci: string[];
+}
+
+export interface PuzzleRankRewardBadge {
+  rewardKind: 'gems' | 'voice_choice';
+  gemAmount: number;
+  labelVi: string;
+  activeForPeriod: boolean;
+}
+
+export interface PuzzlePendingVoiceReward {
+  id: number;
+  periodType: 'month';
+  periodKey: string;
+  periodDisplayVi: string;
+  rank: number;
+  createdAt: string;
+}
+
+export interface PuzzleRecentRewardItem {
+  id: number;
+  periodType: 'day' | 'month';
+  periodKey: string;
+  periodDisplayVi: string;
+  rank: number;
+  rewardKind: 'gems' | 'voice_choice';
+  gemAmount: number;
+  chosenVoiceId: SpecialVoiceId | null;
+  status: 'credited' | 'pending_choice' | 'claimed';
+  createdAt: string;
+  claimedAt: string | null;
+}
+
+export interface PuzzleLeaderboardEntry {
+  rank: number;
+  publicCode: string;
+  username: string;
+  displayName: string;
+  avatarColor: string;
+  eloRating: number;
+  scoreValue: number;
+  solvedCount: number;
+  bestBlitz: number;
+  bestSurvival: number;
+  runsCount: number;
+  updatedAt: string;
+  isMe: boolean;
+  rewardBadge?: PuzzleRankRewardBadge | null;
+}
+
+export interface PuzzleLeaderboardResponse {
+  period: PuzzleLeaderboardPeriod;
+  periodKey: string;
+  metric: PuzzleLeaderboardMetric;
+  todayDateVn: string;
+  monthKeyVn: string;
+  monthlyRewardStartKey: string;
+  monthlyRewardActive: boolean;
+  totalParticipants: number;
+  entries: PuzzleLeaderboardEntry[];
+  myEntry: PuzzleLeaderboardEntry | null;
+  viewerSecured: boolean;
+  pendingVoiceRewards: PuzzlePendingVoiceReward[];
+  recentMyRewards: PuzzleRecentRewardItem[];
+}
+
+export interface PuzzleClaimVoiceRewardResponse {
+  grantId: number;
+  periodKey: string;
+  voiceId: SpecialVoiceId;
+  voiceNameVi: string;
+  outcomeType: VoiceChestOutcomeType;
+  giftCode: string | null;
+  grant?: string | null;
+  unlockedVoices: SpecialVoiceId[];
+  messageVi: string;
+}
+
+export interface PuzzleRunStartResponse {
+  runToken: string;
+  mode: PuzzleRunMode;
+  issuedAtMs: number;
+}
+
+export interface PuzzleRunSubmitResponse {
+  recorded: boolean;
+  reason?: string;
+  verifiedCount: number;
+  blitzScore: number;
+  survivalScore: number;
 }

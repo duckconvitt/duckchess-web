@@ -18,6 +18,11 @@ import {
   VOICE_GRANT_DEFAULT_TTL_SEC,
 } from '../cloudflare/mahiruPack.mjs';
 import { verifySepayWebhookAuthHeader } from '../cloudflare/sepayHelper.mjs';
+import {
+  createPuzzleRunToken,
+  resolvePuzzleRunHmacSecret,
+  verifyPuzzleSubmission,
+} from '../cloudflare/puzzleLeaderboardHelper.mjs';
 import { getDefaultDatabase } from './duckchessDb.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -506,6 +511,81 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
         setCookies.push(
           buildVoiceGrantSetCookieHeader(
             out.wonVoiceId,
+            grant,
+            isSecure,
+            VOICE_GRANT_DEFAULT_TTL_SEC,
+          ),
+        );
+      }
+      sendJson(res, 200, { ok: true, ...out, ...(grant ? { grant } : {}) }, {}, setCookies);
+      return;
+    }
+
+    // 16. Puzzle Leaderboard (Daily / Monthly / All-Time aligned to Vietnam UTC+7) & Verified Run Submission
+    if (method === 'GET' && pathname === '/api/db/puzzle/leaderboard') {
+      enforceMemoryRateLimit(`node_pzl_lb_read:${clientIp}`, 60, 60_000);
+      const tokenIn = extractSessionToken(req);
+      const viewer = tokenIn ? db.getUserBySessionToken(tokenIn) : null;
+      const leaderboard = db.getPuzzleLeaderboard({
+        period: parsedUrl.searchParams.get('period') || 'day',
+        metric: parsedUrl.searchParams.get('metric') || 'solved',
+        limit: parsedUrl.searchParams.get('limit') || '50',
+        viewerUserId: viewer?.id || '',
+      });
+      sendJson(res, 200, { ok: true, ...leaderboard });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/db/puzzle/start') {
+      enforceMemoryRateLimit(`node_pzl_start:${clientIp}`, 35, 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      const runtimeEnv = loadNodeRuntimeEnv();
+      const body = await readJsonBody(req, 2048);
+      const ticket = await createPuzzleRunToken({
+        userId: authUser.id,
+        mode: body?.mode,
+        secret: resolvePuzzleRunHmacSecret(runtimeEnv),
+      });
+      sendJson(res, 200, {
+        ok: true,
+        runToken: ticket.runToken,
+        mode: ticket.mode,
+        issuedAtMs: ticket.issuedAtMs,
+      });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/db/puzzle/submit') {
+      enforceMemoryRateLimit(`node_pzl_sub:${clientIp}`, 35, 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      const runtimeEnv = loadNodeRuntimeEnv();
+      const body = await readJsonBody(req, 24_576);
+      const verified = await verifyPuzzleSubmission({
+        userId: authUser.id,
+        mode: body?.mode,
+        runToken: body?.runToken,
+        solves: body?.solves,
+        secret: resolvePuzzleRunHmacSecret(runtimeEnv),
+      });
+      const out = db.recordVerifiedPuzzleRun(authUser.id, verified);
+      sendJson(res, 200, { ok: true, ...out });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/db/puzzle/claim-voice-reward') {
+      enforceMemoryRateLimit(`node_pzl_claim:${clientIp}`, 12, 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      const runtimeEnv = loadNodeRuntimeEnv();
+      const body = await readJsonBody(req, 2048);
+      const out = db.claimPuzzleTop1VoiceReward(authUser.id, body || {}, runtimeEnv);
+      const grantSecret = runtimeEnv.VOICE_GRANT_HMAC_SECRET;
+      let grant = null;
+      const setCookies = [];
+      if (grantSecret && out.voiceId && out.outcomeType === 'unlocked') {
+        grant = await issueInternalVoiceGrant(out.voiceId, authUser.id, grantSecret);
+        setCookies.push(
+          buildVoiceGrantSetCookieHeader(
+            out.voiceId,
             grant,
             isSecure,
             VOICE_GRANT_DEFAULT_TTL_SEC,
