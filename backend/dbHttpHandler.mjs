@@ -9,6 +9,7 @@ import {
   enforceMemoryRateLimit,
   extractClientIp,
   extractSessionTokenFromHeaders,
+  hashClientIdentifier,
   isHttpsRequest,
   SECURITY_HEADERS,
   toSafePublicErrorMessage,
@@ -19,9 +20,8 @@ import {
 } from '../cloudflare/mahiruPack.mjs';
 import { verifySepayWebhookAuthHeader } from '../cloudflare/sepayHelper.mjs';
 import {
-  createPuzzleRunToken,
+  evaluatePracticePuzzleStep,
   resolvePuzzleRunHmacSecret,
-  verifyPuzzleSubmission,
 } from '../cloudflare/puzzleLeaderboardHelper.mjs';
 import { getDefaultDatabase } from './duckchessDb.mjs';
 
@@ -171,9 +171,12 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
 
     // 1. POST /api/db/auth/register
     if (method === 'POST' && pathname === '/api/db/auth/register') {
-      enforceMemoryRateLimit(`node_auth_create:${clientIp}`, 5, 10 * 60_000);
+      enforceMemoryRateLimit(`node_auth_create:${clientIp}`, 10, 10 * 60_000);
+      const ipHash = await hashClientIdentifier(clientIp);
       const body = await readJsonBody(req, 8192);
-      const { token, user } = db.registerAccount(body);
+      const { token, user } = db.enforceDailyPasswordAccountQuota(ipHash, () =>
+        db.registerAccount(body),
+      );
       sendJson(res, 200, { ok: true, token, user }, {}, [
         buildSessionSetCookieHeader(token, isSecure),
       ]);
@@ -246,8 +249,14 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
     if (method === 'POST' && pathname === '/api/db/auth/password') {
       enforceMemoryRateLimit(`node_auth_pwd:${clientIp}`, 5, 15 * 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
+      const ipHash = await hashClientIdentifier(clientIp);
       const body = await readJsonBody(req, 4096);
-      const result = db.changePassword(authUser.id, body);
+      const isPasswordUpgrade = authUser.provider !== 'password';
+      const result = isPasswordUpgrade
+        ? db.enforceDailyPasswordAccountQuota(ipHash, () =>
+            db.changePassword(authUser.id, body),
+          )
+        : db.changePassword(authUser.id, body);
       sendJson(
         res,
         200,
@@ -454,9 +463,12 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
     if (method === 'POST' && pathname === '/api/db/auth/upgrade-guest') {
       enforceMemoryRateLimit(`node_auth_upgrade:${clientIp}`, 6, 15 * 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
+      enforceMemoryRateLimit(`node_auth_upgrade_u:${authUser.id}`, 6, 15 * 60_000);
       const body = await readJsonBody(req, 4096);
-      enforceMemoryRateLimit(`node_auth_create_24h:${clientIp}`, 1, 24 * 60 * 60_000);
-      const result = db.upgradeGuestToPasswordAccount(authUser.id, body || {});
+      const ipHash = await hashClientIdentifier(clientIp);
+      const result = db.enforceDailyPasswordAccountQuota(ipHash, () =>
+        db.upgradeGuestToPasswordAccount(authUser.id, body || {}),
+      );
       sendJson(
         res,
         200,
@@ -493,8 +505,11 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
     if (method === 'POST' && pathname === '/api/db/gems/claim-milestone') {
       enforceMemoryRateLimit(`node_gem_mile:${clientIp}`, 12, 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
+      const ipHash = await hashClientIdentifier(clientIp);
       const body = await readJsonBody(req, 2048);
-      const out = db.claimGemMilestone(authUser.id, body?.milestone || '', runtimeEnv);
+      const out = db.claimGemMilestone(authUser.id, body?.milestone || '', runtimeEnv, Date.now(), {
+        ipHash,
+      });
       sendJson(res, 200, { ok: true, ...out });
       return;
     }
@@ -548,36 +563,71 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
     if (method === 'POST' && pathname === '/api/db/puzzle/start') {
       enforceMemoryRateLimit(`node_pzl_start:${clientIp}`, 35, 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
+      enforceMemoryRateLimit(`node_pzl_start_u:${authUser.id}`, 30, 60_000);
       const runtimeEnv = loadNodeRuntimeEnv();
       const body = await readJsonBody(req, 2048);
-      const ticket = await createPuzzleRunToken({
-        userId: authUser.id,
+      const started = db.startAuthoritativePuzzleRun(authUser.id, {
         mode: body?.mode,
         secret: resolvePuzzleRunHmacSecret(runtimeEnv),
       });
-      sendJson(res, 200, {
-        ok: true,
-        runToken: ticket.runToken,
-        mode: ticket.mode,
-        issuedAtMs: ticket.issuedAtMs,
+      sendJson(res, 200, { ok: true, ...started });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/db/puzzle/move') {
+      enforceMemoryRateLimit(`node_pzl_move:${clientIp}`, 180, 60_000);
+      const { user: authUser } = requireAuthenticatedUser(req, db);
+      enforceMemoryRateLimit(`node_pzl_move_u:${authUser.id}`, 160, 60_000);
+      const body = await readJsonBody(req, 4096);
+      const out = db.playAuthoritativePuzzleMove(authUser.id, {
+        runId: body?.runId,
+        moveUci: body?.moveUci,
+        action: body?.action,
       });
+      sendJson(res, 200, { ok: true, ...out });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/db/puzzle/practice-check') {
+      enforceMemoryRateLimit(`node_pzl_prac:${clientIp}`, 120, 60_000);
+      const body = await readJsonBody(req, 4096);
+      const out = evaluatePracticePuzzleStep({
+        puzzleId: body?.puzzleId,
+        stepIdx: body?.stepIdx,
+        moveUci: body?.moveUci,
+        revealSolution: Boolean(body?.revealSolution),
+      });
+      sendJson(res, 200, { ok: true, ...out });
       return;
     }
 
     if (method === 'POST' && pathname === '/api/db/puzzle/submit') {
       enforceMemoryRateLimit(`node_pzl_sub:${clientIp}`, 35, 60_000);
       const { user: authUser } = requireAuthenticatedUser(req, db);
+      enforceMemoryRateLimit(`node_pzl_sub_u:${authUser.id}`, 30, 60_000);
       const runtimeEnv = loadNodeRuntimeEnv();
-      const body = await readJsonBody(req, 24_576);
-      const verified = await verifyPuzzleSubmission({
-        userId: authUser.id,
-        mode: body?.mode,
-        runToken: body?.runToken,
-        solves: body?.solves,
-        secret: resolvePuzzleRunHmacSecret(runtimeEnv),
+      const body = await readJsonBody(req, 8192);
+      const runId = typeof body?.runId === 'string' ? body.runId.trim() : '';
+      if (!runId) {
+        sendJson(res, 403, {
+          ok: false,
+          error: 'Phiên xếp hạng bắt buộc chấm điểm trực tiếp từng nước trên máy chủ.',
+        });
+        return;
+      }
+      resolvePuzzleRunHmacSecret(runtimeEnv);
+      const out = db.playAuthoritativePuzzleMove(authUser.id, {
+        runId,
+        action: 'finish',
       });
-      const out = db.recordVerifiedPuzzleRun(authUser.id, verified);
-      sendJson(res, 200, { ok: true, ...out });
+      const score = Number(out?.score || 0);
+      const result = out?.recordedResult || {
+        recorded: false,
+        verifiedCount: score,
+        blitzScore: out?.mode === 'blitz_3m' ? score : 0,
+        survivalScore: out?.mode === 'survival_3' ? score : 0,
+      };
+      sendJson(res, 200, { ok: true, ...result });
       return;
     }
 
@@ -626,18 +676,22 @@ export async function handleNodeSepayWebhookHttpRequest(req, res, customDb) {
     const clientIp = extractClientIp(
       (h) => getNodeHeader(req, h),
       req.socket?.remoteAddress || '127.0.0.1',
-      { trustCloudflareHeaders: trustProxy, trustProxyHeaders: trustProxy },
+      { trustProxy },
     );
-    enforceMemoryRateLimit(`node_sepay_wh:${clientIp}`, 40, 60_000);
     const runtimeEnv = loadNodeRuntimeEnv();
     const authCheck = verifySepayWebhookAuthHeader(
       getNodeHeader(req, 'authorization'),
       runtimeEnv.SEPAY_WEBHOOK_API_KEY,
     );
     if (!authCheck.ok) {
+      if (authCheck.statusCode === 401) {
+        const ipHash = await hashClientIdentifier(clientIp);
+        enforceMemoryRateLimit(`node_sepay_wh_badauth:${ipHash}`, 20, 60_000);
+      }
       sendJson(res, authCheck.statusCode, { success: false, error: authCheck.error });
       return;
     }
+    enforceMemoryRateLimit(`node_sepay_wh:${clientIp}`, 120, 60_000);
     const payload = await readJsonBody(req, 32_768);
     const out = db.processSepayWebhook(payload, runtimeEnv);
     sendJson(res, 200, out);

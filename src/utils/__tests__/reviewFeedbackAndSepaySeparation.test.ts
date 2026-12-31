@@ -1,9 +1,12 @@
 import { Chess } from 'chess.js';
 import { describe, expect, it } from 'vitest';
+import { applyUciMove } from '@/core/chess/boardUtils';
 import { CURRICULUM_STAGES_A } from '@/data/curriculumStagesA';
 import { CURRICULUM_STAGES_B } from '@/data/curriculumStagesB';
 import { ENDGAME_DRILLS } from '@/data/endgameDrills';
 import { TACTICAL_PUZZLES } from '@/data/tacticalPuzzles';
+// @ts-expect-error Server-only authoritative 316-puzzle bank ESM module (imported in Vitest only)
+import { PUZZLE_AUTHORITATIVE_BANK } from '../../../cloudflare/puzzleAuthoritativeBank.mjs';
 // @ts-expect-error Shared ESM SePay helper
 import { extractPublicCodeFromSepayPayload, hasConflictingDualSepayMemos, isExtensionVipOnlySepayPayload, normalizeSepayBankAccount } from '../../../cloudflare/sepayHelper.mjs';
 
@@ -56,10 +59,41 @@ describe('User Review P0/P1 Fixes & SePay Personal/Extension Separation', () => 
       expect(chess.turn()).toBe(drill.playerSide);
     }
 
+    expect(TACTICAL_PUZZLES.length).toBeGreaterThanOrEqual(84);
     for (const puzzle of TACTICAL_PUZZLES) {
       const chess = new Chess(puzzle.fen);
+      expect(chess.turn()).toBe(puzzle.sideToMove);
+      expect('solutionUci' in puzzle).toBe(false);
+      expect('secondSolutionUci' in puzzle).toBe(false);
+      expect('opponentReplyUci' in puzzle).toBe(false);
+    }
+
+    const authoritativeBank = PUZZLE_AUTHORITATIVE_BANK as Array<{
+      id: string;
+      fen: string;
+      sideToMove: 'w' | 'b';
+      solutionUci: string[];
+      opponentReplyUci?: string;
+      secondSolutionUci?: string[];
+    }>;
+    expect(authoritativeBank.length).toBe(316);
+    for (const puzzle of authoritativeBank) {
+      const chess = new Chess(puzzle.fen);
       expect(puzzle.solutionUci.length).toBeGreaterThan(0);
-      expect(chess.turn()).toMatch(/^[wb]$/);
+      expect(chess.turn()).toBe(puzzle.sideToMove);
+      for (const sol of puzzle.solutionUci) {
+        const sim = new Chess(puzzle.fen);
+        expect(applyUciMove(sim, sol), `Illegal solutionUci ${sol} on ${puzzle.id}`).not.toBeNull();
+      }
+      if (puzzle.opponentReplyUci && puzzle.secondSolutionUci?.length) {
+        const sim = new Chess(puzzle.fen);
+        expect(applyUciMove(sim, puzzle.solutionUci[0])).not.toBeNull();
+        expect(applyUciMove(sim, puzzle.opponentReplyUci)).not.toBeNull();
+        for (const sol2 of puzzle.secondSolutionUci) {
+          const sim2 = new Chess(sim.fen());
+          expect(applyUciMove(sim2, sol2)).not.toBeNull();
+        }
+      }
     }
   });
 

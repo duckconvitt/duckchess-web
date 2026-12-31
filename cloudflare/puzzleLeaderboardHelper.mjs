@@ -5,8 +5,21 @@
  * Cloudflare Workers/D1 and Node.js SQLite Backend.
  */
 
+import {
+  buildAuthoritativeProgressiveWaveDeck,
+  getAuthoritativePuzzleById,
+  PUZZLE_AUTHORITATIVE_BANK,
+  toPublicServerPuzzlePrompt,
+} from './puzzleAuthoritativeBank.mjs';
 import { PUZZLE_SOLUTIONS_CATALOG } from './puzzleSolutionsCatalog.mjs';
 import { getVietnamDateYmd } from './sepayHelper.mjs';
+
+export {
+  buildAuthoritativeProgressiveWaveDeck,
+  getAuthoritativePuzzleById,
+  PUZZLE_AUTHORITATIVE_BANK,
+  toPublicServerPuzzlePrompt,
+};
 
 export const VALID_PUZZLE_LB_PERIODS = new Set(['month']);
 export const VALID_PUZZLE_LB_METRICS = new Set(['blitz_3m', 'survival_3']);
@@ -14,6 +27,11 @@ export const VALID_PUZZLE_RUN_MODES = new Set(['blitz_3m', 'survival_3', 'themed
 
 export const MAX_CATALOG_PUZZLES = Object.keys(PUZZLE_SOLUTIONS_CATALOG).length;
 export const PUZZLE_NONCE_RETENTION_MS = 60 * 60_000; // 1 hour anti-replay retention (> max token TTL)
+export const MIN_PUZZLE_HMAC_SECRET_LENGTH = 32;
+export const BLITZ_3M_PLAY_WINDOW_MS = 180_000; // 3 minutes competitive timer
+export const BLITZ_3M_MAX_RUN_TTL_MS = 195_000; // 180s play window + 15s network grace ([HIGH-09])
+export const SURVIVAL_3_MAX_RUN_TTL_MS = 45 * 60_000;
+export const MIN_HUMAN_PUZZLE_SOLVE_STEP_MS = 180;
 
 /**
  * Monthly Leaderboard rewards officially start from January 2027 ('2027-01').
@@ -171,8 +189,29 @@ export function resolvePuzzleRunHmacSecret(envLike = {}) {
   const explicit = String(
     envLike?.VOICE_GRANT_HMAC_SECRET || envLike?.SESSION_HMAC_SECRET || '',
   ).trim();
-  const base = explicit.length >= 16 ? explicit : 'duckchess-local-dev-puzzle-run-hmac-fallback-v1';
-  return `duckchess-puzzle-run-hmac-v1:${base}`;
+  if (explicit.length < MIN_PUZZLE_HMAC_SECRET_LENGTH) {
+    const err = new Error(
+      'Hệ thống Bảng Xếp Hạng Puzzle tạm ngưng do chưa cấu hình khóa bảo mật VOICE_GRANT_HMAC_SECRET (>= 32 ký tự).',
+    );
+    err.statusCode = 503;
+    throw err;
+  }
+  return `duckchess-puzzle-run-hmac-v1:${explicit}`;
+}
+
+function normalizeValidatedRunSecretKey(secret) {
+  if (typeof secret === 'string' && secret.startsWith('duckchess-puzzle-run-hmac-v1:')) {
+    const rawPart = secret.slice('duckchess-puzzle-run-hmac-v1:'.length).trim();
+    if (rawPart.length < MIN_PUZZLE_HMAC_SECRET_LENGTH) {
+      const err = new Error(
+        'Khóa ký phiên Bảng Xếp Hạng Puzzle không đủ độ dài tối thiểu (>= 32 ký tự).',
+      );
+      err.statusCode = 503;
+      throw err;
+    }
+    return `duckchess-puzzle-run-hmac-v1:${rawPart}`;
+  }
+  return resolvePuzzleRunHmacSecret({ VOICE_GRANT_HMAC_SECRET: secret });
 }
 
 async function computeHmacHex32(secretMaterial, payload) {
@@ -240,10 +279,7 @@ export async function createPuzzleRunToken({
     err.statusCode = 400;
     throw err;
   }
-  const secretKey =
-    typeof secret === 'string' && secret.startsWith('duckchess-puzzle-run-hmac-v1:')
-      ? secret
-      : resolvePuzzleRunHmacSecret({ VOICE_GRANT_HMAC_SECRET: secret });
+  const secretKey = normalizeValidatedRunSecretKey(secret);
 
   const ts = Math.floor(Number(nowMs) || Date.now());
   const nonce = randomHex16();
@@ -339,10 +375,7 @@ export async function verifyPuzzleSubmission({
     throw err;
   }
 
-  const secretKey =
-    typeof secret === 'string' && secret.startsWith('duckchess-puzzle-run-hmac-v1:')
-      ? secret
-      : resolvePuzzleRunHmacSecret({ VOICE_GRANT_HMAC_SECRET: secret });
+  const secretKey = normalizeValidatedRunSecretKey(secret);
 
   const expectedSig = await computeHmacHex32(
     secretKey,
@@ -362,7 +395,8 @@ export async function verifyPuzzleSubmission({
   }
 
   const elapsedMs = Math.max(0, currentMs - issuedAtMs);
-  const maxTtlMs = cleanMode === 'blitz_3m' ? 5 * 60_000 : 45 * 60_000;
+  const maxTtlMs =
+    cleanMode === 'blitz_3m' ? BLITZ_3M_MAX_RUN_TTL_MS : SURVIVAL_3_MAX_RUN_TTL_MS;
   if (elapsedMs > maxTtlMs) {
     const err = new Error('Phiên giải bài đã hết hạn. Vui lòng bắt đầu lượt mới.');
     err.statusCode = 400;
@@ -428,5 +462,102 @@ export async function verifyPuzzleSubmission({
     verifiedPuzzleIds: verifiedIds.slice(0, verifiedCount),
     blitzScore: cleanMode === 'blitz_3m' ? verifiedCount : 0,
     survivalScore: cleanMode === 'survival_3' ? verifiedCount : 0,
+  };
+}
+
+/**
+ * Grades a single UCI move against step `stepIdx` (`1` or `2`) of an authoritative server puzzle.
+ */
+export function matchAuthoritativePuzzleStepMove(puzzle, stepIdx, rawMoveUci) {
+  if (!puzzle) return { validFormat: false, matched: false };
+  const submitted = String(rawMoveUci || '').trim().toLowerCase();
+  if (!UCI_MOVE_RE.test(submitted)) {
+    return { validFormat: false, matched: false };
+  }
+  const candidates =
+    stepIdx === 2 && Array.isArray(puzzle.secondSolutionUci)
+      ? puzzle.secondSolutionUci
+      : puzzle.solutionUci;
+  if (!Array.isArray(candidates) || candidates.length === 0) {
+    return { validFormat: true, matched: false };
+  }
+  const matched = candidates.some((sol) => {
+    const cleanSol = String(sol || '').trim().toLowerCase();
+    return (
+      cleanSol === submitted ||
+      (cleanSol.length === 4 && cleanSol === submitted.slice(0, 4))
+    );
+  });
+  return { validFormat: true, matched };
+}
+
+/**
+ * Evaluates an unranked `themed` training move or solution reveal request on the server
+ * so client bundles never need to ship `solutionUci` or `secondSolutionUci`.
+ */
+export function evaluatePracticePuzzleStep({
+  puzzleId,
+  stepIdx = 1,
+  moveUci = '',
+  revealSolution = false,
+} = {}) {
+  const puzzle = getAuthoritativePuzzleById(puzzleId);
+  if (!puzzle) {
+    const err = new Error('Không tìm thấy thế cờ luyện tập.');
+    err.statusCode = 404;
+    throw err;
+  }
+  const cleanStep = Number(stepIdx) === 2 && puzzle.totalSteps === 2 ? 2 : 1;
+  const activeSolution =
+    cleanStep === 2 && Array.isArray(puzzle.secondSolutionUci)
+      ? puzzle.secondSolutionUci
+      : puzzle.solutionUci;
+
+  if (revealSolution) {
+    return {
+      correct: false,
+      completedPuzzle: false,
+      nextStepIdx: cleanStep,
+      opponentReplyUci: cleanStep === 1 ? puzzle.opponentReplyUci || null : null,
+      solutionUci: activeSolution,
+      explanationVi: puzzle.explanationVi || null,
+    };
+  }
+
+  const check = matchAuthoritativePuzzleStepMove(puzzle, cleanStep, moveUci);
+  if (!check.validFormat) {
+    const err = new Error('Định dạng nước đi UCI không hợp lệ.');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (!check.matched) {
+    return {
+      correct: false,
+      completedPuzzle: false,
+      nextStepIdx: cleanStep,
+      opponentReplyUci: null,
+      solutionUci: null,
+      explanationVi: null,
+    };
+  }
+
+  if (cleanStep === 1 && puzzle.totalSteps === 2 && puzzle.opponentReplyUci) {
+    return {
+      correct: true,
+      completedPuzzle: false,
+      nextStepIdx: 2,
+      opponentReplyUci: puzzle.opponentReplyUci,
+      solutionUci: null,
+      explanationVi: null,
+    };
+  }
+
+  return {
+    correct: true,
+    completedPuzzle: true,
+    nextStepIdx: cleanStep,
+    opponentReplyUci: null,
+    solutionUci: activeSolution,
+    explanationVi: puzzle.explanationVi || null,
   };
 }

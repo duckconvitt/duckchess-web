@@ -110,10 +110,19 @@ export interface TacticalPuzzleItem {
   promptVi: string;
   hintPieceVi: string;
   hintVi: string;
-  solutionUci: string[];
-  opponentReplyUci?: string;
-  secondSolutionUci?: string[];
-  explanationVi: string;
+  totalSteps: 1 | 2;
+}
+
+export interface ServerDealtPuzzlePrompt {
+  slotKey: string;
+  titleVi: string;
+  difficultyElo: number;
+  motif: TacticalMotifCategory;
+  motifLabelVi: string;
+  fen: string;
+  sideToMove: 'w' | 'b';
+  promptVi: string;
+  totalSteps: 1 | 2;
 }
 
 export interface OpeningMoveStep {
@@ -770,9 +779,14 @@ export interface PuzzleClaimVoiceRewardResponse {
 }
 
 export interface PuzzleRunStartResponse {
+  runId?: string;
   runToken: string;
   mode: PuzzleRunMode;
   issuedAtMs: number;
+  score?: number;
+  livesLeft?: number;
+  skipAvailable?: boolean;
+  puzzle?: ServerDealtPuzzlePrompt | null;
 }
 
 export interface PuzzleRunSubmitResponse {
@@ -781,4 +795,27 @@ export interface PuzzleRunSubmitResponse {
   verifiedCount: number;
   blitzScore: number;
   survivalScore: number;
+}
+
+export interface PuzzleMoveAttemptResponse {
+  status: 'step_ok' | 'puzzle_solved' | 'wrong_move' | 'skipped' | 'finished' | 'expired';
+  stepIdx: 1 | 2;
+  score: number;
+  livesLeft: number;
+  skipAvailable: boolean;
+  opponentReplyUci?: string | null;
+  correctSolutionUci?: string[] | null;
+  explanationVi?: string | null;
+  nextPuzzle?: ServerDealtPuzzlePrompt | null;
+  runFinished: boolean;
+  recordedResult?: PuzzleRunSubmitResponse | null;
+}
+
+export interface PuzzlePracticeCheckResponse {
+  correct: boolean;
+  completedPuzzle: boolean;
+  nextStepIdx: 1 | 2;
+  opponentReplyUci?: string | null;
+  solutionUci?: string[] | null;
+  explanationVi?: string | null;
 }

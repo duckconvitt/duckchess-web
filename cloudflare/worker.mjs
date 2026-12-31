@@ -10,6 +10,11 @@
 import { resolveChessImportQuery } from '../backend/chessImport.mjs';
 import { createCloudflareD1Service } from './d1Service.mjs';
 import { handleEdgeTtsRequest } from './edgeTts.mjs';
+import {
+  extractApkVipPayCodeFromSepay,
+  handleApkVipApiRequest,
+  processApkVipSepayWebhookPayload,
+} from './apkVipService.mjs';
 import { handleExtensionApiRequest } from './extBillingService.mjs';
 import { syncGoogleFormVoiceRewards } from './googleFormRewardSync.mjs';
 import {
@@ -38,11 +43,14 @@ import {
   SECURITY_HEADERS,
   toSafePublicErrorMessage,
 } from './securityGuard.mjs';
-import { verifySepayWebhookAuthHeader } from './sepayHelper.mjs';
 import {
-  createPuzzleRunToken,
+  hasConflictingDualSepayMemos,
+  verifySepayWebhookAuthHeader,
+} from './sepayHelper.mjs';
+import {
+  evaluatePracticePuzzleStep,
+  PUZZLE_NONCE_RETENTION_MS,
   resolvePuzzleRunHmacSecret,
-  verifyPuzzleSubmission,
 } from './puzzleLeaderboardHelper.mjs';
 
 const DEFAULT_MAX_BODY_BYTES = 49_152; // 48 KB strict JSON cap
@@ -570,8 +578,11 @@ async function handleD1ApiRequest(request, env, url, clientIp) {
       enforceMemoryRateLimit(`gem_mile_ip:${clientIp}`, 12, 60_000);
       const { user: authUser } = await requireAuthenticatedUser(request, db);
       enforceMemoryRateLimit(`gem_mile_u:${authUser.id}`, 8, 60_000);
+      const ipHash = await hashClientIdentifier(clientIp);
       const body = await readRequestJson(request, 2048);
-      const out = await db.claimGemMilestone(authUser.id, body?.milestone || '', env);
+      const out = await db.claimGemMilestone(authUser.id, body?.milestone || '', env, Date.now(), {
+        ipHash,
+      });
       return jsonResponse({ ok: true, ...out });
     }
 
@@ -625,33 +636,66 @@ async function handleD1ApiRequest(request, env, url, clientIp) {
       const { user: authUser } = await requireAuthenticatedUser(request, db);
       enforceMemoryRateLimit(`pzl_start_u:${authUser.id}`, 30, 60_000);
       const body = await readRequestJson(request, 2048);
-      const ticket = await createPuzzleRunToken({
-        userId: authUser.id,
+      const started = await db.startAuthoritativePuzzleRun(authUser.id, {
         mode: body?.mode,
         secret: resolvePuzzleRunHmacSecret(env),
       });
-      return jsonResponse({
-        ok: true,
-        runToken: ticket.runToken,
-        mode: ticket.mode,
-        issuedAtMs: ticket.issuedAtMs,
+      return jsonResponse({ ok: true, ...started });
+    }
+
+    if (method === 'POST' && pathname === '/api/db/puzzle/move') {
+      enforceMemoryRateLimit(`pzl_move_ip:${clientIp}`, 180, 60_000);
+      const { user: authUser } = await requireAuthenticatedUser(request, db);
+      enforceMemoryRateLimit(`pzl_move_u:${authUser.id}`, 160, 60_000);
+      const body = await readRequestJson(request, 4096);
+      const out = await db.playAuthoritativePuzzleMove(authUser.id, {
+        runId: body?.runId,
+        moveUci: body?.moveUci,
+        action: body?.action,
       });
+      return jsonResponse({ ok: true, ...out });
+    }
+
+    if (method === 'POST' && pathname === '/api/db/puzzle/practice-check') {
+      enforceMemoryRateLimit(`pzl_prac_ip:${clientIp}`, 120, 60_000);
+      const body = await readRequestJson(request, 4096);
+      const out = evaluatePracticePuzzleStep({
+        puzzleId: body?.puzzleId,
+        stepIdx: body?.stepIdx,
+        moveUci: body?.moveUci,
+        revealSolution: Boolean(body?.revealSolution),
+      });
+      return jsonResponse({ ok: true, ...out });
     }
 
     if (method === 'POST' && pathname === '/api/db/puzzle/submit') {
       enforceMemoryRateLimit(`pzl_sub_ip:${clientIp}`, 35, 60_000);
       const { user: authUser } = await requireAuthenticatedUser(request, db);
       enforceMemoryRateLimit(`pzl_sub_u:${authUser.id}`, 30, 60_000);
-      const body = await readRequestJson(request, 24_576);
-      const verified = await verifyPuzzleSubmission({
-        userId: authUser.id,
-        mode: body?.mode,
-        runToken: body?.runToken,
-        solves: body?.solves,
-        secret: resolvePuzzleRunHmacSecret(env),
+      const body = await readRequestJson(request, 8192);
+      const runId = typeof body?.runId === 'string' ? body.runId.trim() : '';
+      if (!runId) {
+        return jsonResponse(
+          {
+            ok: false,
+            error: 'Phiên xếp hạng bắt buộc chấm điểm trực tiếp từng nước trên máy chủ.',
+          },
+          403,
+        );
+      }
+      resolvePuzzleRunHmacSecret(env);
+      const out = await db.playAuthoritativePuzzleMove(authUser.id, {
+        runId,
+        action: 'finish',
       });
-      const out = await db.recordVerifiedPuzzleRun(authUser.id, verified);
-      return jsonResponse({ ok: true, ...out });
+      const score = Number(out?.score || 0);
+      const result = out?.recordedResult || {
+        recorded: false,
+        verifiedCount: score,
+        blitzScore: out?.mode === 'blitz_3m' ? score : 0,
+        survivalScore: out?.mode === 'survival_3' ? score : 0,
+      };
+      return jsonResponse({ ok: true, ...result });
     }
 
     if (method === 'POST' && pathname === '/api/db/puzzle/claim-voice-reward') {
@@ -808,23 +852,38 @@ export default {
     // Authenticated strictly via `Authorization: Apikey <SEPAY_WEBHOOK_API_KEY>` (constant-time, fail-closed)
     if (request.method === 'POST' && url.pathname.replace(/\/+$/, '') === '/api/sepay/webhook') {
       try {
-        enforceMemoryRateLimit(`sepay_wh:${clientIp}`, 40, 60_000);
         const authCheck = verifySepayWebhookAuthHeader(
           request.headers.get('authorization'),
           env?.SEPAY_WEBHOOK_API_KEY,
         );
         if (!authCheck.ok) {
+          if (authCheck.statusCode === 401) {
+            const ipHash = await hashClientIdentifier(clientIp);
+            enforceMemoryRateLimit(`sepay_wh_badauth:${ipHash}`, 20, 60_000);
+          }
           return jsonResponse({ success: false, error: authCheck.error }, authCheck.statusCode);
         }
+        enforceMemoryRateLimit(`sepay_wh:${clientIp}`, 120, 60_000);
         const payload = await readRequestJson(request, 32_768);
+        if (!hasConflictingDualSepayMemos(payload) && extractApkVipPayCodeFromSepay(payload)) {
+          const d1 = resolveD1Binding(env);
+          if (!d1) {
+            return jsonResponse({ ok: false, success: false, error: 'Database unavailable.' }, 503);
+          }
+          const apkOut = await processApkVipSepayWebhookPayload(d1, payload, env);
+          return jsonResponse(apkOut, 200);
+        }
         const db = createCloudflareD1Service(resolveD1Binding(env));
         const out = await db.processSepayWebhook(payload, env);
         return jsonResponse(out, 200);
       } catch (err) {
         const status = typeof err?.statusCode === 'number' ? err.statusCode : 400;
+        const extra =
+          status === 429 && err?.retryAfterSec ? { 'Retry-After': String(err.retryAfterSec) } : {};
         return jsonResponse(
           { success: false, error: toSafePublicErrorMessage(err, 'Invalid webhook payload') },
           status,
+          extra,
         );
       }
     }
@@ -1056,6 +1115,10 @@ export default {
       });
     }
 
+    if (url.pathname === '/api/ext/apk-vip' || url.pathname.startsWith('/api/ext/apk-vip/')) {
+      return handleApkVipApiRequest(request, env, url, clientIp);
+    }
+
     if (url.pathname.startsWith('/api/ext/') || url.pathname === '/ext-auth') {
       return handleExtensionApiRequest(request, env, url, clientIp);
     }
@@ -1171,7 +1234,21 @@ export default {
     const d1 = resolveD1Binding(env);
     if (!d1) return;
     const db = createCloudflareD1Service(d1);
-    const task = db.purgeTestAndSpamAccountsBatch(2500).catch(() => {});
+    const nowMs = Date.now();
+    const task = (async () => {
+      await db.settleCompletedPuzzlePeriods(nowMs).catch(() => {});
+      await d1
+        .batch([
+          d1
+            .prepare('DELETE FROM puzzle_run_nonces WHERE created_at_ms < ?')
+            .bind(Math.floor(nowMs - PUZZLE_NONCE_RETENTION_MS)),
+          d1
+            .prepare('DELETE FROM puzzle_active_runs WHERE started_at_ms < ?')
+            .bind(Math.floor(nowMs - 24 * 3600_000)),
+        ])
+        .catch(() => {});
+      await db.purgeTestAndSpamAccountsBatch(2500, nowMs).catch(() => {});
+    })();
     if (ctx && typeof ctx.waitUntil === 'function') {
       ctx.waitUntil(task);
     } else {

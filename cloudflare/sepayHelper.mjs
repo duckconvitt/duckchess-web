@@ -341,8 +341,9 @@ export function buildCanonicalSepayTxKey(payload) {
 }
 
 /**
- * Returns `true` when a single transfer memo attempts "double-dipping" by embedding BOTH
- * a Gem Donate prefix (`DCGEM...`) AND an Extension VIP token (`DUCK...` / `DC-123456`).
+ * Returns `true` when a single transfer memo attempts "double-dipping" by embedding codes from
+ * multiple billing channels (`DCGEM...` Web Gem Donate, `DUCK...`/`DC-...` Extension VIP,
+ * or `DCV\d{6}` Android APK Video VIP), or multiple distinct `DCV\d{6}` codes in one transfer.
  */
 export function hasConflictingDualSepayMemos(payloadOrText) {
   const combined =
@@ -354,13 +355,22 @@ export function hasConflictingDualSepayMemos(payloadOrText) {
           .join(' ');
   const upper = combined.toUpperCase();
   const hasGemCode = /DCGEM[\s._-]*(?:DC[\s._-]*)?[0-9A-Z]{6}(?![0-9A-Z])/i.test(upper);
-  if (!hasGemCode) return false;
-  // Strip legitimate `DCGEM...` occurrences, then test if an Extension VIP `DUCK...` or `DC-...` token STILL remains!
-  const stripped = upper.replace(/DCGEM[\s._-]*(?:DC[\s._-]*)?[0-9A-Z]{6}(?![0-9A-Z])/gi, ' ');
+  const afterGem = upper.replace(/DCGEM[\s._-]*(?:DC[\s._-]*)?[0-9A-Z]{6}(?![0-9A-Z])/gi, ' ');
+
+  const apkMatches = [...afterGem.matchAll(/(?<![A-Z0-9])DCV[\s._-]*(\d{6})(?!\d)/gi)].map(
+    (m) => m[1],
+  );
+  const distinctApkCodes = new Set(apkMatches);
+  if (distinctApkCodes.size > 1) return true;
+  const hasApkVipCode = distinctApkCodes.size === 1;
+
+  const afterApk = afterGem.replace(/(?<![A-Z0-9])DCV[\s._-]*\d{6}(?!\d)/gi, ' ');
   const hasExtVipCode =
-    /\b(?:DUCK|DC)[\s._-]*\d{5,8}\b/.test(stripped) ||
-    /\bDUCK[\s._-]*(?=[A-Z0-9]{4,16}\b)[A-Z0-9]*\d[A-Z0-9]*\b/.test(stripped);
-  return hasExtVipCode;
+    /\b(?:DUCK|DC)[\s._-]*\d{5,8}\b/.test(afterApk) ||
+    /\bDUCK[\s._-]*(?=[A-Z0-9]{4,16}\b)[A-Z0-9]*\d[A-Z0-9]*\b/.test(afterApk);
+
+  const channelCount = (hasGemCode ? 1 : 0) + (hasApkVipCode ? 1 : 0) + (hasExtVipCode ? 1 : 0);
+  return channelCount >= 2;
 }
 
 /**

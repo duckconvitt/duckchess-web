@@ -23,11 +23,15 @@ import {
 import { applyUciMove, parseUciMove } from '@/core/chess/boardUtils';
 import { isKnightJumpGeometry } from '@/core/coach/boardAnnotations';
 import { TACTICAL_MOTIF_META, TACTICAL_PUZZLES } from '@/data/tacticalPuzzles';
-import { apiStartPuzzleRun, apiSubmitPuzzleRun } from '@/services/duckchessApi';
+import {
+  apiCheckPracticePuzzleMove,
+  apiPlayPuzzleMove,
+  apiStartPuzzleRun,
+} from '@/services/duckchessApi';
 import type {
   BoardArrowAnnotation,
   PuzzleRunMode,
-  PuzzleSolveProofItem,
+  ServerDealtPuzzlePrompt,
   TacticalMotifCategory,
   TacticalPuzzleItem,
 } from '@/shared/types';
@@ -43,6 +47,13 @@ interface TacticalRushSectionProps {
     playerColor: 'w' | 'b';
   }) => void;
   onOpenLeaderboard?: () => void;
+}
+
+interface ActiveCompetitiveRunState {
+  runId: string;
+  runToken: string;
+  mode: 'blitz_3m' | 'survival_3';
+  finished: boolean;
 }
 
 const SHORT_MOTIF_LABELS: Record<TacticalMotifCategory, string> = {
@@ -77,6 +88,12 @@ function formatSecMmSs(sec: number): string {
   return `${m}:${String(r).padStart(2, '0')}`;
 }
 
+function extractHintSquareFromText(hintPieceVi?: string): string | null {
+  if (!hintPieceVi) return null;
+  const m = /\[([a-h][1-8])\]/i.exec(hintPieceVi);
+  return m ? m[1].toLowerCase() : null;
+}
+
 export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
   initialCompetitiveMode,
   onPlayPositionVsBot,
@@ -102,15 +119,19 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
     initialCompetitiveMode ? 'idle' : 'active',
   );
   const [reviewingMissedOnly, setReviewingMissedOnly] = useState<boolean>(false);
+  const [isStartingRun, setIsStartingRun] = useState<boolean>(false);
+  const [runStartError, setRunStartError] = useState<string | null>(null);
 
   const [queue, setQueue] = useState<TacticalPuzzleItem[]>(initialQueue);
   const [cursor, setCursor] = useState<number>(0);
+  const [dealtPuzzle, setDealtPuzzle] = useState<ServerDealtPuzzlePrompt | null>(null);
   const [boardFen, setBoardFen] = useState<string>(
     initialQueue[0]?.fen ?? TACTICAL_PUZZLES[0]?.fen ?? new Chess().fen(),
   );
   const [phaseStep, setPhaseStep] = useState<1 | 2>(1);
   const [lastMoveUci, setLastMoveUci] = useState<string | null>(null);
   const [hintLevel, setHintLevel] = useState<0 | 1 | 2>(0);
+  const [revealedSolutionUci, setRevealedSolutionUci] = useState<string | null>(null);
   const [puzzleDoneState, setPuzzleDoneState] = useState<'playing' | 'solved' | 'failed'>('playing');
   const [celebration, setCelebration] = useState<SolvedCelebration | null>(null);
 
@@ -129,87 +150,34 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
   const scoreRef = useRef<number>(0);
   scoreRef.current = score;
 
-  const runTokenRef = useRef<{ mode: PuzzleRunMode; token: string; issuedAtMs: number } | null>(
-    null,
-  );
-  const runTokenPromiseRef = useRef<Promise<{ token: string; issuedAtMs: number } | null> | null>(
-    null,
-  );
-  const activeStepMovesRef = useRef<string[]>([]);
-  const solvedProofsRef = useRef<PuzzleSolveProofItem[]>([]);
-  const submittedTokensRef = useRef<Set<string>>(new Set());
-  const failedOrHintedCurrentRef = useRef<boolean>(false);
+  const activeRunRef = useRef<ActiveCompetitiveRunState | null>(null);
+  const isSubmittingMoveRef = useRef<boolean>(false);
 
-  const requestFreshRunTicket = useCallback((targetMode: PuzzleRunMode) => {
-    runTokenRef.current = null;
-    if (targetMode !== 'blitz_3m' && targetMode !== 'survival_3') {
-      runTokenPromiseRef.current = null;
-      return Promise.resolve(null);
-    }
-    const p = apiStartPuzzleRun(targetMode)
-      .then((res) => {
-        const info = { mode: res.mode, token: res.runToken, issuedAtMs: res.issuedAtMs };
-        runTokenRef.current = info;
-        return { token: res.runToken, issuedAtMs: res.issuedAtMs };
-      })
-      .catch(() => null);
-    runTokenPromiseRef.current = p;
-    return p;
-  }, []);
-
-  const submitVerifiedProofs = useCallback(
-    async (
-      targetMode: PuzzleRunMode,
-      solvesToSend: PuzzleSolveProofItem[],
-      refreshTicketAfter = false,
-    ) => {
-      if (solvesToSend.length === 0) return;
-      const ticket =
-        runTokenRef.current && runTokenRef.current.mode === targetMode
-          ? { token: runTokenRef.current.token, issuedAtMs: runTokenRef.current.issuedAtMs }
-          : await runTokenPromiseRef.current;
-
-      if (!ticket?.token || submittedTokensRef.current.has(ticket.token)) {
-        if (refreshTicketAfter) {
-          void requestFreshRunTicket(targetMode);
-        }
-        return;
-      }
-
-      submittedTokensRef.current.add(ticket.token);
-      if (refreshTicketAfter) {
-        void requestFreshRunTicket(targetMode);
-      } else {
-        runTokenRef.current = null;
-      }
-
-      const elapsed = Date.now() - ticket.issuedAtMs;
-      const minWait = targetMode === 'themed' ? Math.max(0, 320 - elapsed) : 0;
-      if (minWait > 0) {
-        await new Promise((r) => window.setTimeout(r, minWait));
-      }
-
-      try {
-        await apiSubmitPuzzleRun({
-          mode: targetMode,
-          runToken: ticket.token,
-          solves: solvesToSend,
-        });
-      } catch {
-        // Offline / non-blocking fallback
-      }
-    },
-    [requestFreshRunTicket],
-  );
-
-  const clearStepTimer = () => {
+  const clearStepTimer = useCallback(() => {
     if (stepTimerRef.current !== null) {
       window.clearTimeout(stepTimerRef.current);
       stepTimerRef.current = null;
     }
-  };
+  }, []);
 
-  useEffect(() => () => clearStepTimer(), []);
+  const finalizeActiveRankedRunOnServer = useCallback(async () => {
+    const cur = activeRunRef.current;
+    if (!cur || cur.finished) return null;
+    cur.finished = true;
+    if (!cur.runId) return null;
+    try {
+      return await apiPlayPuzzleMove({ runId: cur.runId, action: 'finish' });
+    } catch {
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearStepTimer();
+      void finalizeActiveRankedRunOnServer();
+    };
+  }, [clearStepTimer, finalizeActiveRankedRunOnServer]);
 
   const speakCoach = useCallback(
     (text: string) => {
@@ -225,18 +193,21 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
     [voiceGender, voiceMuted, voiceRate, voiceVolume],
   );
 
-  const activePuzzle: TacticalPuzzleItem | null = queue[cursor] ?? null;
+  const activeThemedPuzzle: TacticalPuzzleItem | null =
+    mode === 'themed' ? (queue[cursor] ?? null) : null;
+  const activePrompt: TacticalPuzzleItem | ServerDealtPuzzlePrompt | null =
+    mode === 'themed' ? activeThemedPuzzle : dealtPuzzle;
 
-  const loadPuzzleIntoBoard = useCallback(
+  const loadThemedPuzzleIntoBoard = useCallback(
     (p: TacticalPuzzleItem | undefined, announce = false) => {
       if (!p) return;
       clearStepTimer();
-      activeStepMovesRef.current = [];
-      failedOrHintedCurrentRef.current = false;
+      isSubmittingMoveRef.current = false;
       setBoardFen(p.fen);
       setPhaseStep(1);
       setLastMoveUci(null);
       setHintLevel(0);
+      setRevealedSolutionUci(null);
       setPuzzleDoneState('playing');
       setCelebration(null);
       setCoachMsg(p.promptVi);
@@ -244,27 +215,63 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
         speakCoach(p.promptVi);
       }
     },
-    [speakCoach],
+    [clearStepTimer, speakCoach],
   );
 
-  const finishTimedOrSurvivalRun = useCallback(
-    (finalScore: number, runMode: PuzzleRunMode, reasonVi: string) => {
+  const loadServerPuzzleIntoBoard = useCallback(
+    (p: ServerDealtPuzzlePrompt | null | undefined, announce = false) => {
+      if (!p) return;
       clearStepTimer();
+      isSubmittingMoveRef.current = false;
+      setDealtPuzzle(p);
+      setBoardFen(p.fen);
+      setPhaseStep(1);
+      setLastMoveUci(null);
+      setHintLevel(0);
+      setRevealedSolutionUci(null);
+      setPuzzleDoneState('playing');
+      setCelebration(null);
+      setCoachMsg(p.promptVi);
+      if (announce) {
+        speakCoach(p.promptVi);
+      }
+    },
+    [clearStepTimer, speakCoach],
+  );
+
+  const finishCompetitiveRun = useCallback(
+    (
+      finalScore: number,
+      runMode: 'blitz_3m' | 'survival_3',
+      reasonVi: string,
+      notifyServerFinish: boolean,
+    ) => {
+      clearStepTimer();
+      isSubmittingMoveRef.current = false;
+      setScore(finalScore);
+      scoreRef.current = finalScore;
       setRunStatus('finished');
       playMoveSound('victory');
       setCoachMsg(reasonVi);
-      const proofs = [...solvedProofsRef.current];
-      solvedProofsRef.current = [];
-      if (proofs.length > 0) {
-        void submitVerifiedProofs(runMode, proofs, false);
+
+      if (notifyServerFinish) {
+        void finalizeActiveRankedRunOnServer().then((res) => {
+          if (res && typeof res.score === 'number') {
+            setScore(res.score);
+            scoreRef.current = res.score;
+          }
+        });
+      } else if (activeRunRef.current) {
+        activeRunRef.current.finished = true;
       }
+
       recordPracticeSession({
         mode: runMode,
         score: finalScore,
         puzzlesSolved: finalScore,
       });
     },
-    [recordPracticeSession, submitVerifiedProofs],
+    [clearStepTimer, finalizeActiveRankedRunOnServer, recordPracticeSession],
   );
 
   // Blitz 3:00 countdown timer
@@ -274,10 +281,11 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
       setSecondsLeft((prev) => {
         if (prev <= 1) {
           window.clearInterval(timer);
-          finishTimedOrSurvivalRun(
+          finishCompetitiveRun(
             scoreRef.current,
             'blitz_3m',
             `Hết 3 phút! Bạn giải đúng ${scoreRef.current} thế cờ.`,
+            true,
           );
           return 0;
         }
@@ -288,218 +296,483 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [finishTimedOrSurvivalRun, mode, runStatus]);
+  }, [finishCompetitiveRun, mode, runStatus]);
 
-  const startRun = (
+  const startRun = async (
     targetMode: PuzzleRunMode = mode,
     motifFilter: TacticalMotifCategory | 'all' = selectedMotif,
     customList?: TacticalPuzzleItem[],
     announceFirst = false,
   ) => {
+    if (isStartingRun) return;
     clearStepTimer();
     stopSpeech();
-    const pool =
-      customList && customList.length > 0
-        ? customList
-        : targetMode === 'themed' && motifFilter !== 'all'
-          ? TACTICAL_PUZZLES.filter((p) => p.motif === motifFilter)
-          : buildProgressiveRunQueue(TACTICAL_PUZZLES);
+    isSubmittingMoveRef.current = false;
+    setRunStartError(null);
 
-    const safePool = pool.length > 0 ? pool : TACTICAL_PUZZLES;
-    const isMissedReview = Boolean(customList && customList.length > 0);
+    if (activeRunRef.current && !activeRunRef.current.finished) {
+      void finalizeActiveRankedRunOnServer();
+    }
+
+    if (targetMode === 'themed') {
+      const pool =
+        customList && customList.length > 0
+          ? customList
+          : motifFilter !== 'all'
+            ? TACTICAL_PUZZLES.filter((p) => p.motif === motifFilter)
+            : buildProgressiveRunQueue(TACTICAL_PUZZLES);
+      const safePool = pool.length > 0 ? pool : TACTICAL_PUZZLES;
+      const isMissedReview = Boolean(customList && customList.length > 0);
+      activeRunRef.current = null;
+      setDealtPuzzle(null);
+      setMode('themed');
+      setReviewingMissedOnly(isMissedReview);
+      setQueue(safePool);
+      setCursor(0);
+      setScore(0);
+      scoreRef.current = 0;
+      setStreak(0);
+      setBestStreakInRun(0);
+      setLivesLeft(3);
+      setSkipAvailable(true);
+      setSecondsLeft(180);
+      if (!customList) {
+        setMissedPuzzles([]);
+      }
+      setRunStatus('active');
+      loadThemedPuzzleIntoBoard(safePool[0], announceFirst);
+      return;
+    }
+
     setMode(targetMode);
-    setReviewingMissedOnly(isMissedReview);
-    solvedProofsRef.current = [];
-    activeStepMovesRef.current = [];
-    if (!isMissedReview) {
-      void requestFreshRunTicket(targetMode);
-    } else {
-      runTokenRef.current = null;
-    }
-    setQueue(safePool);
-    setCursor(0);
-    setScore(0);
-    setStreak(0);
-    setBestStreakInRun(0);
-    setLivesLeft(3);
-    setSkipAvailable(true);
-    setSecondsLeft(180);
-    if (!customList) {
+    setReviewingMissedOnly(false);
+    setIsStartingRun(true);
+    try {
+      const res = await apiStartPuzzleRun(targetMode);
+      if (!res.runId || !res.puzzle) {
+        throw new Error('Máy chủ chưa cấp phát đề bài cho lượt đấu này — vui lòng thử lại.');
+      }
+      activeRunRef.current = {
+        runId: res.runId,
+        runToken: res.runToken,
+        mode: targetMode,
+        finished: false,
+      };
+      const initialScore = res.score ?? 0;
+      setScore(initialScore);
+      scoreRef.current = initialScore;
+      setStreak(0);
+      setBestStreakInRun(0);
+      setLivesLeft(res.livesLeft ?? 3);
+      setSkipAvailable(Boolean(res.skipAvailable));
+      setSecondsLeft(180);
       setMissedPuzzles([]);
-    }
-    setRunStatus('active');
-    if (targetMode !== 'themed') {
+      setRunStatus('active');
       playMoveSound('gameStart');
+      loadServerPuzzleIntoBoard(res.puzzle, announceFirst);
+    } catch (err) {
+      activeRunRef.current = null;
+      setRunStatus('idle');
+      setRunStartError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể kết nối máy chủ để bắt đầu lượt xếp hạng. Vui lòng thử lại.',
+      );
+    } finally {
+      setIsStartingRun(false);
     }
-    loadPuzzleIntoBoard(safePool[0], announceFirst);
   };
 
-  const advanceToNextPuzzle = useCallback(
-    (currentQueue: TacticalPuzzleItem[], currentIdx: number, currentMode: PuzzleRunMode) => {
-      const nextIdx = currentIdx + 1;
-      if (nextIdx >= currentQueue.length) {
-        if (currentMode === 'themed') {
-          setCursor(0);
-          loadPuzzleIntoBoard(currentQueue[0], false);
-        } else {
-          finishTimedOrSurvivalRun(
-            scoreRef.current,
-            currentMode,
-            `Xuất sắc! Bạn đã vượt qua toàn bộ ${currentQueue.length} thế cờ với ${scoreRef.current} điểm!`,
-          );
-        }
-        return;
-      }
+  const advanceToNextThemedPuzzle = useCallback(
+    (currentQueue: TacticalPuzzleItem[], currentIdx: number) => {
+      if (currentQueue.length === 0) return;
+      const nextIdx = currentIdx + 1 >= currentQueue.length ? 0 : currentIdx + 1;
       setCursor(nextIdx);
-      loadPuzzleIntoBoard(currentQueue[nextIdx], false);
+      loadThemedPuzzleIntoBoard(currentQueue[nextIdx], false);
     },
-    [finishTimedOrSurvivalRun, loadPuzzleIntoBoard],
+    [loadThemedPuzzleIntoBoard],
   );
 
   const handleBoardAttemptMove = (from: Square, to: Square, promotion?: PieceSymbol) => {
-    if (runStatus !== 'active' || !activePuzzle || puzzleDoneState !== 'playing') return;
+    if (
+      runStatus !== 'active' ||
+      puzzleDoneState !== 'playing' ||
+      isSubmittingMoveRef.current
+    ) {
+      return;
+    }
 
     const uci = `${from}${to}${promotion ?? ''}`;
-    const expectedList =
-      phaseStep === 1
-        ? activePuzzle.solutionUci
-        : (activePuzzle.secondSolutionUci ?? []);
-    const isCorrect = expectedList.some(
-      (sol) =>
-        sol.toLowerCase() === uci.toLowerCase() ||
-        (sol.length === 4 && sol === `${from}${to}`),
-    );
-
-    if (!isCorrect) {
-      playMoveSound('wrong');
-      setStreak(0);
-
-      if (mode === 'themed') {
-        failedOrHintedCurrentRef.current = true;
-        setCoachMsg('Chưa phải nước tối ưu — hãy thử lại hoặc bấm "Gợi ý" bên dưới.');
-        if (!reviewingMissedOnly) {
-          setMissedPuzzles((prev) =>
-            prev.some((x) => x.id === activePuzzle.id) ? prev : [...prev, activePuzzle],
-          );
-        }
-        return;
-      }
-
-      setPuzzleDoneState('failed');
-      setHintLevel(2);
-      setMissedPuzzles((prev) =>
-        prev.some((x) => x.id === activePuzzle.id) ? prev : [...prev, activePuzzle],
-      );
-      const nextLives = livesLeft - 1;
-      setLivesLeft(nextLives);
-      setCoachMsg(`Đáp án đúng: ${activePuzzle.explanationVi}`);
-
-      if (mode === 'survival_3' && nextLives <= 0) {
-        stepTimerRef.current = window.setTimeout(() => {
-          finishTimedOrSurvivalRun(
-            scoreRef.current,
-            'survival_3',
-            `Kết thúc lượt Sinh Tồn với ${scoreRef.current} câu giải đúng.`,
-          );
-        }, 700);
-        return;
-      }
-
-      stepTimerRef.current = window.setTimeout(() => {
-        advanceToNextPuzzle(queue, cursor, mode);
-      }, 650);
-      return;
-    }
-
-    const c = new Chess(boardFen);
-    const matchedUci =
-      expectedList.find((sol) => sol.toLowerCase() === uci.toLowerCase()) ?? expectedList[0];
-    const moved = applyUciMove(c, matchedUci);
+    const prevFen = boardFen;
+    const prevLastMove = lastMoveUci;
+    const c = new Chess(prevFen);
+    const moved = applyUciMove(c, uci);
     if (!moved) return;
 
-    setBoardFen(c.fen());
-    setLastMoveUci(matchedUci);
-    setHintLevel(0);
-    activeStepMovesRef.current =
-      phaseStep === 1 ? [matchedUci] : [...activeStepMovesRef.current, matchedUci];
-
-    if (
-      phaseStep === 1 &&
-      activePuzzle.opponentReplyUci &&
-      activePuzzle.secondSolutionUci &&
-      activePuzzle.secondSolutionUci.length > 0
-    ) {
-      playMoveSound('move');
-      setCoachMsg('Nước 1 chính xác! Đối phương vừa đỡ — hãy đi tiếp nước kết liễu!');
-      clearStepTimer();
-      stepTimerRef.current = window.setTimeout(() => {
-        const afterReply = new Chess(c.fen());
-        const oppMoved = applyUciMove(afterReply, activePuzzle.opponentReplyUci!);
-        if (oppMoved) {
-          playMoveSound(oppMoved.captured ? 'capture' : 'move');
-          setBoardFen(afterReply.fen());
-          setLastMoveUci(activePuzzle.opponentReplyUci!);
-          setPhaseStep(2);
-        }
-      }, 340);
-      return;
-    }
-
-    const nextScore = score + 1;
-    const nextStreak = streak + 1;
-    setScore(nextScore);
-    setStreak(nextStreak);
-    setBestStreakInRun((prev) => Math.max(prev, nextStreak));
-    setPuzzleDoneState('solved');
-    playStreakChime(nextStreak);
-    setCelebration({
-      targetSquare: to,
-      xpGain: mode === 'themed' ? 5 : undefined,
-      badgeKind: nextStreak >= 5 ? 'brilliant' : undefined,
-      labelVi: nextStreak >= 3 ? `Combo x${nextStreak}!` : 'Chính xác!',
-    });
-    setCoachMsg(activePuzzle.explanationVi);
-
-    const completedProof: PuzzleSolveProofItem = {
-      puzzleId: activePuzzle.id,
-      movesUci: [...activeStepMovesRef.current],
-    };
-    activeStepMovesRef.current = [];
-
-    if (!reviewingMissedOnly && (mode === 'blitz_3m' || mode === 'survival_3')) {
-      if (!solvedProofsRef.current.some((x) => x.puzzleId === completedProof.puzzleId)) {
-        solvedProofsRef.current.push(completedProof);
-      }
-    }
-
     if (mode === 'themed') {
-      speakCoach(activePuzzle.explanationVi);
-      recordPracticeSession({
-        mode: 'themed',
-        score: 2,
-        puzzlesSolved: 1,
-      });
+      const targetPuzzle = activeThemedPuzzle;
+      if (!targetPuzzle) return;
+      const currentStep = phaseStep;
+      const currentQueue = queue;
+      const currentCursor = cursor;
+
+      isSubmittingMoveRef.current = true;
+      setBoardFen(c.fen());
+      setLastMoveUci(uci);
+
+      void (async () => {
+        try {
+          const res = await apiCheckPracticePuzzleMove({
+            puzzleId: targetPuzzle.id,
+            stepIdx: currentStep,
+            moveUci: uci,
+          });
+
+          if (!res.correct) {
+            setBoardFen(prevFen);
+            setLastMoveUci(prevLastMove);
+            isSubmittingMoveRef.current = false;
+            playMoveSound('wrong');
+            setStreak(0);
+            setCoachMsg(`Chưa phải nước tối ưu — gợi ý: ${targetPuzzle.hintVi}`);
+            if (!reviewingMissedOnly) {
+              setMissedPuzzles((prev) =>
+                prev.some((x) => x.id === targetPuzzle.id) ? prev : [...prev, targetPuzzle],
+              );
+            }
+            return;
+          }
+
+          setHintLevel(0);
+          setRevealedSolutionUci(null);
+
+          if (!res.completedPuzzle && res.opponentReplyUci) {
+            playMoveSound(moved.captured ? 'capture' : 'move');
+            setCoachMsg('Nước 1 chính xác! Đối phương vừa đỡ — hãy đi tiếp nước kết liễu!');
+            clearStepTimer();
+            const replyUci = res.opponentReplyUci;
+            stepTimerRef.current = window.setTimeout(() => {
+              const afterReply = new Chess(c.fen());
+              const oppMoved = applyUciMove(afterReply, replyUci);
+              if (oppMoved) {
+                playMoveSound(oppMoved.captured ? 'capture' : 'move');
+                setBoardFen(afterReply.fen());
+                setLastMoveUci(replyUci);
+                setPhaseStep(2);
+              }
+              isSubmittingMoveRef.current = false;
+            }, 280);
+            return;
+          }
+
+          const nextScore = scoreRef.current + 1;
+          const nextStreak = streak + 1;
+          setScore(nextScore);
+          scoreRef.current = nextScore;
+          setStreak(nextStreak);
+          setBestStreakInRun((prev) => Math.max(prev, nextStreak));
+          setPuzzleDoneState('solved');
+          isSubmittingMoveRef.current = false;
+          playStreakChime(nextStreak);
+          setCelebration({
+            targetSquare: to,
+            xpGain: 5,
+            badgeKind: nextStreak >= 5 ? 'brilliant' : undefined,
+            labelVi: nextStreak >= 3 ? `Combo x${nextStreak}!` : 'Chính xác!',
+          });
+          const explain = res.explanationVi || 'Chính xác! Đòn chiến thuật rất sắc bén.';
+          setCoachMsg(explain);
+          speakCoach(explain);
+          recordPracticeSession({
+            mode: 'themed',
+            score: 2,
+            puzzlesSolved: 1,
+          });
+          clearStepTimer();
+          stepTimerRef.current = window.setTimeout(() => {
+            advanceToNextThemedPuzzle(currentQueue, currentCursor);
+          }, 420);
+        } catch (err) {
+          setBoardFen(prevFen);
+          setLastMoveUci(prevLastMove);
+          isSubmittingMoveRef.current = false;
+          setCoachMsg(
+            err instanceof Error
+              ? err.message
+              : 'Mất kết nối tạm thời khi chấm nước đi — vui lòng thử lại.',
+          );
+        }
+      })();
       return;
     }
 
-    clearStepTimer();
-    stepTimerRef.current = window.setTimeout(() => {
-      advanceToNextPuzzle(queue, cursor, mode);
-    }, 420);
+    // Ranked Server-Authoritative Modes ('blitz_3m' & 'survival_3')
+    const curRun = activeRunRef.current;
+    const currentDealt = dealtPuzzle;
+    if (!curRun || curRun.finished || !curRun.runId || !currentDealt) return;
+
+    isSubmittingMoveRef.current = true;
+    setBoardFen(c.fen());
+    setLastMoveUci(uci);
+
+    void (async () => {
+      try {
+        const res = await apiPlayPuzzleMove({
+          runId: curRun.runId,
+          moveUci: uci,
+        });
+        if (activeRunRef.current?.runId !== curRun.runId) {
+          isSubmittingMoveRef.current = false;
+          return;
+        }
+
+        setLivesLeft(res.livesLeft);
+        setSkipAvailable(Boolean(res.skipAvailable));
+
+        if (res.status === 'step_ok') {
+          playMoveSound(moved.captured ? 'capture' : 'move');
+          setCoachMsg('Nước 1 chính xác! Đối phương vừa đỡ — hãy đi tiếp nước kết liễu!');
+          clearStepTimer();
+          const replyUci = res.opponentReplyUci;
+          stepTimerRef.current = window.setTimeout(() => {
+            if (replyUci) {
+              const afterReply = new Chess(c.fen());
+              const oppMoved = applyUciMove(afterReply, replyUci);
+              if (oppMoved) {
+                playMoveSound(oppMoved.captured ? 'capture' : 'move');
+                setBoardFen(afterReply.fen());
+                setLastMoveUci(replyUci);
+              }
+            }
+            setPhaseStep(2);
+            isSubmittingMoveRef.current = false;
+          }, 280);
+          return;
+        }
+
+        if (res.status === 'puzzle_solved') {
+          const nextScore = res.score;
+          const nextStreak = streak + 1;
+          setScore(nextScore);
+          scoreRef.current = nextScore;
+          setStreak(nextStreak);
+          setBestStreakInRun((prev) => Math.max(prev, nextStreak));
+          setPuzzleDoneState('solved');
+          playStreakChime(nextStreak);
+          setCelebration({
+            targetSquare: to,
+            badgeKind: nextStreak >= 5 ? 'brilliant' : undefined,
+            labelVi: nextStreak >= 3 ? `Combo x${nextStreak}!` : 'Chính xác!',
+          });
+          if (res.explanationVi) {
+            setCoachMsg(res.explanationVi);
+          }
+
+          if (res.runFinished || !res.nextPuzzle) {
+            curRun.finished = true;
+            clearStepTimer();
+            stepTimerRef.current = window.setTimeout(() => {
+              finishCompetitiveRun(
+                nextScore,
+                curRun.mode,
+                `Xuất sắc! Bạn đã hoàn thành lượt đấu với ${nextScore} câu giải đúng!`,
+                false,
+              );
+            }, 380);
+            return;
+          }
+
+          clearStepTimer();
+          const upcoming = res.nextPuzzle;
+          stepTimerRef.current = window.setTimeout(() => {
+            loadServerPuzzleIntoBoard(upcoming, false);
+          }, 380);
+          return;
+        }
+
+        if (res.status === 'wrong_move') {
+          setBoardFen(prevFen);
+          setLastMoveUci(prevLastMove);
+          playMoveSound('wrong');
+          setStreak(0);
+          setScore(res.score);
+          scoreRef.current = res.score;
+          setLivesLeft(res.livesLeft);
+          setPuzzleDoneState('failed');
+          if (res.correctSolutionUci?.[0]) {
+            setRevealedSolutionUci(res.correctSolutionUci[0]);
+            setHintLevel(2);
+          }
+          setCoachMsg(
+            res.explanationVi
+              ? `Đáp án đúng: ${res.explanationVi}`
+              : 'Nước đi chưa chính xác!',
+          );
+
+          const matchedPracticeItem = TACTICAL_PUZZLES.find(
+            (tp) => tp.fen === currentDealt.fen,
+          );
+          if (matchedPracticeItem) {
+            setMissedPuzzles((prev) =>
+              prev.some((x) => x.id === matchedPracticeItem.id)
+                ? prev
+                : [...prev, matchedPracticeItem],
+            );
+          }
+
+          if (
+            res.runFinished ||
+            (curRun.mode === 'survival_3' && res.livesLeft <= 0) ||
+            !res.nextPuzzle
+          ) {
+            curRun.finished = true;
+            clearStepTimer();
+            stepTimerRef.current = window.setTimeout(() => {
+              finishCompetitiveRun(
+                res.score,
+                curRun.mode,
+                curRun.mode === 'survival_3'
+                  ? `Kết thúc lượt Sinh Tồn với ${res.score} câu giải đúng.`
+                  : `Kết thúc lượt Đua 3 Phút với ${res.score} câu giải đúng.`,
+                false,
+              );
+            }, 550);
+            return;
+          }
+
+          clearStepTimer();
+          const upcoming = res.nextPuzzle;
+          stepTimerRef.current = window.setTimeout(() => {
+            loadServerPuzzleIntoBoard(upcoming, false);
+          }, 550);
+          return;
+        }
+
+        if (res.status === 'expired' || res.status === 'finished') {
+          curRun.finished = true;
+          finishCompetitiveRun(
+            res.score,
+            curRun.mode,
+            `Phiên đấu đã kết thúc với ${res.score} câu giải đúng.`,
+            false,
+          );
+          return;
+        }
+
+        if (res.status === 'skipped' && res.nextPuzzle) {
+          loadServerPuzzleIntoBoard(res.nextPuzzle, false);
+          return;
+        }
+
+        isSubmittingMoveRef.current = false;
+      } catch (err) {
+        setBoardFen(prevFen);
+        setLastMoveUci(prevLastMove);
+        isSubmittingMoveRef.current = false;
+        setCoachMsg(
+          err instanceof Error
+            ? err.message
+            : 'Mất kết nối tạm thời tới máy chủ — vui lòng đi lại nước vừa rồi.',
+        );
+      }
+    })();
   };
 
-  const activeSolutionUci = useMemo(() => {
-    if (!activePuzzle) return null;
-    const list =
-      phaseStep === 1
-        ? activePuzzle.solutionUci
-        : (activePuzzle.secondSolutionUci ?? activePuzzle.solutionUci);
-    return list[0] ?? null;
-  }, [activePuzzle, phaseStep]);
+  const handleSurvivalSkip = async () => {
+    const curRun = activeRunRef.current;
+    if (
+      mode !== 'survival_3' ||
+      runStatus !== 'active' ||
+      !skipAvailable ||
+      isSubmittingMoveRef.current ||
+      !curRun ||
+      curRun.finished ||
+      !curRun.runId
+    ) {
+      return;
+    }
+    isSubmittingMoveRef.current = true;
+    try {
+      const res = await apiPlayPuzzleMove({
+        runId: curRun.runId,
+        action: 'skip',
+      });
+      if (activeRunRef.current?.runId !== curRun.runId) {
+        isSubmittingMoveRef.current = false;
+        return;
+      }
+      setSkipAvailable(false);
+      setLivesLeft(res.livesLeft);
+      playMoveSound('move');
+      if (res.runFinished || res.status === 'expired' || res.status === 'finished') {
+        curRun.finished = true;
+        finishCompetitiveRun(
+          res.score,
+          'survival_3',
+          `Kết thúc lượt Sinh Tồn với ${res.score} câu giải đúng.`,
+          false,
+        );
+        return;
+      }
+      if (res.nextPuzzle) {
+        loadServerPuzzleIntoBoard(res.nextPuzzle, false);
+        return;
+      }
+      isSubmittingMoveRef.current = false;
+    } catch (err) {
+      isSubmittingMoveRef.current = false;
+      setCoachMsg(
+        err instanceof Error
+          ? err.message
+          : 'Không thể bỏ qua câu này lúc này — vui lòng thử lại.',
+      );
+    }
+  };
+
+  const handleThemedHintOrReveal = async () => {
+    if (mode !== 'themed' || !activeThemedPuzzle || puzzleDoneState !== 'playing') return;
+    if (hintLevel === 0) {
+      setHintLevel(1);
+      setCoachMsg(activeThemedPuzzle.hintPieceVi);
+      speakCoach(activeThemedPuzzle.hintPieceVi);
+      return;
+    }
+    if (isSubmittingMoveRef.current) return;
+    isSubmittingMoveRef.current = true;
+    const targetId = activeThemedPuzzle.id;
+    const currentStep = phaseStep;
+    const fallbackHint = activeThemedPuzzle.hintVi;
+    try {
+      const res = await apiCheckPracticePuzzleMove({
+        puzzleId: targetId,
+        stepIdx: currentStep,
+        revealSolution: true,
+      });
+      const sol0 = res.solutionUci?.[0] ?? null;
+      setRevealedSolutionUci(sol0);
+      setHintLevel(2);
+      const uciDisplay = sol0
+        ? `Lời giải: ${sol0.slice(0, 2)} → ${sol0.slice(2, 4)}${
+            sol0.length > 4 ? `=${sol0.slice(4).toUpperCase()}` : ''
+          }.`
+        : '';
+      const msg = [uciDisplay, res.explanationVi || fallbackHint].filter(Boolean).join(' ');
+      setCoachMsg(msg);
+      speakCoach(msg);
+    } catch {
+      setHintLevel(2);
+      setCoachMsg(fallbackHint);
+      speakCoach(fallbackHint);
+    } finally {
+      isSubmittingMoveRef.current = false;
+    }
+  };
 
   const boardArrows = useMemo<BoardArrowAnnotation[]>(() => {
-    if (!activeSolutionUci || hintLevel < 2) return [];
-    const parsed = parseUciMove(activeSolutionUci);
+    if (!revealedSolutionUci) return [];
+    if (mode !== 'themed' && puzzleDoneState !== 'failed') return [];
+    if (mode === 'themed' && hintLevel < 2) return [];
+    const parsed = parseUciMove(revealedSolutionUci);
     if (!parsed) return [];
     return [
       {
@@ -509,33 +782,40 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
         isKnightL: isKnightJumpGeometry(parsed.from, parsed.to),
       },
     ];
-  }, [activeSolutionUci, hintLevel, puzzleDoneState]);
+  }, [hintLevel, mode, puzzleDoneState, revealedSolutionUci]);
 
   const hintPieceSquare = useMemo(() => {
-    if (!activeSolutionUci || hintLevel < 1 || puzzleDoneState !== 'playing') return null;
-    return activeSolutionUci.slice(0, 2);
-  }, [activeSolutionUci, hintLevel, puzzleDoneState]);
+    if (mode !== 'themed' || hintLevel < 1 || puzzleDoneState !== 'playing') return null;
+    if (revealedSolutionUci) {
+      return revealedSolutionUci.slice(0, 2);
+    }
+    if (phaseStep === 1 && activeThemedPuzzle) {
+      return extractHintSquareFromText(activeThemedPuzzle.hintPieceVi);
+    }
+    return null;
+  }, [activeThemedPuzzle, hintLevel, mode, phaseStep, puzzleDoneState, revealedSolutionUci]);
 
   const orientation: 'white' | 'black' =
-    activePuzzle?.sideToMove === 'b' ? 'black' : 'white';
-  const sideLabelVi = activePuzzle?.sideToMove === 'b' ? 'Quân Đen đi' : 'Quân Trắng đi';
+    activePrompt?.sideToMove === 'b' ? 'black' : 'white';
+  const sideLabelVi = activePrompt?.sideToMove === 'b' ? 'Quân Đen đi' : 'Quân Trắng đi';
 
   const handleSelectMode = (nextMode: PuzzleRunMode) => {
     if (nextMode === mode && runStatus !== 'finished') return;
-    if (runStatus === 'active' && mode !== 'themed' && solvedProofsRef.current.length > 0) {
-      const pending = [...solvedProofsRef.current];
-      solvedProofsRef.current = [];
-      void submitVerifiedProofs(mode, pending, false);
+    if (activeRunRef.current && !activeRunRef.current.finished) {
+      void finalizeActiveRankedRunOnServer();
     }
     clearStepTimer();
     stopSpeech();
+    isSubmittingMoveRef.current = false;
+    setRunStartError(null);
     setMode(nextMode);
     if (nextMode === 'themed') {
-      startRun('themed', selectedMotif, undefined, false);
+      void startRun('themed', selectedMotif, undefined, false);
     } else {
       setRunStatus('idle');
       setPuzzleDoneState('playing');
       setHintLevel(0);
+      setRevealedSolutionUci(null);
       setCelebration(null);
     }
   };
@@ -548,12 +828,12 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
         <div className="mb-1.5 flex w-full items-center justify-between gap-2 px-1 text-xs font-bold text-[#EBEBEB]">
           <div className="inline-flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#383632] bg-[#21201D] px-2.5 py-1 text-xs font-extrabold text-white">
-              <SideColorChip side={activePuzzle?.sideToMove === 'b' ? 'b' : 'w'} />
+              <SideColorChip side={activePrompt?.sideToMove === 'b' ? 'b' : 'w'} />
               <span>{sideLabelVi}</span>
             </span>
-            {activePuzzle && runStatus === 'active' && (
+            {activePrompt && runStatus === 'active' && (
               <span className="font-mono text-xs font-bold text-[#9E9B95]">
-                ~{activePuzzle.difficultyElo} Elo
+                ~{activePrompt.difficultyElo} Elo
               </span>
             )}
           </div>
@@ -611,13 +891,19 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                       : 'Nhấn Bắt đầu để mở bàn cờ — tối đa 3 lần đi sai.'}
                   </p>
                 </div>
+                {runStartError && (
+                  <p className="rounded-lg border border-[#EF4444]/40 bg-[#2B1D1D] px-2.5 py-1.5 text-[11px] leading-snug text-[#FCA5A5]">
+                    {runStartError}
+                  </p>
+                )}
                 <button
                   type="button"
-                  onClick={() => startRun(mode)}
-                  className="btn-chess-primary w-full py-2.5 text-xs"
+                  disabled={isStartingRun}
+                  onClick={() => void startRun(mode)}
+                  className="btn-chess-primary w-full py-2.5 text-xs disabled:opacity-60"
                 >
                   <Play className="h-3.5 w-3.5 fill-current" />
-                  <span>Bắt đầu ngay</span>
+                  <span>{isStartingRun ? 'Đang khởi tạo...' : 'Bắt đầu ngay'}</span>
                 </button>
               </div>
             </div>
@@ -626,16 +912,18 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
 
         <div className="mt-1.5 flex w-full items-center justify-between px-1 text-xs font-semibold text-[#9E9B95]">
           <span>
-            {activePuzzle ? `${ SHORT_MOTIF_LABELS[activePuzzle.motif] ?? activePuzzle.motifLabelVi }` : 'Chiến thuật'}
+            {activePrompt
+              ? `${SHORT_MOTIF_LABELS[activePrompt.motif] ?? activePrompt.motifLabelVi}`
+              : 'Chiến thuật'}
           </span>
-          {activePuzzle && (
+          {activePrompt && (
             <button
               type="button"
               onClick={() =>
                 onPlayPositionVsBot({
-                  fen: activePuzzle.fen,
-                  labelVi: `Thế cờ · ${activePuzzle.titleVi}`,
-                  playerColor: activePuzzle.sideToMove,
+                  fen: activePrompt.fen,
+                  labelVi: `Thế cờ · ${activePrompt.titleVi}`,
+                  playerColor: activePrompt.sideToMove,
                 })
               }
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#34322F] bg-[#21201D] px-2.5 py-1 text-[11px] font-bold text-[#C8C6C1] transition hover:border-[#81B64C] hover:text-white"
@@ -679,13 +967,12 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                     if (
                       runStatus === 'active' &&
                       mode !== 'themed' &&
-                      solvedProofsRef.current.length > 0
+                      activeRunRef.current &&
+                      !activeRunRef.current.finished
                     ) {
-                      const pending = [...solvedProofsRef.current];
-                      solvedProofsRef.current = [];
                       clearStepTimer();
                       setRunStatus('finished');
-                      await submitVerifiedProofs(mode, pending, false);
+                      await finalizeActiveRankedRunOnServer();
                     }
                     onOpenLeaderboard();
                   }}
@@ -756,7 +1043,7 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
         {/* 2. Focused Body */}
         <div className="flex flex-1 flex-col justify-between gap-3 p-3.5 min-h-0 overflow-y-auto">
           {runStatus === 'idle' && mode !== 'themed' ? (
-            /* Clean Single Pre-Start Screen for Blitz / Survival (Zero redundant 0/3:00/x0 boxes!) */
+            /* Clean Single Pre-Start Screen for Blitz / Survival */
             <div className="my-auto rounded-xl border border-[#363430] bg-[#1E1D1A] p-5 text-center space-y-4">
               <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[#F5C563]/30 bg-[#2A2419]">
                 {mode === 'blitz_3m' ? (
@@ -785,15 +1072,28 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                 </span>
               </div>
 
+              {runStartError && (
+                <div className="rounded-lg border border-[#EF4444]/40 bg-[#2B1D1D] px-3 py-2 text-xs leading-relaxed text-[#FCA5A5]">
+                  {runStartError}
+                </div>
+              )}
+
               <button
                 type="button"
                 data-testid="start-puzzle-rush-btn"
-                onClick={() => startRun(mode)}
-                className="btn-chess-primary w-full py-3 text-sm"
+                disabled={isStartingRun}
+                onClick={() => void startRun(mode)}
+                className="btn-chess-primary w-full py-3 text-sm disabled:opacity-60"
               >
                 <Play className="h-4 w-4 fill-current" />
                 <span>
-                  {mode === 'blitz_3m' ? 'Bắt đầu Đua 3 Phút' : 'Bắt đầu Sinh Tồn'}
+                  {isStartingRun
+                    ? 'Đang kết nối máy chủ...'
+                    : runStartError
+                      ? 'Thử lại ngay'
+                      : mode === 'blitz_3m'
+                        ? 'Bắt đầu Đua 3 Phút'
+                        : 'Bắt đầu Sinh Tồn'}
                 </span>
               </button>
             </div>
@@ -825,18 +1125,19 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
               <div className="space-y-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => startRun(mode)}
-                  className="btn-chess-primary w-full py-2.5 text-xs"
+                  disabled={isStartingRun}
+                  onClick={() => void startRun(mode)}
+                  className="btn-chess-primary w-full py-2.5 text-xs disabled:opacity-60"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Chơi lượt mới</span>
+                  <span>{isStartingRun ? 'Đang khởi tạo...' : 'Chơi lượt mới'}</span>
                 </button>
 
                 {missedPuzzles.length > 0 && (
                   <button
                     type="button"
                     data-testid="retry-missed-puzzles-btn"
-                    onClick={() => startRun('themed', 'all', missedPuzzles)}
+                    onClick={() => void startRun('themed', 'all', missedPuzzles)}
                     className="btn-chess-secondary w-full py-2 text-xs text-[#FFE29A]"
                   >
                     <span>Ôn lại {missedPuzzles.length} câu vừa sai</span>
@@ -860,7 +1161,7 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
             /* Active Solving View (Direct, Uncluttered, Self-Explanatory) */
             <div className="flex flex-1 flex-col justify-between gap-3">
               <div className="space-y-3">
-                {/* Clear Turn & Status Banner (Tells user immediately what to do on the board) */}
+                {/* Clear Turn & Status Banner */}
                 <div
                   className={`rounded-xl border p-3.5 transition-colors ${
                     puzzleDoneState === 'solved'
@@ -877,7 +1178,7 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                       ) : puzzleDoneState === 'failed' ? (
                         <XCircle className="h-5 w-5 shrink-0 text-[#EF4444]" />
                       ) : (
-                        <SideColorChip side={activePuzzle?.sideToMove === 'b' ? 'b' : 'w'} />
+                        <SideColorChip side={activePrompt?.sideToMove === 'b' ? 'b' : 'w'} />
                       )}
                       <span className="text-sm font-black text-white">
                         {puzzleDoneState === 'solved'
@@ -890,15 +1191,15 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                       </span>
                     </div>
 
-                    {activePuzzle && (
+                    {activePrompt && (
                       <span
                         className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-extrabold"
                         style={{
-                          backgroundColor: `${TACTICAL_MOTIF_META[activePuzzle.motif].accentHex}22`,
-                          color: TACTICAL_MOTIF_META[activePuzzle.motif].accentHex,
+                          backgroundColor: `${TACTICAL_MOTIF_META[activePrompt.motif].accentHex}22`,
+                          color: TACTICAL_MOTIF_META[activePrompt.motif].accentHex,
                         }}
                       >
-                        {SHORT_MOTIF_LABELS[activePuzzle.motif] ?? activePuzzle.motifLabelVi}
+                        {SHORT_MOTIF_LABELS[activePrompt.motif] ?? activePrompt.motifLabelVi}
                       </span>
                     )}
                   </div>
@@ -980,7 +1281,7 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                           type="button"
                           onClick={() => {
                             setSelectedMotif('all');
-                            startRun('themed', 'all');
+                            void startRun('themed', 'all');
                           }}
                           className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
                             selectedMotif === 'all' && !reviewingMissedOnly
@@ -1000,7 +1301,7 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                                 data-testid={`motif-filter-${mKey}`}
                                 onClick={() => {
                                   setSelectedMotif(mKey);
-                                  startRun('themed', mKey);
+                                  void startRun('themed', mKey);
                                 }}
                                 className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
                                   active
@@ -1019,33 +1320,25 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                 )}
               </div>
 
-              {/* Bottom Action Controls */}
-              {mode === 'themed' && activePuzzle ? (
+              {/* Bottom Action Controls (Hints disabled in ranked modes; only themed mode has hints / Xem lời giải) */}
+              {mode === 'themed' && activeThemedPuzzle ? (
                 <div className="pt-1">
                   {puzzleDoneState === 'playing' ? (
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
                         data-testid="themed-puzzle-hint-btn"
-                        onClick={() => {
-                          failedOrHintedCurrentRef.current = true;
-                          const next = hintLevel === 0 ? 1 : 2;
-                          setHintLevel(next);
-                          const msg =
-                            next === 1 ? activePuzzle.hintPieceVi : activePuzzle.hintVi;
-                          setCoachMsg(msg);
-                          speakCoach(msg);
-                        }}
+                        onClick={() => void handleThemedHintOrReveal()}
                         className="btn-chess-secondary py-2.5 text-xs text-[#FFE29A]"
                       >
                         <Lightbulb className="h-3.5 w-3.5 text-[#F5C563]" />
-                        <span>{hintLevel === 0 ? 'Gợi ý quân đi' : 'Xem đáp án'}</span>
+                        <span>{hintLevel === 0 ? 'Gợi ý quân đi' : 'Xem lời giải'}</span>
                       </button>
 
                       <button
                         type="button"
                         data-testid="themed-skip-puzzle-btn"
-                        onClick={() => advanceToNextPuzzle(queue, cursor, 'themed')}
+                        onClick={() => advanceToNextThemedPuzzle(queue, cursor)}
                         className="btn-chess-secondary py-2.5 text-xs text-[#C8C6C1]"
                       >
                         <span>Câu khác</span>
@@ -1056,7 +1349,7 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                     <button
                       type="button"
                       data-testid="themed-next-puzzle-btn"
-                      onClick={() => advanceToNextPuzzle(queue, cursor, 'themed')}
+                      onClick={() => advanceToNextThemedPuzzle(queue, cursor)}
                       className="btn-chess-primary w-full py-2.5 text-xs"
                     >
                       <span>Câu tiếp theo</span>
@@ -1069,11 +1362,7 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                   {mode === 'survival_3' && skipAvailable && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setSkipAvailable(false);
-                        playMoveSound('move');
-                        advanceToNextPuzzle(queue, cursor, 'survival_3');
-                      }}
+                      onClick={() => void handleSurvivalSkip()}
                       className="btn-chess-secondary w-full py-2 text-xs text-[#FFE29A]"
                     >
                       <SkipForward className="h-3.5 w-3.5 text-[#F5C563]" />
@@ -1084,10 +1373,11 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                   <button
                     type="button"
                     onClick={() =>
-                      finishTimedOrSurvivalRun(
-                        score,
-                        mode,
-                        `Đã kết thúc lượt đấu với ${score} câu giải đúng.`,
+                      finishCompetitiveRun(
+                        scoreRef.current,
+                        mode === 'survival_3' ? 'survival_3' : 'blitz_3m',
+                        `Đã kết thúc lượt đấu với ${scoreRef.current} câu giải đúng.`,
+                        true,
                       )
                     }
                     className="w-full rounded-lg border border-[#383632] bg-[#1C1B18] py-2 text-xs font-bold text-[#C8C6C1] transition hover:border-[#EF4444]/50 hover:text-white"

@@ -27,11 +27,18 @@ import {
   SECURITY_HEADERS,
   toSafePublicErrorMessage,
 } from './securityGuard.mjs';
+import {
+  extractApkVipPayCodeFromSepay,
+  handleApkVipApiRequest,
+  handleApkVipSepayTransfer,
+} from './apkVipService.mjs';
 import { hasConflictingDualSepayMemos } from './sepayHelper.mjs';
 
 export const FREE_DAILY_GAME_LIMIT = 5;
 export const CONSUME_MIN_PLY = 4;
 export const MAX_DAILY_PREVIEW_HITS = 60;
+export const MAX_SAME_HASH_PREVIEW_REPEATS = 8;
+export const SAME_HASH_PREVIEW_TTL_MS = 3 * 60_000; // 3 minutes anti-replay window per static preview gameHash
 export const GAME_HASH_IDLE_TTL_MS = 45 * 60_000; // 45 minutes idle timeout since last activity
 export const GAME_HASH_TTL_MS = GAME_HASH_IDLE_TTL_MS;
 export const GAME_HASH_MAX_LIFETIME_MS = 3 * 3600_000; // 3 hours absolute ceiling per gameHash
@@ -259,9 +266,21 @@ export async function ensureExtensionTables(d1) {
          date_vn TEXT NOT NULL,
          preview_hits INTEGER NOT NULL DEFAULT 0,
          last_game_hash TEXT NOT NULL DEFAULT '',
+         same_hash_hits INTEGER NOT NULL DEFAULT 1,
          updated_at_ms INTEGER NOT NULL,
          PRIMARY KEY (user_id, date_vn),
          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+       )`,
+    ),
+    d1.prepare(
+      `CREATE TABLE IF NOT EXISTS ext_daily_ip_previews (
+         ip_hash TEXT NOT NULL,
+         date_vn TEXT NOT NULL,
+         preview_hits INTEGER NOT NULL DEFAULT 0,
+         last_game_hash TEXT NOT NULL DEFAULT '',
+         same_hash_hits INTEGER NOT NULL DEFAULT 1,
+         updated_at_ms INTEGER NOT NULL,
+         PRIMARY KEY (ip_hash, date_vn)
        )`,
     ),
     d1.prepare(
@@ -308,6 +327,9 @@ export async function ensureExtensionTables(d1) {
     ),
     d1.prepare(
       `CREATE INDEX IF NOT EXISTS idx_ext_daily_previews_updated ON ext_daily_previews(updated_at_ms)`,
+    ),
+    d1.prepare(
+      `CREATE INDEX IF NOT EXISTS idx_ext_daily_ip_previews_updated ON ext_daily_ip_previews(updated_at_ms)`,
     ),
     d1.prepare(
       `CREATE INDEX IF NOT EXISTS idx_ext_auth_handoffs_exp ON ext_auth_handoffs(expires_at_ms)`,
@@ -368,7 +390,16 @@ export async function ensureExtensionTables(d1) {
         .prepare(
           "ALTER TABLE ext_daily_previews ADD COLUMN last_game_hash TEXT NOT NULL DEFAULT ''",
         )
-        .run();
+        .run()
+        .catch(() => {});
+    }
+    if (!previewCols.has('same_hash_hits')) {
+      await d1
+        .prepare(
+          'ALTER TABLE ext_daily_previews ADD COLUMN same_hash_hits INTEGER NOT NULL DEFAULT 1',
+        )
+        .run()
+        .catch(() => {});
     }
   } catch {
     // Already up-to-date
@@ -528,16 +559,41 @@ export function buildVietQrInfo(user, env) {
   };
 }
 
+export function resolvePolarVipMinCents(env) {
+  if (String(env?.POLAR_ALLOW_ZERO_ORDER || '').trim().toLowerCase() === 'true') {
+    return 0;
+  }
+  const rawMin = String(env?.POLAR_MIN_PRICE_CENTS ?? '').trim();
+  if (rawMin !== '') {
+    const parsed = Number(rawMin);
+    if (Number.isInteger(parsed) && parsed >= 100) {
+      return parsed;
+    }
+  }
+  return POLAR_VIP_PRICE_CENTS;
+}
+
+export function isAllowedPolarCheckoutUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed || /\s/.test(trimmed)) return false;
+  let u;
+  try {
+    u = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'https:') return false;
+  if (u.username || u.password) return false;
+  const host = u.hostname.toLowerCase();
+  return host === 'polar.sh' || host.endsWith('.polar.sh');
+}
+
 export function buildPolarPaymentInfo(env) {
   const productId = String(env?.POLAR_PRODUCT_ID || '').trim();
   const accessToken = String(env?.POLAR_ACCESS_TOKEN || '').trim();
-  const rawFallbackUrl = String(
-    env?.POLAR_FALLBACK_CHECKOUT_URL || env?.POLAR_CHECKOUT_URL || '',
-  ).trim();
-  const fallbackCheckoutUrl = /^https:\/\/[^\s]+$/i.test(rawFallbackUrl) ? rawFallbackUrl : '';
 
   return {
-    configured: Boolean(productId && (accessToken || fallbackCheckoutUrl)),
+    configured: Boolean(productId && accessToken),
     provider: 'polar',
     productId: productId || null,
     priceCents: POLAR_VIP_PRICE_CENTS,
@@ -547,7 +603,7 @@ export function buildPolarPaymentInfo(env) {
     durationDays: VIP_DAYS_PER_MONTH,
     checkoutPath: '/api/ext/billing/polar/checkout',
     verifyPath: '/api/ext/billing/polar/verify',
-    fallbackCheckoutUrl: fallbackCheckoutUrl || null,
+    fallbackCheckoutUrl: null,
   };
 }
 
@@ -746,27 +802,128 @@ export async function consumeDailyGameForUser(
       };
     }
 
-    // Deduplicated per-gameHash daily preview cap (including `ply === 0`):
-    // Re-evaluating the same `gameHash` (e.g. changing Elo slider on plies 0..3) adds 0 hits,
-    // while cycling > MAX_DAILY_PREVIEW_HITS distinct games at `ply: 0` is blocked with PREVIEW_LIMIT_REACHED.
-    const prevRow = await d1
-      .prepare(
-        `INSERT INTO ext_daily_previews (user_id, date_vn, preview_hits, last_game_hash, updated_at_ms)
-         VALUES (?, ?, 1, ?, ?)
-         ON CONFLICT(user_id, date_vn) DO UPDATE SET
-           preview_hits = CASE
-             WHEN ext_daily_previews.last_game_hash = excluded.last_game_hash THEN ext_daily_previews.preview_hits
-             ELSE ext_daily_previews.preview_hits + 1
-           END,
-           last_game_hash = excluded.last_game_hash,
-           updated_at_ms = excluded.updated_at_ms
-         RETURNING preview_hits`,
-      )
-      .bind(user.id, dateVn, gameHash, nowMs)
-      .first();
+    // Anti-replay per-gameHash + per-IP daily preview cap (including `ply === 0`):
+    // Up to MAX_SAME_HASH_PREVIEW_REPEATS (8) evaluations within SAME_HASH_PREVIEW_TTL_MS (3m) on the same
+    // `gameHash` (e.g. changing Elo slider on plies 0..3) share 1 preview hit; exceeding 8 repeats, 3m TTL,
+    // or rotating distinct hashes increments `preview_hits`, capped at MAX_DAILY_PREVIEW_HITS (60) per user AND per IP.
+    const previewStmts = [
+      d1
+        .prepare(
+          `INSERT INTO ext_daily_previews (
+             user_id, date_vn, preview_hits, last_game_hash, same_hash_hits, updated_at_ms
+           )
+           VALUES (?, ?, 1, ?, 1, ?)
+           ON CONFLICT(user_id, date_vn) DO UPDATE SET
+             preview_hits = CASE
+               WHEN ext_daily_previews.last_game_hash = excluded.last_game_hash
+                 AND ext_daily_previews.same_hash_hits < ?
+                 AND excluded.updated_at_ms >= ext_daily_previews.updated_at_ms
+                 AND (excluded.updated_at_ms - ext_daily_previews.updated_at_ms) <= ?
+               THEN ext_daily_previews.preview_hits
+               ELSE ext_daily_previews.preview_hits + 1
+             END,
+             same_hash_hits = CASE
+               WHEN ext_daily_previews.last_game_hash = excluded.last_game_hash
+                 AND ext_daily_previews.same_hash_hits < ?
+                 AND excluded.updated_at_ms >= ext_daily_previews.updated_at_ms
+                 AND (excluded.updated_at_ms - ext_daily_previews.updated_at_ms) <= ?
+               THEN ext_daily_previews.same_hash_hits + 1
+               ELSE 1
+             END,
+             updated_at_ms = CASE
+               WHEN ext_daily_previews.last_game_hash = excluded.last_game_hash
+                 AND ext_daily_previews.same_hash_hits < ?
+                 AND excluded.updated_at_ms >= ext_daily_previews.updated_at_ms
+                 AND (excluded.updated_at_ms - ext_daily_previews.updated_at_ms) <= ?
+               THEN ext_daily_previews.updated_at_ms
+               ELSE excluded.updated_at_ms
+             END,
+             last_game_hash = excluded.last_game_hash`,
+        )
+        .bind(
+          user.id,
+          dateVn,
+          gameHash,
+          nowMs,
+          MAX_SAME_HASH_PREVIEW_REPEATS,
+          SAME_HASH_PREVIEW_TTL_MS,
+          MAX_SAME_HASH_PREVIEW_REPEATS,
+          SAME_HASH_PREVIEW_TTL_MS,
+          MAX_SAME_HASH_PREVIEW_REPEATS,
+          SAME_HASH_PREVIEW_TTL_MS,
+        ),
+      d1
+        .prepare(
+          'SELECT preview_hits FROM ext_daily_previews WHERE user_id = ? AND date_vn = ? LIMIT 1',
+        )
+        .bind(user.id, dateVn),
+    ];
 
-    const previewHits = Number(prevRow?.preview_hits || 1);
-    if (previewHits > MAX_DAILY_PREVIEW_HITS) {
+    if (ipHash) {
+      previewStmts.push(
+        d1
+          .prepare(
+            `INSERT INTO ext_daily_ip_previews (
+               ip_hash, date_vn, preview_hits, last_game_hash, same_hash_hits, updated_at_ms
+             )
+             VALUES (?, ?, 1, ?, 1, ?)
+             ON CONFLICT(ip_hash, date_vn) DO UPDATE SET
+               preview_hits = CASE
+                 WHEN ext_daily_ip_previews.last_game_hash = excluded.last_game_hash
+                   AND ext_daily_ip_previews.same_hash_hits < ?
+                   AND excluded.updated_at_ms >= ext_daily_ip_previews.updated_at_ms
+                   AND (excluded.updated_at_ms - ext_daily_ip_previews.updated_at_ms) <= ?
+                 THEN ext_daily_ip_previews.preview_hits
+                 ELSE ext_daily_ip_previews.preview_hits + 1
+               END,
+               same_hash_hits = CASE
+                 WHEN ext_daily_ip_previews.last_game_hash = excluded.last_game_hash
+                   AND ext_daily_ip_previews.same_hash_hits < ?
+                   AND excluded.updated_at_ms >= ext_daily_ip_previews.updated_at_ms
+                   AND (excluded.updated_at_ms - ext_daily_ip_previews.updated_at_ms) <= ?
+                 THEN ext_daily_ip_previews.same_hash_hits + 1
+                 ELSE 1
+               END,
+               updated_at_ms = CASE
+                 WHEN ext_daily_ip_previews.last_game_hash = excluded.last_game_hash
+                   AND ext_daily_ip_previews.same_hash_hits < ?
+                   AND excluded.updated_at_ms >= ext_daily_ip_previews.updated_at_ms
+                   AND (excluded.updated_at_ms - ext_daily_ip_previews.updated_at_ms) <= ?
+                 THEN ext_daily_ip_previews.updated_at_ms
+                 ELSE excluded.updated_at_ms
+               END,
+               last_game_hash = excluded.last_game_hash`,
+          )
+          .bind(
+            ipHash,
+            dateVn,
+            gameHash,
+            nowMs,
+            MAX_SAME_HASH_PREVIEW_REPEATS,
+            SAME_HASH_PREVIEW_TTL_MS,
+            MAX_SAME_HASH_PREVIEW_REPEATS,
+            SAME_HASH_PREVIEW_TTL_MS,
+            MAX_SAME_HASH_PREVIEW_REPEATS,
+            SAME_HASH_PREVIEW_TTL_MS,
+          ),
+        d1
+          .prepare(
+            'SELECT preview_hits FROM ext_daily_ip_previews WHERE ip_hash = ? AND date_vn = ? LIMIT 1',
+          )
+          .bind(ipHash, dateVn),
+      );
+    }
+
+    const previewBatchRes = await d1.batch(previewStmts);
+    const userPreviewHits = Number(previewBatchRes?.[1]?.results?.[0]?.preview_hits || 1);
+    const ipPreviewHits = ipHash
+      ? Number(previewBatchRes?.[3]?.results?.[0]?.preview_hits || 1)
+      : 0;
+    const previewHits = Math.max(userPreviewHits, ipPreviewHits);
+    if (
+      userPreviewHits > MAX_DAILY_PREVIEW_HITS ||
+      ipPreviewHits > MAX_DAILY_PREVIEW_HITS
+    ) {
       return {
         ok: true,
         allowed: false,
@@ -1010,6 +1167,24 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
       granted: false,
       reason: 'ambiguous_dual_memo',
     });
+  }
+
+  const apkPayCode = extractApkVipPayCodeFromSepay(combinedContent);
+  if (apkPayCode) {
+    const apkOutcome = await handleApkVipSepayTransfer(
+      d1,
+      {
+        sepayId,
+        amountVnd,
+        combinedContent,
+        referenceCode,
+        gateway,
+        payCode: apkPayCode,
+      },
+      env,
+      nowMs,
+    );
+    return extJsonResponse(request, apkOutcome);
   }
 
   const crossLock = await d1
@@ -1275,64 +1450,62 @@ export async function verifyPolarStandardWebhook(
     };
   }
 
-  let keyBytes;
-  if (cleanSecret.startsWith('whsec_') || cleanSecret.startsWith('polar_whs_')) {
-    const rawB64 = cleanSecret.startsWith('whsec_')
-      ? cleanSecret.slice('whsec_'.length)
-      : cleanSecret.slice('polar_whs_'.length);
-    if (!rawB64 || /[^A-Za-z0-9+/=_-]/.test(rawB64)) {
-      return {
-        ok: false,
-        statusCode: 401,
-        error: 'Malformed base64 webhook secret.',
-      };
-    }
-    const stdB64 = rawB64.replace(/-/g, '+').replace(/_/g, '/');
-    const paddedB64 = stdB64 + '='.repeat((4 - (stdB64.length % 4)) % 4);
-    try {
-      const binary = atob(paddedB64);
-      keyBytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i += 1) {
-        keyBytes[i] = binary.charCodeAt(i);
+  // Polar (@polar-sh/sdk) signs Standard Webhooks using raw UTF-8 bytes of the full secret string
+  // INCLUDING the `polar_whs_` prefix (`Buffer.from(secret, 'utf-8').toString('base64')`).
+  // Always verify against raw UTF-8 bytes of `cleanSecret`; ONLY when `cleanSecret.startsWith('whsec_')`
+  // (pure Svix Base64 secret format), also accept decoded Base64 bytes if valid and >= 16 bytes.
+  const candidateKeyBytesList = [new TextEncoder().encode(cleanSecret)];
+  if (cleanSecret.startsWith('whsec_')) {
+    const rawB64 = cleanSecret.slice('whsec_'.length);
+    if (rawB64 && !/[^A-Za-z0-9+/=_-]/.test(rawB64)) {
+      const stdB64 = rawB64.replace(/-/g, '+').replace(/_/g, '/');
+      if (stdB64.length % 4 !== 1) {
+        const paddedB64 = stdB64 + '='.repeat((4 - (stdB64.length % 4)) % 4);
+        try {
+          const binary = atob(paddedB64);
+          if (binary.length >= 16) {
+            const svixBytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i += 1) {
+              svixBytes[i] = binary.charCodeAt(i);
+            }
+            candidateKeyBytesList.push(svixBytes);
+          }
+        } catch {
+          // Ignore invalid base64; raw UTF-8 key check remains active
+        }
       }
-    } catch {
-      return {
-        ok: false,
-        statusCode: 401,
-        error: 'Malformed base64 webhook secret.',
-      };
     }
-  } else {
-    keyBytes = new TextEncoder().encode(cleanSecret);
   }
 
-  if (!keyBytes || keyBytes.length === 0) {
+  const signedMessageBytes = new TextEncoder().encode(
+    `${webhookId}.${webhookTimestamp}.${String(rawBodyText ?? '')}`,
+  );
+  const expectedSignaturesB64 = [];
+  for (const keyBytes of candidateKeyBytesList) {
+    if (!keyBytes || keyBytes.length === 0) continue;
+    const hmacKey = await crypto.subtle.importKey(
+      'raw',
+      keyBytes,
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+    const sigBuf = await crypto.subtle.sign('HMAC', hmacKey, signedMessageBytes);
+    const sigBytes = new Uint8Array(sigBuf);
+    let binStr = '';
+    for (let i = 0; i < sigBytes.length; i += 1) {
+      binStr += String.fromCharCode(sigBytes[i]);
+    }
+    expectedSignaturesB64.push(btoa(binStr));
+  }
+
+  if (expectedSignaturesB64.length === 0) {
     return {
       ok: false,
       statusCode: 503,
       error: 'Empty webhook signing key.',
     };
   }
-
-  const hmacKey = await crypto.subtle.importKey(
-    'raw',
-    keyBytes,
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const signedMessage = `${webhookId}.${webhookTimestamp}.${String(rawBodyText ?? '')}`;
-  const sigBuf = await crypto.subtle.sign(
-    'HMAC',
-    hmacKey,
-    new TextEncoder().encode(signedMessage),
-  );
-  const sigBytes = new Uint8Array(sigBuf);
-  let binStr = '';
-  for (let i = 0; i < sigBytes.length; i += 1) {
-    binStr += String.fromCharCode(sigBytes[i]);
-  }
-  const expectedB64 = btoa(binStr);
 
   const entries = webhookSignature.split(/\s+/).filter(Boolean).slice(0, 16);
   let matched = false;
@@ -1342,8 +1515,10 @@ export async function verifyPolarStandardWebhook(
     const version = entry.slice(0, commaIdx).trim();
     const candidateB64 = entry.slice(commaIdx + 1).trim();
     if (version !== 'v1' || !candidateB64) continue;
-    if (await constantTimeSecretEquals(candidateB64, expectedB64)) {
-      matched = true;
+    for (const expectedB64 of expectedSignaturesB64) {
+      if (await constantTimeSecretEquals(candidateB64, expectedB64)) {
+        matched = true;
+      }
     }
   }
 
@@ -1598,7 +1773,12 @@ const POLAR_ACKNOWLEDGED_SUBSCRIPTION_EVENTS = new Set([
   'subscription.updated',
   'subscription.canceled',
   'subscription.uncanceled',
+]);
+
+const POLAR_REVOKE_EVENTS = new Set([
+  'order.refunded',
   'subscription.revoked',
+  'benefit_grant.revoked',
 ]);
 
 export async function handlePolarWebhookRequest(request, d1, env, nowMs = Date.now()) {
@@ -1635,8 +1815,115 @@ export async function handlePolarWebhookRequest(request, d1, env, nowMs = Date.n
   if (POLAR_ACKNOWLEDGED_SUBSCRIPTION_EVENTS.has(type)) {
     return extJsonResponse(request, { ok: true, acknowledged: true, type });
   }
+
+  if (POLAR_REVOKE_EVENTS.has(type)) {
+    await ensureExtensionTables(d1);
+    const data = event.data && typeof event.data === 'object' ? event.data : {};
+    const candidateOrderId = String(
+      (type === 'order.refunded'
+        ? data.id || data.order_id
+        : data.order_id || data.order?.id || data.properties?.order_id) || '',
+    )
+      .trim()
+      .slice(0, 128);
+    const candidateSubId = String(
+      (type === 'subscription.revoked'
+        ? data.id || data.subscription_id
+        : data.subscription_id || data.subscription?.id || data.properties?.subscription_id) || '',
+    )
+      .trim()
+      .slice(0, 128);
+
+    let txRow = null;
+    if (candidateOrderId) {
+      const byOrderRow = await d1
+        .prepare('SELECT * FROM polar_transactions WHERE polar_order_id = ? LIMIT 1')
+        .bind(candidateOrderId)
+        .first();
+      if (byOrderRow) {
+        if (byOrderRow.status !== 'credited') {
+          return extJsonResponse(request, {
+            ok: true,
+            revoked: false,
+            alreadyProcessed: true,
+            type,
+          });
+        }
+        txRow = byOrderRow;
+      } else if (type === 'order.refunded') {
+        return extJsonResponse(request, {
+          ok: true,
+          revoked: false,
+          alreadyProcessed: true,
+          type,
+        });
+      }
+    }
+    if (!txRow && type !== 'order.refunded' && candidateSubId) {
+      txRow = await d1
+        .prepare(
+          "SELECT * FROM polar_transactions WHERE polar_subscription_id = ? AND status = 'credited' ORDER BY created_at_ms DESC LIMIT 1",
+        )
+        .bind(candidateSubId)
+        .first();
+    }
+
+    if (!txRow || !txRow.polar_order_id) {
+      return extJsonResponse(request, {
+        ok: true,
+        revoked: false,
+        alreadyProcessed: true,
+        type,
+      });
+    }
+
+    const daysRevoked = Math.max(1, Math.floor(Number(txRow.days_granted || VIP_DAYS_PER_MONTH) || VIP_DAYS_PER_MONTH));
+    const deductMs = daysRevoked * DAY_MS;
+    const nowIso = new Date(nowMs).toISOString();
+
+    const batchRes = await d1.batch([
+      d1
+        .prepare(
+          "UPDATE polar_transactions SET status = 'refunded' WHERE polar_order_id = ? AND status = 'credited'",
+        )
+        .bind(String(txRow.polar_order_id)),
+      d1
+        .prepare(
+          'UPDATE vip_subscriptions SET vip_until_ms = MAX(0, vip_subscriptions.vip_until_ms - ?), updated_at = ? WHERE user_id = ? AND changes() > 0',
+        )
+        .bind(deductMs, nowIso, String(txRow.user_id || '')),
+    ]);
+
+    const txChanges = Number(batchRes?.[0]?.meta?.changes ?? 0);
+    if (txChanges === 0) {
+      return extJsonResponse(request, {
+        ok: true,
+        revoked: false,
+        alreadyProcessed: true,
+        type,
+      });
+    }
+
+    return extJsonResponse(request, {
+      ok: true,
+      revoked: true,
+      type,
+      orderId: String(txRow.polar_order_id),
+      daysRevoked,
+    });
+  }
+
   if (type !== 'order.paid') {
     return extJsonResponse(request, { ok: true, ignored: true, type });
+  }
+
+  const expectedProductId = String(env?.POLAR_PRODUCT_ID || '').trim();
+  if (!expectedProductId) {
+    return extJsonResponse(
+      request,
+      { ok: false, error: 'Polar product ID has not been configured on server.' },
+      503,
+    );
   }
 
   await ensureExtensionTables(d1);
@@ -1650,11 +1937,23 @@ export async function handlePolarWebhookRequest(request, d1, env, nowMs = Date.n
     return extJsonResponse(request, { ok: true, granted: false, reason: 'order_not_paid' });
   }
 
-  const amountCents = Math.floor(
+  const orderProductId = String(
+    data.product_id || data.product?.id || data.items?.[0]?.product_id || '',
+  ).trim();
+  if (orderProductId !== expectedProductId) {
+    return extJsonResponse(request, {
+      ok: true,
+      granted: false,
+      reason: 'product_mismatch',
+    });
+  }
+
+  const grossCents = Math.floor(
     Number(data.total_amount ?? data.subtotal_amount ?? data.amount ?? 0) || 0,
   );
-  const allowZeroOrder = String(env?.POLAR_ALLOW_ZERO_ORDER || '').trim().toLowerCase() === 'true';
-  const minRequiredCents = allowZeroOrder ? 0 : 100;
+  const refundedCents = Math.max(0, Math.floor(Number(data.refunded_amount ?? 0) || 0));
+  const amountCents = data.refunded === true ? 0 : Math.max(0, grossCents - refundedCents);
+  const minRequiredCents = resolvePolarVipMinCents(env);
   if (amountCents < minRequiredCents) {
     return extJsonResponse(request, {
       ok: true,
@@ -1664,15 +1963,13 @@ export async function handlePolarWebhookRequest(request, d1, env, nowMs = Date.n
     });
   }
 
-  const expectedProductId = String(env?.POLAR_PRODUCT_ID || '').trim();
-  const orderProductId = String(
-    data.product_id || data.product?.id || data.items?.[0]?.product_id || '',
-  ).trim();
-  if (expectedProductId && orderProductId !== expectedProductId) {
+  const rawCurrency = String(data.currency || '').trim().toLowerCase();
+  if (rawCurrency !== 'usd') {
     return extJsonResponse(request, {
       ok: true,
       granted: false,
-      reason: 'product_mismatch',
+      reason: 'currency_mismatch',
+      currency: rawCurrency || null,
     });
   }
 
@@ -1682,7 +1979,7 @@ export async function handlePolarWebhookRequest(request, d1, env, nowMs = Date.n
       ? String(data.subscription.id).trim().slice(0, 128)
       : null;
   const checkoutId = data.checkout_id ? String(data.checkout_id).trim().slice(0, 128) : null;
-  const currency = String(data.currency || 'usd').trim().toLowerCase().slice(0, 12) || 'usd';
+  const currency = 'usd';
 
   const targetUser = await resolvePolarOrderTargetUser(d1, data);
   if (!targetUser) {
@@ -1743,6 +2040,10 @@ function resolveGoogleAuthMode(env) {
 }
 
 export async function handleExtensionApiRequest(request, env, url, clientIp) {
+  if (url.pathname === '/api/ext/apk-vip' || url.pathname.startsWith('/api/ext/apk-vip/')) {
+    return handleApkVipApiRequest(request, env, url, clientIp);
+  }
+
   if (request.method === 'OPTIONS') {
     return new Response(null, {
       status: 204,
@@ -2040,11 +2341,13 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
         throw new Error('Email Google của bạn chưa được xác minh.');
       }
 
+      const googleIpHash = await resolveQuotaIpHash(clientIp);
       const { token, user } = await db.loginOrCreateVerifiedGoogleUser({
         sub: profile.sub,
         email: profile.email,
         displayName: profile.name,
         pictureUrl: profile.picture,
+        ipHash: googleIpHash,
       });
 
       if (stateHandoff) {
@@ -2098,11 +2401,13 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
         return extJsonResponse(request, { ok: false, error: 'Xác thực Google không khớp ứng dụng.' }, 401);
       }
 
+      const googleIpHash = await resolveQuotaIpHash(clientIp);
       const { token, user } = await db.loginOrCreateVerifiedGoogleUser({
         sub: claims.sub,
         email: claims.email,
         displayName: claims.name,
         pictureUrl: claims.picture,
+        ipHash: googleIpHash,
       });
       if (body.handoffId) {
         await storeAuthHandoff(d1, body.handoffId, token, user.id, clientIp);
@@ -2327,7 +2632,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       if (
         (checkoutRes.status !== 200 && checkoutRes.status !== 201) ||
         !checkoutId ||
-        !/^https:\/\/[^\s]+$/i.test(checkoutUrl)
+        !isAllowedPolarCheckoutUrl(checkoutUrl)
       ) {
         return extJsonResponse(
           request,
@@ -2357,7 +2662,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
 
       const accessToken = String(env?.POLAR_ACCESS_TOKEN || '').trim();
       const expectedProductId = String(env?.POLAR_PRODUCT_ID || '').trim();
-      if (!accessToken) {
+      if (!accessToken || !expectedProductId) {
         return extJsonResponse(
           request,
           { ok: false, error: 'Polar order verification is not configured on server.' },
@@ -2397,9 +2702,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
         : Array.isArray(ordersJson?.result?.items)
           ? ordersJson.result.items
           : [];
-      const allowZeroOrder =
-        String(env?.POLAR_ALLOW_ZERO_ORDER || '').trim().toLowerCase() === 'true';
-      const minRequiredCents = allowZeroOrder ? 0 : 100;
+      const minRequiredCents = resolvePolarVipMinCents(env);
 
       for (const ord of items) {
         if (!ord || typeof ord !== 'object') continue;
@@ -2410,15 +2713,20 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
           (!ord.status || String(ord.status).trim().toLowerCase() === 'paid');
         if (!isPaid) continue;
 
-        const amountCents = Math.floor(
-          Number(ord.total_amount ?? ord.subtotal_amount ?? ord.amount ?? 0) || 0,
-        );
-        if (amountCents < minRequiredCents) continue;
-
         const ordProductId = String(
           ord.product_id || ord.product?.id || ord.items?.[0]?.product_id || '',
         ).trim();
-        if (expectedProductId && ordProductId !== expectedProductId) continue;
+        if (ordProductId !== expectedProductId) continue;
+
+        const grossCents = Math.floor(
+          Number(ord.total_amount ?? ord.subtotal_amount ?? ord.amount ?? 0) || 0,
+        );
+        const refundedCents = Math.max(0, Math.floor(Number(ord.refunded_amount ?? 0) || 0));
+        const amountCents = ord.refunded === true ? 0 : Math.max(0, grossCents - refundedCents);
+        if (amountCents < minRequiredCents) continue;
+
+        const ordCurrency = String(ord.currency || '').trim().toLowerCase();
+        if (ordCurrency !== 'usd') continue;
 
         const belongsToCaller =
           String(ord.metadata?.dc_user_id || '').trim() === user.id ||
@@ -2431,7 +2739,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
           checkoutId: ord.checkout_id || rawCheckoutId || null,
           userId: user.id,
           amountCents,
-          currency: String(ord.currency || 'usd').toLowerCase(),
+          currency: 'usd',
           periodEndIso: ord.subscription?.current_period_end || null,
           nowMs: Date.now(),
         });

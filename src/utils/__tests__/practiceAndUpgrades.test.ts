@@ -4,7 +4,15 @@ import {
   computeServerProgressionPatch,
   sanitizeAllowedProfilePatch,
 } from '../../../cloudflare/securityGuard.mjs';
+// @ts-expect-error Server-only authoritative 316-puzzle bank ESM module (imported in Vitest only, never in runtime src/)
+import { PUZZLE_AUTHORITATIVE_BANK } from '../../../cloudflare/puzzleAuthoritativeBank.mjs';
 import { computeMaterialSnapshot } from '@/components/CapturedMaterialStrip';
+import {
+  getActivePieceTheme,
+  isPaidShopPieceTheme,
+  setActivePieceTheme,
+  setVerifiedOwnedShopPieceThemes,
+} from '@/components/ChessPieces';
 import { applyUciMove } from '@/core/chess/boardUtils';
 import { isKnightJumpGeometry } from '@/core/coach/boardAnnotations';
 import { chooseBotMove, evaluateBoardWhiteCp } from '@/core/engine/localEngine';
@@ -17,9 +25,43 @@ import {
   detectEcoOpeningFromPgn,
 } from '@/utils/ecoOpeningDetector';
 
+interface AuthoritativePuzzleRecord {
+  id: string;
+  titleVi: string;
+  difficultyElo: number;
+  motif: TacticalMotifCategory;
+  motifLabelVi: string;
+  fen: string;
+  sideToMove: 'w' | 'b';
+  promptVi: string;
+  hintPieceVi: string;
+  hintVi: string;
+  solutionUci: string[];
+  opponentReplyUci?: string;
+  secondSolutionUci?: string[];
+  explanationVi: string;
+  totalSteps: 1 | 2;
+}
+
 describe('Practice Arena Data Banks, ECO Detector, Personalities & Server Progression', () => {
-  it('validates all 84+ Tactical Puzzles for chess.js legality, motif coverage, and clean Vietnamese', () => {
+  it('validates all 316 Server Authoritative Puzzles for chess.js legality and ensures client TACTICAL_PUZZLES strips all answers', () => {
+    const serverBank = PUZZLE_AUTHORITATIVE_BANK as AuthoritativePuzzleRecord[];
+    expect(serverBank.length).toBe(316);
     expect(TACTICAL_PUZZLES.length).toBeGreaterThanOrEqual(84);
+
+    // Client bundle bank must strip 100% of solutions ([CRITICAL-01])
+    const clientIds = new Set<string>();
+    for (const cp of TACTICAL_PUZZLES) {
+      expect(clientIds.has(cp.id), `Duplicate client puzzle ID: ${cp.id}`).toBe(false);
+      clientIds.add(cp.id);
+      expect('solutionUci' in cp).toBe(false);
+      expect('secondSolutionUci' in cp).toBe(false);
+      expect('opponentReplyUci' in cp).toBe(false);
+      expect('explanationVi' in cp).toBe(false);
+      const chess = new Chess(cp.fen);
+      expect(chess.turn(), `Client turn mismatch on ${cp.id}`).toBe(cp.sideToMove);
+      expect(chess.isGameOver(), `Client puzzle already game over on ${cp.id}`).toBe(false);
+    }
 
     const ids = new Set<string>();
     const countsByMotif: Record<TacticalMotifCategory, number> = {
@@ -34,7 +76,7 @@ describe('Practice Arena Data Banks, ECO Detector, Personalities & Server Progre
     let twoMoveCount = 0;
     const bannedRawJargon = /\b(?:legal|CPR|fork|skewer|deflection)\b/i;
 
-    for (const p of TACTICAL_PUZZLES) {
+    for (const p of serverBank) {
       expect(ids.has(p.id), `Duplicate puzzle ID: ${p.id}`).toBe(false);
       ids.add(p.id);
       expect(TACTICAL_MOTIF_META[p.motif]).toBeDefined();
@@ -84,6 +126,38 @@ describe('Practice Arena Data Banks, ECO Detector, Personalities & Server Progre
       );
     }
     expect(twoMoveCount).toBeGreaterThanOrEqual(28);
+  });
+
+  it('locks paid shop piece themes (sweet & wizard) against unverified localStorage / store bypass ([HIGH-04])', () => {
+    expect(isPaidShopPieceTheme('sweet')).toBe(true);
+    expect(isPaidShopPieceTheme('wizard')).toBe(true);
+    expect(isPaidShopPieceTheme('neo')).toBe(false);
+    expect(isPaidShopPieceTheme('wood')).toBe(false);
+
+    // Fail-closed when verified ownership is empty
+    setVerifiedOwnedShopPieceThemes([]);
+    setActivePieceTheme('sweet');
+    expect(getActivePieceTheme()).toBe('neo');
+    setActivePieceTheme('wizard');
+    expect(getActivePieceTheme()).toBe('neo');
+
+    // Free theme remains selectable without ownership
+    setActivePieceTheme('wood');
+    expect(getActivePieceTheme()).toBe('wood');
+
+    // Granting verified ownership for 'sweet' unlocks 'sweet' while keeping 'wizard' clamped to 'neo'
+    setVerifiedOwnedShopPieceThemes(['sweet']);
+    setActivePieceTheme('sweet');
+    expect(getActivePieceTheme()).toBe('sweet');
+    setActivePieceTheme('wizard');
+    expect(getActivePieceTheme()).toBe('neo');
+
+    // Revoking / fail-closing verified ownership immediately downgrades equipped paid theme back to 'neo'
+    setVerifiedOwnedShopPieceThemes(['sweet']);
+    setActivePieceTheme('sweet');
+    expect(getActivePieceTheme()).toBe('sweet');
+    setVerifiedOwnedShopPieceThemes([]);
+    expect(getActivePieceTheme()).toBe('neo');
   });
 
   it('validates all 8 Opening Repertoire trees, strategic arrows, and Trap refutations', () => {

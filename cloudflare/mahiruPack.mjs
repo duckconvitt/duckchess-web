@@ -225,12 +225,20 @@ function hexToBytes(hexStr) {
   return out;
 }
 
+export const MIN_GIFT_VAULT_SECRET_LENGTH = 32;
+
 async function deriveGiftCodeAesKey(rawSecret) {
   const baseSecret = String(rawSecret || '').trim();
-  const material = baseSecret.length >= 16 ? baseSecret : 'duckchess-default-local-gift-vault-key-v1';
+  if (baseSecret.length < MIN_GIFT_VAULT_SECRET_LENGTH) {
+    const err = new Error(
+      'Hệ thống mã hóa Gift Code tạm ngưng do chưa cấu hình khóa bảo mật VOICE_GRANT_HMAC_SECRET (>= 32 ký tự).',
+    );
+    err.statusCode = 503;
+    throw err;
+  }
   const hashBuf = await crypto.subtle.digest(
     'SHA-256',
-    new TextEncoder().encode(`duckchess-gift-code-aes-gcm-v1:${material}`),
+    new TextEncoder().encode(`duckchess-gift-code-aes-gcm-v1:${baseSecret}`),
   );
   return crypto.subtle.importKey('raw', hashBuf, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 }

@@ -15,6 +15,8 @@ import type {
   PuzzleLeaderboardMetric,
   PuzzleLeaderboardPeriod,
   PuzzleLeaderboardResponse,
+  PuzzleMoveAttemptResponse,
+  PuzzlePracticeCheckResponse,
   PuzzleRunMode,
   PuzzleRunStartResponse,
   PuzzleRunSubmitResponse,
@@ -1015,16 +1017,73 @@ export async function apiStartPuzzleRun(
     body: JSON.stringify({ mode }),
   });
   return {
+    runId: data.runId,
     runToken: data.runToken,
     mode: data.mode,
     issuedAtMs: Number(data.issuedAtMs),
+    score: typeof data.score === 'number' ? data.score : undefined,
+    livesLeft: typeof data.livesLeft === 'number' ? data.livesLeft : undefined,
+    skipAvailable: typeof data.skipAvailable === 'boolean' ? data.skipAvailable : undefined,
+    puzzle: data.puzzle ?? null,
+  };
+}
+
+export async function apiPlayPuzzleMove(params: {
+  runId: string;
+  moveUci?: string;
+  action?: 'skip' | 'finish';
+}): Promise<PuzzleMoveAttemptResponse> {
+  const activeProfile = readCurrentLocalUserProfile();
+  if (!hasActiveSessionAuth() && activeProfile && activeProfile.provider !== 'password') {
+    await apiSyncLocalAccountSession(activeProfile);
+  }
+  const data = await apiFetch<{ ok: true } & PuzzleMoveAttemptResponse>('/api/db/puzzle/move', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+  return {
+    status: data.status,
+    stepIdx: data.stepIdx === 2 ? 2 : 1,
+    score: Number(data.score ?? 0),
+    livesLeft: Number(data.livesLeft ?? 0),
+    skipAvailable: Boolean(data.skipAvailable),
+    opponentReplyUci: data.opponentReplyUci ?? null,
+    correctSolutionUci: Array.isArray(data.correctSolutionUci) ? data.correctSolutionUci : null,
+    explanationVi: data.explanationVi ?? null,
+    nextPuzzle: data.nextPuzzle ?? null,
+    runFinished: Boolean(data.runFinished),
+    recordedResult: data.recordedResult ?? null,
+  };
+}
+
+export async function apiCheckPracticePuzzleMove(params: {
+  puzzleId: string;
+  stepIdx: 1 | 2;
+  moveUci?: string;
+  revealSolution?: boolean;
+}): Promise<PuzzlePracticeCheckResponse> {
+  const data = await apiFetch<{ ok: true } & PuzzlePracticeCheckResponse>(
+    '/api/db/puzzle/practice-check',
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+    },
+  );
+  return {
+    correct: Boolean(data.correct),
+    completedPuzzle: Boolean(data.completedPuzzle),
+    nextStepIdx: data.nextStepIdx === 2 ? 2 : 1,
+    opponentReplyUci: data.opponentReplyUci ?? null,
+    solutionUci: Array.isArray(data.solutionUci) ? data.solutionUci : null,
+    explanationVi: data.explanationVi ?? null,
   };
 }
 
 export async function apiSubmitPuzzleRun(params: {
   mode: PuzzleRunMode;
+  runId?: string;
   runToken: string;
-  solves: PuzzleSolveProofItem[];
+  solves?: PuzzleSolveProofItem[];
 }): Promise<PuzzleRunSubmitResponse> {
   const activeProfile = readCurrentLocalUserProfile();
   if (!hasActiveSessionAuth() && activeProfile && activeProfile.provider !== 'password') {

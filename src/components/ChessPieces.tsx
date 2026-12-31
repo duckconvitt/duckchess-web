@@ -15,11 +15,27 @@ const ALL_PIECE_CODES = [
   'bp', 'bn', 'bb', 'br', 'bq', 'bk',
 ] as const;
 
+export const PAID_SHOP_PIECE_THEMES = new Set<PieceThemeId>(['sweet', 'wizard']);
+
+export function isPaidShopPieceTheme(theme: string): boolean {
+  return PAID_SHOP_PIECE_THEMES.has(theme as PieceThemeId);
+}
+
+let verifiedOwnedShopThemes = new Set<PieceThemeId>();
+let hasConfiguredVerifiedShopThemes = false;
+
+function shouldEnforceShopThemeOwnership(): boolean {
+  return typeof window !== 'undefined' || hasConfiguredVerifiedShopThemes;
+}
+
 let activePieceThemeStore: PieceThemeId = (() => {
   if (typeof window === 'undefined') return 'neo';
   try {
     const saved = localStorage.getItem(STORAGE_KEYS.PIECE_THEME);
     if (saved && Object.prototype.hasOwnProperty.call(PIECE_THEMES, saved)) {
+      if (isPaidShopPieceTheme(saved)) {
+        return 'neo';
+      }
       return saved as PieceThemeId;
     }
   } catch {
@@ -30,14 +46,40 @@ let activePieceThemeStore: PieceThemeId = (() => {
 
 const pieceThemeListeners = new Set<() => void>();
 
+export function setVerifiedOwnedShopPieceThemes(themes: readonly PieceThemeId[]): void {
+  hasConfiguredVerifiedShopThemes = true;
+  const nextSet = new Set<PieceThemeId>();
+  for (const t of themes) {
+    if (isPaidShopPieceTheme(t)) {
+      nextSet.add(t);
+    }
+  }
+  verifiedOwnedShopThemes = nextSet;
+  if (
+    isPaidShopPieceTheme(activePieceThemeStore) &&
+    !verifiedOwnedShopThemes.has(activePieceThemeStore)
+  ) {
+    activePieceThemeStore = 'neo';
+    for (const listener of pieceThemeListeners) {
+      listener();
+    }
+  }
+}
+
 export function getActivePieceTheme(): PieceThemeId {
   return activePieceThemeStore;
 }
 
 export function setActivePieceTheme(next: PieceThemeId): void {
   if (!Object.prototype.hasOwnProperty.call(PIECE_THEMES, next)) return;
-  if (activePieceThemeStore === next) return;
-  activePieceThemeStore = next;
+  const clamped: PieceThemeId =
+    shouldEnforceShopThemeOwnership() &&
+    isPaidShopPieceTheme(next) &&
+    !verifiedOwnedShopThemes.has(next)
+      ? 'neo'
+      : next;
+  if (activePieceThemeStore === clamped) return;
+  activePieceThemeStore = clamped;
   for (const listener of pieceThemeListeners) {
     listener();
   }
@@ -466,7 +508,14 @@ const ChessPieceSvgInner: React.FC<ChessPieceSvgProps> = ({
     getActivePieceTheme,
     () => 'neo' as PieceThemeId,
   );
-  const effectiveTheme: PieceThemeId = themeOverride ?? subscribedTheme;
+  const rawTheme: PieceThemeId = subscribedTheme;
+  const safeActiveTheme: PieceThemeId =
+    shouldEnforceShopThemeOwnership() &&
+    isPaidShopPieceTheme(rawTheme) &&
+    !verifiedOwnedShopThemes.has(rawTheme)
+      ? 'neo'
+      : rawTheme;
+  const effectiveTheme: PieceThemeId = themeOverride ?? safeActiveTheme;
   const [useFallbackSvg, setUseFallbackSvg] = useState(false);
 
   useEffect(() => {

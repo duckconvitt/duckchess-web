@@ -23,19 +23,29 @@ import {
   LUFFY_TIER_ELOS,
   verifyLuffyBossMatchPgn,
 } from '../cloudflare/luffyBossValidator.mjs';
-import { maskRedeemedGiftCode } from '../cloudflare/mahiruPack.mjs';
+import { maskRedeemedGiftCode, MIN_GIFT_VAULT_SECRET_LENGTH } from '../cloudflare/mahiruPack.mjs';
 import {
+  BLITZ_3M_MAX_RUN_TTL_MS,
+  buildAuthoritativeProgressiveWaveDeck,
   formatPeriodDisplayVi,
   formatPuzzleRewardTxNoteVi,
+  getAuthoritativePuzzleById,
   getPuzzleRankRewardSpec,
   getPuzzleVoiceChoiceMeta,
   getVietnamLeaderboardPeriods,
   isValidPuzzleRewardVoiceId,
+  matchAuthoritativePuzzleStepMove,
+  MIN_HUMAN_PUZZLE_SOLVE_STEP_MS,
+  MIN_PUZZLE_HMAC_SECRET_LENGTH,
   MONTHLY_REWARD_START_KEY,
   normalizeLeaderboardQuery,
   PUZZLE_NONCE_RETENTION_MS,
   PUZZLE_VOICE_CHOICE_CATALOG,
   resolvePeriodKeyForType,
+  resolvePuzzleRunHmacSecret,
+  SURVIVAL_3_MAX_RUN_TTL_MS,
+  toPublicServerPuzzlePrompt,
+  VALID_PUZZLE_RUN_MODES,
 } from '../cloudflare/puzzleLeaderboardHelper.mjs';
 import {
   buildCanonicalSepayTxKey,
@@ -157,11 +167,16 @@ function rowToMatchRecord(row) {
 
 function deriveGiftCodeAesKeySync(rawSecret) {
   const baseSecret = String(rawSecret || '').trim();
-  const material =
-    baseSecret.length >= 16 ? baseSecret : 'duckchess-default-local-gift-vault-key-v1';
+  if (baseSecret.length < MIN_GIFT_VAULT_SECRET_LENGTH) {
+    const err = new Error(
+      'Hệ thống mã hóa Gift Code tạm ngưng do chưa cấu hình khóa bảo mật VOICE_GRANT_HMAC_SECRET (>= 32 ký tự).',
+    );
+    err.statusCode = 503;
+    throw err;
+  }
   return crypto
     .createHash('sha256')
-    .update(`duckchess-gift-code-aes-gcm-v1:${material}`, 'utf8')
+    .update(`duckchess-gift-code-aes-gcm-v1:${baseSecret}`, 'utf8')
     .digest();
 }
 
@@ -225,8 +240,10 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     CREATE TABLE IF NOT EXISTS gem_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, delta_gems INTEGER NOT NULL, balance_after INTEGER NOT NULL, note_vi TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sepay_webhook_logs (sepay_tx_id TEXT PRIMARY KEY, gateway TEXT, transaction_date TEXT, account_number TEXT, transfer_type TEXT NOT NULL, transfer_amount INTEGER NOT NULL, reference_code TEXT, content TEXT, matched_user_id TEXT, matched_public_code TEXT, gems_awarded INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sepay_processed_tx (sepay_tx_id TEXT PRIMARY KEY, channel TEXT NOT NULL, created_at_ms INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS rate_limit_buckets (bucket_key TEXT PRIMARY KEY, hits INTEGER NOT NULL, reset_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS voice_chest_history (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, voice_id TEXT NOT NULL, outcome_type TEXT NOT NULL, gift_code TEXT, code_hash TEXT UNIQUE, spent_gems INTEGER NOT NULL DEFAULT 10, created_at TEXT NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE);
-    CREATE TABLE IF NOT EXISTS puzzle_leaderboard_stats (user_id TEXT NOT NULL, period_type TEXT NOT NULL, period_key TEXT NOT NULL, solved_count INTEGER NOT NULL DEFAULT 0, best_blitz INTEGER NOT NULL DEFAULT 0, best_survival INTEGER NOT NULL DEFAULT 0, runs_count INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, period_type, period_key));
+    CREATE TABLE IF NOT EXISTS puzzle_leaderboard_stats (user_id TEXT NOT NULL, period_type TEXT NOT NULL, period_key TEXT NOT NULL, solved_count INTEGER NOT NULL DEFAULT 0, best_blitz INTEGER NOT NULL DEFAULT 0, best_survival INTEGER NOT NULL DEFAULT 0, runs_count INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, best_blitz_at TEXT, best_survival_at TEXT, PRIMARY KEY (user_id, period_type, period_key));
+    CREATE TABLE IF NOT EXISTS puzzle_active_runs (run_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, mode TEXT NOT NULL, nonce TEXT NOT NULL UNIQUE, started_at_ms INTEGER NOT NULL, last_action_at_ms INTEGER NOT NULL, deck_json TEXT NOT NULL, cursor_idx INTEGER NOT NULL DEFAULT 0, step_idx INTEGER NOT NULL DEFAULT 1, score INTEGER NOT NULL DEFAULT 0, lives_left INTEGER NOT NULL DEFAULT 3, skip_used INTEGER NOT NULL DEFAULT 0, wrong_count INTEGER NOT NULL DEFAULT 0, wave_num INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'active');
     CREATE TABLE IF NOT EXISTS puzzle_run_nonces (nonce TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS puzzle_daily_themed_solves (user_id TEXT NOT NULL, day_key TEXT NOT NULL, puzzle_id TEXT NOT NULL, PRIMARY KEY (user_id, day_key, puzzle_id));
     CREATE TABLE IF NOT EXISTS puzzle_period_settlements (period_type TEXT NOT NULL, period_key TEXT NOT NULL, metric TEXT NOT NULL DEFAULT 'blitz_3m', settled_at TEXT NOT NULL, winners_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (period_type, period_key, metric));
@@ -247,12 +264,34 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     CREATE INDEX IF NOT EXISTS idx_puzzle_run_nonces_created ON puzzle_run_nonces(created_at_ms);
     CREATE INDEX IF NOT EXISTS idx_puzzle_daily_themed_day ON puzzle_daily_themed_solves(day_key);
     CREATE INDEX IF NOT EXISTS idx_puzzle_reward_grants_user ON puzzle_reward_grants(user_id, status, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_puzzle_active_runs_user ON puzzle_active_runs(user_id, status, started_at_ms DESC);
+    CREATE INDEX IF NOT EXISTS idx_puzzle_active_runs_started ON puzzle_active_runs(started_at_ms);
   `);
   try {
     db.exec('ALTER TABLE boss_raid_progress ADD COLUMN active_moves_json TEXT');
   } catch {
     // Column already exists
   }
+  try {
+    db.exec('ALTER TABLE puzzle_leaderboard_stats ADD COLUMN best_blitz_at TEXT');
+  } catch {
+    // Column already exists
+  }
+  try {
+    db.exec('ALTER TABLE puzzle_leaderboard_stats ADD COLUMN best_survival_at TEXT');
+  } catch {
+    // Column already exists
+  }
+  db.exec(`
+    UPDATE puzzle_leaderboard_stats SET best_blitz_at = updated_at WHERE best_blitz_at IS NULL AND best_blitz > 0;
+    UPDATE puzzle_leaderboard_stats SET best_survival_at = updated_at WHERE best_survival_at IS NULL AND best_survival > 0;
+    CREATE INDEX IF NOT EXISTS idx_puzzle_lb_blitz_rank_v2 ON puzzle_leaderboard_stats(period_type, period_key, best_blitz DESC, best_survival DESC, solved_count DESC, best_blitz_at ASC);
+    CREATE INDEX IF NOT EXISTS idx_puzzle_lb_survival_rank_v2 ON puzzle_leaderboard_stats(period_type, period_key, best_survival DESC, best_blitz DESC, solved_count DESC, best_survival_at ASC);
+  `);
+
+  let settledCheckedForMonthKey = '';
+  const publicLeaderboardCache = new Map();
+  const PUBLIC_LB_CACHE_TTL_MS = 10_000;
 
   let txDepth = 0;
   function runAtomicTx(fn) {
@@ -306,6 +345,68 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       if (!db.prepare('SELECT 1 FROM users WHERE username = ?').get(candidate)) return candidate;
     }
     return `kythu_${crypto.randomBytes(3).toString('hex')}`;
+  }
+
+  function enforcePersistentRateLimit(bucketKey, maxHits, windowMs, nowMs = Date.now()) {
+    const key = String(bucketKey || '').trim();
+    if (!key) return;
+    const now = Math.floor(Number(nowMs) || Date.now());
+    const nextResetAt = now + windowMs;
+    const row = db
+      .prepare(
+        `INSERT INTO rate_limit_buckets (bucket_key, hits, reset_at)
+         VALUES (?, 1, ?)
+         ON CONFLICT(bucket_key) DO UPDATE SET
+           hits = CASE WHEN rate_limit_buckets.reset_at <= ? THEN 1 ELSE rate_limit_buckets.hits + 1 END,
+           reset_at = CASE WHEN rate_limit_buckets.reset_at <= ? THEN ? ELSE rate_limit_buckets.reset_at END
+         RETURNING hits, reset_at`,
+      )
+      .get(key, nextResetAt, now, now, nextResetAt);
+    const hits = Number(row?.hits || 1);
+    const resetAt = Number(row?.reset_at || nextResetAt);
+    if (hits > maxHits) {
+      const retryAfterSec = Math.max(1, Math.ceil((resetAt - now) / 1000));
+      const err = new Error(
+        `Bạn đã vượt quá giới hạn thao tác an toàn. Vui lòng thử lại sau ${retryAfterSec} giây.`,
+      );
+      err.statusCode = 429;
+      err.retryAfterSec = retryAfterSec;
+      throw err;
+    }
+  }
+
+  function enforceDailyPasswordAccountQuota(ipHash, createFn, nowMs = Date.now()) {
+    const cleanIpHash = String(ipHash || '').trim();
+    if (!cleanIpHash) {
+      return createFn();
+    }
+    enforcePersistentRateLimit(`auth_reg_attempt:${cleanIpHash}`, 10, 10 * 60_000, nowMs);
+    const dayBucketKey = `auth_create_day:${cleanIpHash}`;
+    try {
+      enforcePersistentRateLimit(dayBucketKey, 1, 24 * 60 * 60_000, nowMs);
+    } catch (rlErr) {
+      const err = new Error(
+        'Thiết bị/mạng này đã tạo tài khoản mới trong 24 giờ qua. Vui lòng đăng nhập tài khoản đã tạo hoặc bấm "Tiếp tục bằng Google".',
+      );
+      err.statusCode = 429;
+      if (rlErr?.retryAfterSec) err.retryAfterSec = rlErr.retryAfterSec;
+      throw err;
+    }
+
+    try {
+      return createFn();
+    } catch (createErr) {
+      try {
+        db.prepare(
+          `UPDATE rate_limit_buckets
+           SET hits = CASE WHEN hits > 0 THEN hits - 1 ELSE 0 END
+           WHERE bucket_key = ?`,
+        ).run(dayBucketKey);
+      } catch {
+        // Ignore rollback cleanup failure; surface original validation error
+      }
+      throw createErr;
+    }
   }
 
   function createSession(userId) {
@@ -421,6 +522,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     );
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.id);
     const freshToken = createSession(row.id);
+    publicLeaderboardCache.clear();
     return {
       token: freshToken,
       user: rowToUserProfile(db.prepare('SELECT * FROM users WHERE id = ?').get(row.id)),
@@ -478,6 +580,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     ).run(nextUsername, cleanDisplayName, nextHash, JSON.stringify(upgradedProfile), nowIso, row.id);
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.id);
     const freshToken = createSession(row.id);
+    publicLeaderboardCache.clear();
     return {
       token: freshToken,
       user: rowToUserProfile(db.prepare('SELECT * FROM users WHERE id = ?').get(row.id)),
@@ -689,6 +792,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
         xp = ?, streak = ?, is_pro = ?, license_key = ?, onboarding_completed = ?, learner_track = ?,
         profile_json = ?, updated_at = ? WHERE id = ?
     `).run(nextUsername, nextDisplayName, nextBio, nextColor, nextElo, nextTier, nextXp, nextStreak, nextIsPro ? 1 : 0, nextLicenseKey, nextOnboarding ? 1 : 0, nextTrack, JSON.stringify(merged), new Date().toISOString(), row.id);
+    publicLeaderboardCache.clear();
     return rowToUserProfile(db.prepare('SELECT * FROM users WHERE id = ?').get(row.id));
   }
 
@@ -1194,10 +1298,12 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     if (row.active_started_at) {
       const startedMs = Date.parse(String(row.active_started_at));
       if (Number.isFinite(startedMs) && nowMs - startedMs > LUFFY_BOSS_ATTEMPT_TTL_MS) {
+        const nowIso = new Date(nowMs).toISOString();
+        const expiredCooldownIso = new Date(nowMs + LUFFY_BOSS_COOLDOWN_MS).toISOString();
         db.prepare(
-          'UPDATE boss_raid_progress SET active_attempt_id = NULL, updated_at = ? WHERE user_id = ? AND boss_id = ? AND active_attempt_id = ?',
-        ).run(new Date(nowMs).toISOString(), uid, 'luffy', attemptId);
-        const err = new Error('Lượt khiêu chiến đã quá hạn 25 phút.');
+          "UPDATE boss_raid_progress SET active_attempt_id = NULL, active_moves_json = '[]', cooldown_until = ?, updated_at = ? WHERE user_id = ? AND boss_id = ? AND active_attempt_id = ?",
+        ).run(expiredCooldownIso, nowIso, uid, 'luffy', attemptId);
+        const err = new Error('Lượt khiêu chiến đã quá hạn 30 phút.');
         err.statusCode = 410;
         throw err;
       }
@@ -1266,10 +1372,12 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     if (row.active_started_at) {
       const startedMs = Date.parse(String(row.active_started_at));
       if (Number.isFinite(startedMs) && nowMs - startedMs > LUFFY_BOSS_ATTEMPT_TTL_MS) {
+        const nowIso = new Date(nowMs).toISOString();
+        const expiredCooldownIso = new Date(nowMs + LUFFY_BOSS_COOLDOWN_MS).toISOString();
         db.prepare(
-          'UPDATE boss_raid_progress SET active_attempt_id = NULL, updated_at = ? WHERE user_id = ? AND boss_id = ? AND active_attempt_id = ?',
-        ).run(new Date(nowMs).toISOString(), uid, 'luffy', attemptId);
-        const err = new Error('Lượt khiêu chiến đã quá hạn 25 phút.');
+          "UPDATE boss_raid_progress SET active_attempt_id = NULL, active_moves_json = '[]', cooldown_until = ?, updated_at = ? WHERE user_id = ? AND boss_id = ? AND active_attempt_id = ?",
+        ).run(expiredCooldownIso, nowIso, uid, 'luffy', attemptId);
+        const err = new Error('Lượt khiêu chiến đã quá hạn 30 phút.');
         err.statusCode = 410;
         throw err;
       }
@@ -1502,19 +1610,60 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       err.statusCode = 404;
       throw err;
     }
-    assertIdentifiedUserForGemEconomy(userRow);
-
-    ensureUserGemWalletRow(uid, new Date(nowMs).toISOString());
-    settleCompletedPuzzlePeriods(nowMs);
-    const profile = rowToUserProfile(userRow);
-    const curriculumInfo = evaluateCurriculumCompletion(profile);
-    const luffyWon = hasLuffyBossVictoryInDb(uid);
 
     const isAccountSecured = Boolean(
       userRow.password_hash || userRow.provider === 'password' || userRow.provider === 'google',
     );
+    const profile = rowToUserProfile(userRow);
+    const curriculumInfo = evaluateCurriculumCompletion(profile);
+    const todayVn = getVietnamDateYmd(nowMs);
 
-    if (isAccountSecured && curriculumInfo.isFullCompleted) {
+    if (!isAccountSecured) {
+      return {
+        balance: 0,
+        totalEarned: 0,
+        lifetimeEarned: 0,
+        lifetimeSpent: 0,
+        totalDonatedVnd: 0,
+        checkedInToday: false,
+        todayDateVn: todayVn,
+        checkinStreak: 0,
+        totalCheckins: 0,
+        accountSecured: false,
+        publicCode: String(userRow.public_code || ''),
+        milestones: {
+          campaignFull: {
+            completedTiles: curriculumInfo.completedTiles,
+            totalTiles: curriculumInfo.totalTiles,
+            eligible: false,
+            claimed: false,
+            rewardGems: CAMPAIGN_FULL_REWARD_GEMS,
+          },
+          luffyWin: {
+            eligible: false,
+            claimed: false,
+            rewardGems: LUFFY_WIN_REWARD_GEMS,
+          },
+          newYear2027Lixi: {
+            eventDateVn: NEW_YEAR_2027_LIXI_DATE_VN,
+            activeToday: todayVn === NEW_YEAR_2027_LIXI_DATE_VN,
+            eligible: false,
+            claimed: false,
+            claimedGems: null,
+          },
+        },
+        recentTransactions: [],
+        chestHistory: [],
+        ownedPieceThemes: [],
+        donate: buildSepayDonateClientConfig(envLike, userRow.public_code),
+      };
+    }
+
+    ensureUserGemWalletRow(uid, new Date(nowMs).toISOString());
+    ensurePreviousMonthsSettledOnce(nowMs);
+    const luffyWon = hasLuffyBossVictoryInDb(uid);
+
+    if (curriculumInfo.isFullCompleted) {
       awardGemsIdempotent({
         userId: uid,
         idempotencyKey: `milestone:campaign_full:${uid}`,
@@ -1524,7 +1673,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
         nowMs,
       });
     }
-    if (isAccountSecured && luffyWon) {
+    if (luffyWon) {
       awardGemsIdempotent({
         userId: uid,
         idempotencyKey: `milestone:luffy_win:${uid}`,
@@ -1580,19 +1729,29 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       .map((r) => String(r?.theme_id || '').trim().toLowerCase())
       .filter((id) => Boolean(getShopPieceThemeSpec(id)));
 
-    const vaultSecret = envLike?.VOICE_GRANT_HMAC_SECRET || '';
+    const vaultSecret = String(envLike?.VOICE_GRANT_HMAC_SECRET || '').trim();
+    const hasValidVaultSecret = vaultSecret.length >= MIN_GIFT_VAULT_SECRET_LENGTH;
     const resolvedChestHistory = chestRows.map((row) => {
       if (row?.outcome_type !== 'duplicate_code' || !row?.gift_code) {
         return mapVoiceChestHistoryRow(row, null);
       }
-      const decrypted = decryptGiftCodeSync(row.gift_code, vaultSecret);
+      const rawStored = String(row.gift_code || '').trim();
+      if (rawStored && !rawStored.startsWith('enc:v1:') && hasValidVaultSecret) {
+        const newlyEnc = encryptGiftCodeSync(rawStored, vaultSecret);
+        if (newlyEnc && newlyEnc.startsWith('enc:v1:')) {
+          db.prepare('UPDATE voice_chest_history SET gift_code = ? WHERE id = ?').run(
+            newlyEnc,
+            row.id,
+          );
+        }
+      }
+      const decrypted = decryptGiftCodeSync(rawStored, vaultSecret);
       const visibleCode = row?.redeemed_user_id
         ? maskRedeemedGiftCode(decrypted || '')
         : decrypted;
       return mapVoiceChestHistoryRow(row, visibleCode);
     });
 
-    const todayVn = getVietnamDateYmd(nowMs);
     const lastCheckin = walletRow?.last_checkin_date_vn ? String(walletRow.last_checkin_date_vn) : null;
     const checkedInToday = lastCheckin === todayVn;
     const dayDiff = lastCheckin ? diffYmdDays(lastCheckin, todayVn) : 999;
@@ -1808,8 +1967,25 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     milestoneKey,
     envLike = process.env,
     nowMs = Date.now(),
-    randomFloatFn = undefined,
+    randomFloatOrOptions = undefined,
+    maybeOptions = undefined,
   ) {
+    const randomFloatFn =
+      typeof randomFloatOrOptions === 'function'
+        ? randomFloatOrOptions
+        : typeof randomFloatOrOptions?.randomFloatFn === 'function'
+          ? randomFloatOrOptions.randomFloatFn
+          : typeof maybeOptions?.randomFloatFn === 'function'
+            ? maybeOptions.randomFloatFn
+            : undefined;
+    const options =
+      randomFloatOrOptions && typeof randomFloatOrOptions === 'object'
+        ? randomFloatOrOptions
+        : maybeOptions && typeof maybeOptions === 'object'
+          ? maybeOptions
+          : {};
+    const ipHash = String(options?.ipHash || '').trim();
+
     const uid = String(userId || '').trim();
     const userRow = db.prepare('SELECT * FROM users WHERE id = ? LIMIT 1').get(uid);
     if (!userRow) {
@@ -1878,15 +2054,73 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
         err.statusCode = 400;
         throw err;
       }
-      const rolledGems = rollNewYear2027LixiGems(randomFloatFn);
-      const out = awardGemsIdempotent({
-        userId: uid,
-        idempotencyKey: `milestone:newyear_lixi_2027:${uid}`,
-        kind: 'new_year_lixi',
-        deltaGems: rolledGems,
-        noteVi: `Lì Xì Khai Xuân 01/01/2027 (+${rolledGems} Gems)`,
-        nowMs,
-      });
+
+      const idemKey = `milestone:newyear_lixi_2027:${uid}`;
+      const existingMilestoneTx = db
+        .prepare(
+          'SELECT delta_gems FROM gem_transactions WHERE user_id = ? AND idempotency_key = ? LIMIT 1',
+        )
+        .get(uid, idemKey);
+      if (existingMilestoneTx) {
+        return {
+          newlyClaimed: false,
+          addedGems: 0,
+          messageVi: 'Bạn đã mở và nhận Lì Xì Khai Xuân 01/01/2027 trước đó rồi!',
+          status: getGemWalletStatus(uid, envLike, nowMs),
+        };
+      }
+
+      const lixiIpBucketKey = ipHash ? `lixi_2027_ip:${ipHash}` : '';
+      if (lixiIpBucketKey) {
+        try {
+          enforcePersistentRateLimit(lixiIpBucketKey, 2, 48 * 3600_000, nowMs);
+        } catch (rlErr) {
+          if (rlErr?.statusCode === 429) {
+            const err = new Error(
+              'Địa chỉ mạng này đã đạt giới hạn tối đa 2 tài khoản nhận Lì Xì Đầu Năm 2027.',
+            );
+            err.statusCode = 429;
+            if (rlErr?.retryAfterSec) err.retryAfterSec = rlErr.retryAfterSec;
+            throw err;
+          }
+          throw rlErr;
+        }
+      }
+
+      let out;
+      try {
+        const rolledGems = rollNewYear2027LixiGems(randomFloatFn);
+        out = awardGemsIdempotent({
+          userId: uid,
+          idempotencyKey: idemKey,
+          kind: 'new_year_lixi',
+          deltaGems: rolledGems,
+          noteVi: `Lì Xì Khai Xuân 01/01/2027 (+${rolledGems} Gems)`,
+          nowMs,
+        });
+      } catch (awardErr) {
+        if (lixiIpBucketKey) {
+          try {
+            db.prepare(
+              'UPDATE rate_limit_buckets SET hits = CASE WHEN hits > 0 THEN hits - 1 ELSE 0 END WHERE bucket_key = ?',
+            ).run(lixiIpBucketKey);
+          } catch {
+            // ignore rollback error
+          }
+        }
+        throw awardErr;
+      }
+
+      if (!out.newlyCredited && lixiIpBucketKey) {
+        try {
+          db.prepare(
+            'UPDATE rate_limit_buckets SET hits = CASE WHEN hits > 0 THEN hits - 1 ELSE 0 END WHERE bucket_key = ?',
+          ).run(lixiIpBucketKey);
+        } catch {
+          // ignore
+        }
+      }
+
       return {
         newlyClaimed: out.newlyCredited,
         addedGems: out.addedGems,
@@ -2156,24 +2390,26 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     );
     const nowIso = new Date(nowMs).toISOString();
 
-    if (transferType !== 'in') {
-      db.prepare(
-        "INSERT OR IGNORE INTO sepay_webhook_logs (sepay_tx_id, gateway, transaction_date, account_number, transfer_type, transfer_amount, reference_code, content, matched_user_id, matched_public_code, gems_awarded, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, 'ignored_out', ?)",
-      ).run(rawTxId, gateway, transactionDate, accountNumber, transferType || 'out', transferAmount, referenceCode, content, nowIso);
-      return { success: true, duplicate: false, status: 'ignored_out', gemsAwarded: 0 };
-    }
-
     const normAcct = normalizeSepayBankAccount(payload?.accountNumber);
     const normSubAcct = normalizeSepayBankAccount(payload?.subAccount);
     if (normAcct !== normExpectedAccount && normSubAcct !== normExpectedAccount) {
       return {
+        ok: true,
         success: true,
+        ignored: true,
         duplicate: false,
         granted: false,
         status: 'account_mismatch',
         reason: 'account_mismatch',
         gemsAwarded: 0,
       };
+    }
+
+    if (transferType !== 'in') {
+      db.prepare(
+        "INSERT OR IGNORE INTO sepay_webhook_logs (sepay_tx_id, gateway, transaction_date, account_number, transfer_type, transfer_amount, reference_code, content, matched_user_id, matched_public_code, gems_awarded, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, 'ignored_out', ?)",
+      ).run(rawTxId, gateway, transactionDate, accountNumber, transferType || 'out', transferAmount, referenceCode, content, nowIso);
+      return { success: true, duplicate: false, status: 'ignored_out', gemsAwarded: 0 };
     }
 
     if (hasConflictingDualSepayMemos(payload)) {
@@ -2355,6 +2591,464 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     return s.startsWith('vanta_') || s.startsWith('qburn_') || SEEDED_USER_IDS.has(s);
   }
 
+  function createPuzzleRunTokenSync({ userId, mode, secret, nowMs = Date.now() }) {
+    const uid = String(userId || '').trim();
+    const cleanMode = String(mode || '').trim();
+    if (!uid) {
+      const err = new Error('Thiếu thông tin người dùng cho lượt giải bài.');
+      err.statusCode = 401;
+      throw err;
+    }
+    if (!VALID_PUZZLE_RUN_MODES.has(cleanMode)) {
+      const err = new Error('Chế độ giải bài không hợp lệ.');
+      err.statusCode = 400;
+      throw err;
+    }
+    let secretKey;
+    if (typeof secret === 'string' && secret.startsWith('duckchess-puzzle-run-hmac-v1:')) {
+      const rawPart = secret.slice('duckchess-puzzle-run-hmac-v1:'.length).trim();
+      if (rawPart.length < MIN_PUZZLE_HMAC_SECRET_LENGTH) {
+        const err = new Error(
+          'Khóa ký phiên Bảng Xếp Hạng Puzzle không đủ độ dài tối thiểu (>= 32 ký tự).',
+        );
+        err.statusCode = 503;
+        throw err;
+      }
+      secretKey = `duckchess-puzzle-run-hmac-v1:${rawPart}`;
+    } else {
+      secretKey = resolvePuzzleRunHmacSecret({ VOICE_GRANT_HMAC_SECRET: secret });
+    }
+
+    const ts = Math.floor(Number(nowMs) || Date.now());
+    const nonce = crypto.randomBytes(8).toString('hex');
+    const msg = `${uid}|${cleanMode}|${ts}|${nonce}`;
+    const sig = crypto.createHmac('sha256', secretKey).update(msg, 'utf8').digest('hex').slice(0, 32);
+    return {
+      runToken: `pzl1.${cleanMode}.${ts}.${nonce}.${sig}`,
+      mode: cleanMode,
+      issuedAtMs: ts,
+      nonce,
+    };
+  }
+
+  function startAuthoritativePuzzleRun(userId, { mode, secret } = {}, nowMs = Date.now()) {
+    const uid = String(userId || '').trim();
+    const cleanMode = String(mode || '').trim();
+    if (!uid) {
+      const err = new Error('Thiếu thông tin người dùng cho lượt giải bài.');
+      err.statusCode = 401;
+      throw err;
+    }
+    if (!VALID_PUZZLE_RUN_MODES.has(cleanMode)) {
+      const err = new Error('Chế độ giải bài không hợp lệ.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const ticket = createPuzzleRunTokenSync({
+      userId: uid,
+      mode: cleanMode,
+      secret,
+      nowMs,
+    });
+
+    if (cleanMode === 'themed') {
+      return {
+        runToken: ticket.runToken,
+        mode: ticket.mode,
+        issuedAtMs: ticket.issuedAtMs,
+      };
+    }
+
+    const runId = `prun_${ticket.nonce}_${crypto.randomBytes(6).toString('hex')}`;
+    const deck = buildAuthoritativeProgressiveWaveDeck(1);
+    const startedMs = ticket.issuedAtMs;
+
+    db.prepare(
+      `INSERT INTO puzzle_active_runs (
+         run_id, user_id, mode, nonce, started_at_ms, last_action_at_ms, deck_json,
+         cursor_idx, step_idx, score, lives_left, skip_used, wrong_count, wave_num, status
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, 0, 3, 0, 0, 1, 'active')`,
+    ).run(runId, uid, cleanMode, ticket.nonce, startedMs, startedMs, JSON.stringify(deck));
+
+    const firstPuzzle = getAuthoritativePuzzleById(deck[0]);
+    return {
+      runId,
+      runToken: ticket.runToken,
+      mode: cleanMode,
+      issuedAtMs: startedMs,
+      score: 0,
+      livesLeft: 3,
+      skipAvailable: cleanMode === 'survival_3',
+      puzzle: toPublicServerPuzzlePrompt(firstPuzzle, 0, 1),
+    };
+  }
+
+  function advanceAuthoritativeDeckCursor(deckArr, currentCursor, currentWave) {
+    const nextCursor = currentCursor + 1;
+    let nextWave = currentWave;
+    let nextDeck = deckArr;
+    if (nextCursor >= nextDeck.length) {
+      nextWave = currentWave + 1;
+      nextDeck = [...nextDeck, ...buildAuthoritativeProgressiveWaveDeck(nextWave)];
+    }
+    const nextPuzzleObj = getAuthoritativePuzzleById(nextDeck[nextCursor]);
+    return {
+      nextCursor,
+      nextWave,
+      nextDeck,
+      nextPuzzlePrompt: toPublicServerPuzzlePrompt(nextPuzzleObj, nextCursor, nextWave),
+    };
+  }
+
+  function playAuthoritativePuzzleMove(
+    userId,
+    { runId, moveUci, action } = {},
+    nowMs = Date.now(),
+  ) {
+    const uid = String(userId || '').trim();
+    const cleanRunId = String(runId || '').trim();
+    if (!uid) {
+      const err = new Error('Phiên người dùng không hợp lệ.');
+      err.statusCode = 401;
+      throw err;
+    }
+    if (!cleanRunId) {
+      const err = new Error('Thiếu mã phiên giải bài trực tiếp.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const row = db
+      .prepare('SELECT * FROM puzzle_active_runs WHERE run_id = ? AND user_id = ? LIMIT 1')
+      .get(cleanRunId, uid);
+    if (!row) {
+      const err = new Error('Không tìm thấy phiên giải bài đang hoạt động.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const runMode = String(row.mode || 'blitz_3m');
+    const curScore = Math.max(0, Number(row.score || 0));
+    const curLives = Math.max(0, Number(row.lives_left ?? 3));
+    const curSkipUsed = Number(row.skip_used || 0);
+    const curWaveNum = Math.max(1, Number(row.wave_num || 1));
+    const curCursorIdx = Math.max(0, Number(row.cursor_idx || 0));
+    const curStepIdx = Number(row.step_idx) === 2 ? 2 : 1;
+    const startedAtMs = Number(row.started_at_ms || 0);
+    const curNowMs = Math.floor(Number(nowMs) || Date.now());
+
+    if (String(row.status) !== 'active') {
+      return {
+        status: 'finished',
+        mode: runMode,
+        stepIdx: 1,
+        score: curScore,
+        livesLeft: curLives,
+        skipAvailable: false,
+        runFinished: true,
+      };
+    }
+
+    const maxTtl =
+      runMode === 'blitz_3m' ? BLITZ_3M_MAX_RUN_TTL_MS : SURVIVAL_3_MAX_RUN_TTL_MS;
+    if (curNowMs - startedAtMs > maxTtl) {
+      const expUpd = db
+        .prepare(
+          "UPDATE puzzle_active_runs SET status = 'finished', last_action_at_ms = ? WHERE run_id = ? AND status = 'active'",
+        )
+        .run(curNowMs, cleanRunId);
+      let recordedResult = null;
+      if (Number(expUpd?.changes ?? 0) === 1) {
+        recordedResult = recordVerifiedPuzzleRun(
+          uid,
+          {
+            nonce: String(row.nonce),
+            mode: runMode,
+            issuedAtMs: startedAtMs,
+            elapsedMs: maxTtl,
+            verifiedCount: curScore,
+            blitzScore: runMode === 'blitz_3m' ? curScore : 0,
+            survivalScore: runMode === 'survival_3' ? curScore : 0,
+          },
+          curNowMs,
+        );
+      }
+      return {
+        status: 'expired',
+        mode: runMode,
+        stepIdx: 1,
+        score: curScore,
+        livesLeft: curLives,
+        skipAvailable: false,
+        runFinished: true,
+        recordedResult,
+      };
+    }
+
+    const cleanAction = String(action || '').trim().toLowerCase();
+    if (cleanAction === 'finish') {
+      const finUpd = db
+        .prepare(
+          "UPDATE puzzle_active_runs SET status = 'finished', last_action_at_ms = ? WHERE run_id = ? AND status = 'active'",
+        )
+        .run(curNowMs, cleanRunId);
+      let recordedResult = null;
+      if (Number(finUpd?.changes ?? 0) === 1) {
+        recordedResult = recordVerifiedPuzzleRun(
+          uid,
+          {
+            nonce: String(row.nonce),
+            mode: runMode,
+            issuedAtMs: startedAtMs,
+            elapsedMs: Math.max(0, curNowMs - startedAtMs),
+            verifiedCount: curScore,
+            blitzScore: runMode === 'blitz_3m' ? curScore : 0,
+            survivalScore: runMode === 'survival_3' ? curScore : 0,
+          },
+          curNowMs,
+        );
+      }
+      return {
+        status: 'finished',
+        mode: runMode,
+        stepIdx: 1,
+        score: curScore,
+        livesLeft: curLives,
+        skipAvailable: false,
+        runFinished: true,
+        recordedResult,
+      };
+    }
+
+    let deck = [];
+    try {
+      const parsed = JSON.parse(String(row.deck_json || '[]'));
+      if (Array.isArray(parsed)) deck = parsed;
+    } catch {
+      deck = [];
+    }
+
+    if (cleanAction === 'skip') {
+      if (runMode !== 'survival_3' || curSkipUsed !== 0) {
+        const err = new Error(
+          'Quyền bỏ qua (Skip) chỉ dùng được 1 lần duy nhất trong chế độ Sinh Tồn.',
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+      const adv = advanceAuthoritativeDeckCursor(deck, curCursorIdx, curWaveNum);
+      const skipUpd = db
+        .prepare(
+          `UPDATE puzzle_active_runs
+              SET skip_used = 1,
+                  cursor_idx = ?,
+                  step_idx = 1,
+                  wave_num = ?,
+                  deck_json = ?
+            WHERE run_id = ? AND status = 'active' AND skip_used = 0`,
+        )
+        .run(adv.nextCursor, adv.nextWave, JSON.stringify(adv.nextDeck), cleanRunId);
+      if (Number(skipUpd?.changes ?? 0) !== 1) {
+        const err = new Error('Phiên giải bài đã thay đổi trạng thái.');
+        err.statusCode = 409;
+        throw err;
+      }
+      return {
+        status: 'skipped',
+        mode: runMode,
+        stepIdx: 1,
+        score: curScore,
+        livesLeft: curLives,
+        skipAvailable: false,
+        nextPuzzle: adv.nextPuzzlePrompt,
+        runFinished: false,
+      };
+    }
+
+    if (curNowMs - Number(row.last_action_at_ms || 0) < MIN_HUMAN_PUZZLE_SOLVE_STEP_MS) {
+      const err = new Error(
+        'Thao tác quá nhanh bất thường. Vui lòng giải trực tiếp trên bàn cờ.',
+      );
+      err.statusCode = 429;
+      throw err;
+    }
+
+    const currentPuzzle = getAuthoritativePuzzleById(deck[curCursorIdx]);
+    if (!currentPuzzle) {
+      const err = new Error('Không tìm thấy dữ liệu thế cờ hiện tại của phiên.');
+      err.statusCode = 500;
+      throw err;
+    }
+
+    const check = matchAuthoritativePuzzleStepMove(currentPuzzle, curStepIdx, moveUci);
+    if (!check.validFormat) {
+      const err = new Error('Định dạng nước đi UCI không hợp lệ.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    if (!check.matched) {
+      const nextLives = runMode === 'survival_3' ? Math.max(0, curLives - 1) : curLives;
+      const correctSolution =
+        curStepIdx === 2 && Array.isArray(currentPuzzle.secondSolutionUci)
+          ? currentPuzzle.secondSolutionUci
+          : currentPuzzle.solutionUci;
+
+      if (runMode === 'survival_3' && nextLives <= 0) {
+        const overUpd = db
+          .prepare(
+            `UPDATE puzzle_active_runs
+                SET status = 'finished',
+                    lives_left = 0,
+                    wrong_count = wrong_count + 1,
+                    last_action_at_ms = ?
+              WHERE run_id = ? AND status = 'active' AND cursor_idx = ? AND step_idx = ?`,
+          )
+          .run(curNowMs, cleanRunId, curCursorIdx, curStepIdx);
+        if (Number(overUpd?.changes ?? 0) !== 1) {
+          const err = new Error('Xung đột đồng bộ nước đi giải bài. Vui lòng thử lại.');
+          err.statusCode = 409;
+          throw err;
+        }
+        const recordedResult = recordVerifiedPuzzleRun(
+          uid,
+          {
+            nonce: String(row.nonce),
+            mode: runMode,
+            issuedAtMs: startedAtMs,
+            elapsedMs: Math.max(0, curNowMs - startedAtMs),
+            verifiedCount: curScore,
+            blitzScore: 0,
+            survivalScore: curScore,
+          },
+          curNowMs,
+        );
+        return {
+          status: 'wrong_move',
+          mode: runMode,
+          stepIdx: 1,
+          score: curScore,
+          livesLeft: 0,
+          skipAvailable: false,
+          correctSolutionUci: correctSolution,
+          explanationVi: currentPuzzle.explanationVi || null,
+          nextPuzzle: null,
+          runFinished: true,
+          recordedResult,
+        };
+      }
+
+      const adv = advanceAuthoritativeDeckCursor(deck, curCursorIdx, curWaveNum);
+      const wrongUpd = db
+        .prepare(
+          `UPDATE puzzle_active_runs
+              SET cursor_idx = ?,
+                  step_idx = 1,
+                  lives_left = ?,
+                  wrong_count = wrong_count + 1,
+                  wave_num = ?,
+                  deck_json = ?,
+                  last_action_at_ms = ?
+            WHERE run_id = ? AND status = 'active' AND cursor_idx = ? AND step_idx = ?`,
+        )
+        .run(
+          adv.nextCursor,
+          nextLives,
+          adv.nextWave,
+          JSON.stringify(adv.nextDeck),
+          curNowMs,
+          cleanRunId,
+          curCursorIdx,
+          curStepIdx,
+        );
+      if (Number(wrongUpd?.changes ?? 0) !== 1) {
+        const err = new Error('Xung đột đồng bộ nước đi giải bài. Vui lòng thử lại.');
+        err.statusCode = 409;
+        throw err;
+      }
+      return {
+        status: 'wrong_move',
+        mode: runMode,
+        stepIdx: 1,
+        score: curScore,
+        livesLeft: nextLives,
+        skipAvailable: runMode === 'survival_3' && curSkipUsed === 0,
+        correctSolutionUci: correctSolution,
+        explanationVi: currentPuzzle.explanationVi || null,
+        nextPuzzle: adv.nextPuzzlePrompt,
+        runFinished: false,
+      };
+    }
+
+    if (curStepIdx === 1 && currentPuzzle.totalSteps === 2 && currentPuzzle.opponentReplyUci) {
+      const stepUpd = db
+        .prepare(
+          `UPDATE puzzle_active_runs
+              SET step_idx = 2,
+                  last_action_at_ms = ?
+            WHERE run_id = ? AND status = 'active' AND cursor_idx = ? AND step_idx = 1`,
+        )
+        .run(curNowMs, cleanRunId, curCursorIdx);
+      if (Number(stepUpd?.changes ?? 0) !== 1) {
+        const err = new Error('Xung đột đồng bộ nước đi giải bài. Vui lòng thử lại.');
+        err.statusCode = 409;
+        throw err;
+      }
+      return {
+        status: 'step_ok',
+        mode: runMode,
+        stepIdx: 2,
+        score: curScore,
+        livesLeft: curLives,
+        skipAvailable: runMode === 'survival_3' && curSkipUsed === 0,
+        opponentReplyUci: currentPuzzle.opponentReplyUci,
+        runFinished: false,
+      };
+    }
+
+    const nextScore = curScore + 1;
+    const adv = advanceAuthoritativeDeckCursor(deck, curCursorIdx, curWaveNum);
+    const solveUpd = db
+      .prepare(
+        `UPDATE puzzle_active_runs
+            SET score = ?,
+                cursor_idx = ?,
+                step_idx = 1,
+                wave_num = ?,
+                deck_json = ?,
+                last_action_at_ms = ?
+          WHERE run_id = ? AND status = 'active' AND cursor_idx = ? AND step_idx = ?`,
+      )
+      .run(
+        nextScore,
+        adv.nextCursor,
+        adv.nextWave,
+        JSON.stringify(adv.nextDeck),
+        curNowMs,
+        cleanRunId,
+        curCursorIdx,
+        curStepIdx,
+      );
+    if (Number(solveUpd?.changes ?? 0) !== 1) {
+      const err = new Error('Xung đột đồng bộ nước đi giải bài. Vui lòng thử lại.');
+      err.statusCode = 409;
+      throw err;
+    }
+
+    return {
+      status: 'puzzle_solved',
+      mode: runMode,
+      stepIdx: 1,
+      score: nextScore,
+      livesLeft: curLives,
+      skipAvailable: runMode === 'survival_3' && curSkipUsed === 0,
+      explanationVi: currentPuzzle.explanationVi || null,
+      nextPuzzle: adv.nextPuzzlePrompt,
+      runFinished: false,
+    };
+  }
+
   function recordVerifiedPuzzleRun(userId, verifiedRun, nowMs = Date.now()) {
     const uid = String(userId || '').trim();
     const userRow = db
@@ -2428,22 +3122,49 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
         };
       }
 
-      const { monthKey } = getVietnamLeaderboardPeriods(nowMs);
+      const effectiveIssuedMs =
+        Number.isFinite(Number(verifiedRun?.issuedAtMs)) && Number(verifiedRun.issuedAtMs) > 0
+          ? Math.floor(Number(verifiedRun.issuedAtMs))
+          : nowMs;
+      const { monthKey } = getVietnamLeaderboardPeriods(effectiveIssuedMs);
       const nowIso = new Date(nowMs).toISOString();
+      const initialBlitzAt = blitzScore > 0 ? nowIso : null;
+      const initialSurvivalAt = survivalScore > 0 ? nowIso : null;
       const upsertStmt = db.prepare(`
         INSERT INTO puzzle_leaderboard_stats (
-          user_id, period_type, period_key, solved_count, best_blitz, best_survival, runs_count, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+          user_id, period_type, period_key, solved_count, best_blitz, best_survival, runs_count, updated_at, best_blitz_at, best_survival_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
         ON CONFLICT(user_id, period_type, period_key) DO UPDATE SET
           solved_count = puzzle_leaderboard_stats.solved_count + excluded.solved_count,
+          best_blitz_at = CASE
+            WHEN excluded.best_blitz > puzzle_leaderboard_stats.best_blitz THEN excluded.updated_at
+            WHEN puzzle_leaderboard_stats.best_blitz > 0 THEN COALESCE(puzzle_leaderboard_stats.best_blitz_at, puzzle_leaderboard_stats.updated_at)
+            ELSE puzzle_leaderboard_stats.best_blitz_at
+          END,
+          best_survival_at = CASE
+            WHEN excluded.best_survival > puzzle_leaderboard_stats.best_survival THEN excluded.updated_at
+            WHEN puzzle_leaderboard_stats.best_survival > 0 THEN COALESCE(puzzle_leaderboard_stats.best_survival_at, puzzle_leaderboard_stats.updated_at)
+            ELSE puzzle_leaderboard_stats.best_survival_at
+          END,
           best_blitz = MAX(puzzle_leaderboard_stats.best_blitz, excluded.best_blitz),
           best_survival = MAX(puzzle_leaderboard_stats.best_survival, excluded.best_survival),
           runs_count = puzzle_leaderboard_stats.runs_count + 1,
           updated_at = excluded.updated_at
       `);
 
-      upsertStmt.run(uid, 'month', monthKey, verifiedCount, blitzScore, survivalScore, nowIso);
+      upsertStmt.run(
+        uid,
+        'month',
+        monthKey,
+        verifiedCount,
+        blitzScore,
+        survivalScore,
+        nowIso,
+        initialBlitzAt,
+        initialSurvivalAt,
+      );
 
+      publicLeaderboardCache.clear();
       return {
         recorded: true,
         verifiedCount,
@@ -2460,6 +3181,10 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     for (const metric of ['blitz_3m', 'survival_3']) {
       const scoreCol = metric === 'survival_3' ? 's.best_survival' : 's.best_blitz';
       const tieCol = metric === 'survival_3' ? 's.best_blitz' : 's.best_survival';
+      const bestAtExpr =
+        metric === 'survival_3'
+          ? 'COALESCE(s.best_survival_at, s.updated_at)'
+          : 'COALESCE(s.best_blitz_at, s.updated_at)';
 
       const pendingPeriods = db
         .prepare(
@@ -2505,7 +3230,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
                  AND u.id NOT LIKE 'vanta_%'
                  AND u.id NOT LIKE 'qburn_%'
                  AND u.id NOT LIKE 'seed_%'
-               ORDER BY ${scoreCol} DESC, ${tieCol} DESC, s.updated_at ASC, u.public_code ASC
+               ORDER BY ${scoreCol} DESC, ${tieCol} DESC, s.solved_count DESC, ${bestAtExpr} ASC, u.public_code ASC
                LIMIT ?`,
             )
             .all(pType, pKey, maxRank);
@@ -2564,6 +3289,15 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
         });
       }
     }
+    settledCheckedForMonthKey = curMonthKey;
+    publicLeaderboardCache.clear();
+  }
+
+  function ensurePreviousMonthsSettledOnce(nowMs = Date.now()) {
+    const { monthKey: curMonthKey } = getVietnamLeaderboardPeriods(nowMs);
+    if (settledCheckedForMonthKey !== curMonthKey) {
+      settleCompletedPuzzlePeriods(nowMs);
+    }
   }
 
   function claimPuzzleTop1VoiceReward(
@@ -2617,11 +3351,18 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       const isVerifiedDonor = Number(walletRow?.total_donated_vnd || 0) >= SEPAY_MIN_DONATE_VND;
       const hasUnownedVoice = PUZZLE_VOICE_CHOICE_CATALOG.some((v) => !ownedSet.has(v.voiceId));
 
-      if (ownedSet.has(voiceId) && hasUnownedVoice && !isVerifiedDonor) {
+      if (ownedSet.has(voiceId) && !isVerifiedDonor) {
+        if (hasUnownedVoice) {
+          const err = new Error(
+            `Bạn đã sở hữu giọng ${voiceMeta.nameVi}! Vui lòng chọn một giọng đọc khác bạn chưa mở khóa.`,
+          );
+          err.statusCode = 400;
+          throw err;
+        }
         const err = new Error(
-          `Bạn đã sở hữu giọng ${voiceMeta.nameVi}! Vui lòng chọn một giọng đọc khác bạn chưa mở khóa.`,
+          'Bạn đã sở hữu đủ 6/6 giọng đọc! Tính năng đúc Mã Gift Code chuyển nhượng chỉ mở cho tài khoản đã từng ủng hộ qua SePay (tối thiểu 10.000đ).',
         );
-        err.statusCode = 400;
+        err.statusCode = 403;
         throw err;
       }
 
@@ -2684,7 +3425,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
   }
 
   function getPuzzleLeaderboard(params = {}, nowMs = Date.now()) {
-    settleCompletedPuzzlePeriods(nowMs);
+    ensurePreviousMonthsSettledOnce(nowMs);
     const { period, metric, limit } = normalizeLeaderboardQuery(params);
     const viewerUserId = params?.viewerUserId ? String(params.viewerUserId).trim() : '';
     const periods = getVietnamLeaderboardPeriods(nowMs);
@@ -2693,6 +3434,10 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     const scoreCol = metric === 'survival_3' ? 's.best_survival' : 's.best_blitz';
     const tieCol = metric === 'survival_3' ? 's.best_blitz' : 's.best_survival';
     const tie2Col = 's.solved_count';
+    const bestAtExpr =
+      metric === 'survival_3'
+        ? 'COALESCE(s.best_survival_at, s.updated_at)'
+        : 'COALESCE(s.best_blitz_at, s.updated_at)';
 
     const baseWhere = `
       s.period_type = ?
@@ -2704,57 +3449,86 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       AND u.id NOT LIKE 'seed_%'
     `;
 
-    const topRows = db
-      .prepare(
-        `SELECT
-           s.user_id,
-           s.solved_count,
-           s.best_blitz,
-           s.best_survival,
-           s.runs_count,
-           s.updated_at,
-           ${scoreCol} AS score_value,
-           u.public_code,
-           u.username,
-           u.display_name,
-           u.avatar_color,
-           u.elo_rating
-         FROM puzzle_leaderboard_stats s
-         INNER JOIN users u ON u.id = s.user_id
-         WHERE ${baseWhere}
-         ORDER BY ${scoreCol} DESC, ${tieCol} DESC, ${tie2Col} DESC, s.updated_at ASC, u.public_code ASC
-         LIMIT ?`,
-      )
-      .all(period, periodKey, limit);
+    const cacheKey = `${periodKey}:${metric}:${limit}`;
+    const cached = publicLeaderboardCache.get(cacheKey);
+    let entriesBase;
+    let totalParticipants;
 
-    const countRow = db
-      .prepare(
-        `SELECT COUNT(*) AS cnt
-         FROM puzzle_leaderboard_stats s
-         INNER JOIN users u ON u.id = s.user_id
-         WHERE ${baseWhere}`,
-      )
-      .get(period, periodKey);
+    if (
+      cached &&
+      nowMs >= cached.cachedAtMs &&
+      nowMs - cached.cachedAtMs < PUBLIC_LB_CACHE_TTL_MS
+    ) {
+      entriesBase = cached.entriesBase;
+      totalParticipants = cached.totalParticipants;
+    } else {
+      const topRows = db
+        .prepare(
+          `SELECT
+             s.user_id,
+             s.solved_count,
+             s.best_blitz,
+             s.best_survival,
+             s.runs_count,
+             s.updated_at,
+             ${scoreCol} AS score_value,
+             u.public_code,
+             u.username,
+             u.display_name,
+             u.avatar_color,
+             u.elo_rating
+           FROM puzzle_leaderboard_stats s
+           INNER JOIN users u ON u.id = s.user_id
+           WHERE ${baseWhere}
+           ORDER BY ${scoreCol} DESC, ${tieCol} DESC, ${tie2Col} DESC, ${bestAtExpr} ASC, u.public_code ASC
+           LIMIT ?`,
+        )
+        .all(period, periodKey, limit);
 
-    const entries = topRows.map((row, index) => {
-      const rank = index + 1;
-      return {
-        rank,
-        publicCode: String(row.public_code || ''),
-        username: String(row.username || ''),
-        displayName: String(row.display_name || row.username || 'Kỳ thủ'),
-        avatarColor: String(row.avatar_color || '#10b981'),
-        eloRating: Number(row.elo_rating || 400),
-        scoreValue: Number(row.score_value || 0),
-        solvedCount: Number(row.solved_count || 0),
-        bestBlitz: Number(row.best_blitz || 0),
-        bestSurvival: Number(row.best_survival || 0),
-        runsCount: Number(row.runs_count || 0),
-        updatedAt: String(row.updated_at || ''),
-        isMe: Boolean(viewerUserId && row.user_id === viewerUserId),
-        rewardBadge: getPuzzleRankRewardSpec(period, periodKey, rank),
-      };
-    });
+      const countRow = db
+        .prepare(
+          `SELECT COUNT(*) AS cnt
+           FROM puzzle_leaderboard_stats s
+           WHERE s.period_type = ?
+             AND s.period_key = ?
+             AND ${scoreCol} > 0
+             AND s.user_id NOT LIKE 'vanta_%'
+             AND s.user_id NOT LIKE 'qburn_%'
+             AND s.user_id NOT LIKE 'seed_%'`,
+        )
+        .get(period, periodKey);
+
+      entriesBase = topRows.map((row, index) => {
+        const rank = index + 1;
+        return {
+          _userId: String(row.user_id || ''),
+          rank,
+          publicCode: String(row.public_code || ''),
+          username: String(row.username || ''),
+          displayName: String(row.display_name || row.username || 'Kỳ thủ'),
+          avatarColor: String(row.avatar_color || '#10b981'),
+          eloRating: Number(row.elo_rating || 400),
+          scoreValue: Number(row.score_value || 0),
+          solvedCount: Number(row.solved_count || 0),
+          bestBlitz: Number(row.best_blitz || 0),
+          bestSurvival: Number(row.best_survival || 0),
+          runsCount: Number(row.runs_count || 0),
+          updatedAt: String(row.updated_at || ''),
+          rewardBadge: getPuzzleRankRewardSpec(period, periodKey, rank),
+        };
+      });
+      totalParticipants = Number(countRow?.cnt || 0);
+      publicLeaderboardCache.set(cacheKey, {
+        entriesBase,
+        totalParticipants,
+        cachedAtMs: nowMs,
+      });
+    }
+
+    const entries = entriesBase.map(({ _userId, ...publicEntry }) => ({
+      ...publicEntry,
+      isMe: Boolean(viewerUserId && _userId === viewerUserId),
+    }));
 
     let viewerSecured = false;
     let myEntry = entries.find((e) => e.isMe) || null;
@@ -2824,7 +3598,8 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
                s.updated_at,
                ${scoreCol} AS score_value,
                ${tieCol} AS tie_value,
-               ${tie2Col} AS tie2_value
+               ${tie2Col} AS tie2_value,
+               ${bestAtExpr} AS best_at_value
              FROM puzzle_leaderboard_stats s
              WHERE s.user_id = ? AND s.period_type = ? AND s.period_key = ?
              LIMIT 1`,
@@ -2836,6 +3611,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
           const myTie = Number(myStat.tie_value || 0);
           const myTie2 = Number(myStat.tie2_value || 0);
           const myUpdated = String(myStat.updated_at || '');
+          const myBestAt = String(myStat.best_at_value || myUpdated);
           const myCode = String(viewerRow.public_code || '');
           const aheadRow = db
             .prepare(
@@ -2847,8 +3623,8 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
                    ${scoreCol} > ?
                    OR (${scoreCol} = ? AND ${tieCol} > ?)
                    OR (${scoreCol} = ? AND ${tieCol} = ? AND ${tie2Col} > ?)
-                   OR (${scoreCol} = ? AND ${tieCol} = ? AND ${tie2Col} = ? AND s.updated_at < ?)
-                   OR (${scoreCol} = ? AND ${tieCol} = ? AND ${tie2Col} = ? AND s.updated_at = ? AND u.public_code < ?)
+                   OR (${scoreCol} = ? AND ${tieCol} = ? AND ${tie2Col} = ? AND ${bestAtExpr} < ?)
+                   OR (${scoreCol} = ? AND ${tieCol} = ? AND ${tie2Col} = ? AND ${bestAtExpr} = ? AND u.public_code < ?)
                  )`,
             )
             .get(
@@ -2863,11 +3639,11 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
               myScore,
               myTie,
               myTie2,
-              myUpdated,
+              myBestAt,
               myScore,
               myTie,
               myTie2,
-              myUpdated,
+              myBestAt,
               myCode,
             );
 
@@ -2900,7 +3676,7 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
       monthKeyVn: periods.monthKey,
       monthlyRewardStartKey: MONTHLY_REWARD_START_KEY,
       monthlyRewardActive: period === 'month' ? periodKey >= MONTHLY_REWARD_START_KEY : true,
-      totalParticipants: Number(countRow?.cnt || 0),
+      totalParticipants,
       entries,
       myEntry,
       viewerSecured,
@@ -2913,9 +3689,11 @@ export function createDuckChessDatabase(dbFilePath = ':memory:') {
     db, close: () => db.close(), registerAccount, loginAccount, oauthOrQuickLogin, changePassword, upgradeGuestToPasswordAccount, revokeAllSessions, logoutSession,
     getUserBySessionToken, getUserById, syncLocalUser, updateUserProfile, applyProgressAction, searchUsers, sendFriendRequest,
     respondFriendRequest, getFriendshipOverview, recordMatch, listMatches,
+    enforcePersistentRateLimit, enforceDailyPasswordAccountQuota,
     getVoiceUnlocksForUser, getVoiceUnlockForUser, redeemVoiceInviteCode, grantVoiceFromFormSubmission,
     getLuffyBossStatus, startLuffyBossChallenge, playLuffyBossMove, completeLuffyBossChallenge,
     getGemWalletStatus, claimDailyGemCheckin, claimGemMilestone, isValidChestGiftCodeHash, openVoiceChest, getOwnedPieceThemes, purchasePieceTheme, processSepayWebhook,
+    startAuthoritativePuzzleRun, playAuthoritativePuzzleMove,
     recordVerifiedPuzzleRun, settleCompletedPuzzlePeriods, claimPuzzleTop1VoiceReward, getPuzzleLeaderboard,
   };
 }

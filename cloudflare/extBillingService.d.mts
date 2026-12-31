@@ -82,6 +82,32 @@ export function handleSepayWebhookRequest(
   env: Record<string, unknown>,
   nowMs?: number,
 ): Promise<Response>;
+export function resolvePolarVipMinCents(env: Record<string, unknown>): number;
+export function isAllowedPolarCheckoutUrl(rawUrl: string): boolean;
+export function buildPolarPaymentInfo(env: Record<string, unknown>): {
+  provider: string;
+  configured: boolean;
+  productId: string | null;
+  amountCents: number;
+  currency: string;
+  priceDisplay: string;
+  durationDays: number;
+  checkoutPath: string;
+  verifyPath: string;
+  fallbackCheckoutUrl: string | null;
+};
+export function verifyPolarStandardWebhook(
+  rawBodyText: string,
+  headersLike: Headers | Record<string, string | undefined>,
+  rawWebhookSecret: string,
+  nowMs?: number,
+): Promise<{ ok: boolean; statusCode: number; error?: string; webhookId?: string }>;
+export function handlePolarWebhookRequest(
+  request: Request,
+  d1: unknown,
+  env: Record<string, unknown>,
+  nowMs?: number,
+): Promise<Response>;
 export function handleExtensionApiRequest(
   request: Request,
   env: Record<string, unknown>,

@@ -40,7 +40,11 @@ import {
   PIECE_THEMES,
   STORAGE_KEYS,
 } from '@/shared/constants';
-import { setActivePieceTheme } from '@/components/ChessPieces';
+import {
+  isPaidShopPieceTheme,
+  setActivePieceTheme,
+  setVerifiedOwnedShopPieceThemes,
+} from '@/components/ChessPieces';
 import { isBoardSfxMuted, setBoardSfxMuted } from '@/utils/chessSounds';
 import { speakVietnamese, syncSpeechPreferences } from '@/utils/speech';
 import type {
@@ -334,24 +338,28 @@ function writeUsersMap(map: Record<string, UserProfile>): void {
 
 const VALID_SHOP_PIECE_THEMES = new Set<ShopPieceThemeId>(['sweet', 'wizard']);
 
-function readOwnedPieceThemesHint(userId: string | null): ShopPieceThemeId[] {
-  if (!userId || typeof window === 'undefined') return [];
+function isUserAccountSecured(u: UserProfile | null | undefined): boolean {
+  return Boolean(u && (u.hasPassword || u.provider === 'password' || u.provider === 'google'));
+}
+
+function clearOwnedPieceThemesHint(userId: string | null): void {
+  if (typeof window === 'undefined') return;
   try {
-    const raw = localStorage.getItem(`${STORAGE_KEYS.OWNED_PIECE_THEMES_HINT}_${userId}`);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((x): x is ShopPieceThemeId =>
-      VALID_SHOP_PIECE_THEMES.has(x as ShopPieceThemeId),
-    );
+    if (userId) {
+      localStorage.removeItem(`${STORAGE_KEYS.OWNED_PIECE_THEMES_HINT}_${userId}`);
+    }
   } catch {
-    return [];
+    // Ignore storage errors
   }
 }
 
 function writeOwnedPieceThemesHint(userId: string | null, list: ShopPieceThemeId[]): void {
   if (!userId || typeof window === 'undefined') return;
   try {
+    if (list.length === 0) {
+      localStorage.removeItem(`${STORAGE_KEYS.OWNED_PIECE_THEMES_HINT}_${userId}`);
+      return;
+    }
     localStorage.setItem(`${STORAGE_KEYS.OWNED_PIECE_THEMES_HINT}_${userId}`, JSON.stringify(list));
   } catch {
     // Ignore storage errors
@@ -380,10 +388,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const pendingSavedShopThemeRef = useRef<ShopPieceThemeId | null>((() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.PIECE_THEME);
+      if (saved && isPaidShopPieceTheme(saved)) {
+        return saved as ShopPieceThemeId;
+      }
+    } catch {
+      // Ignore
+    }
+    return null;
+  })());
+
   const [pieceTheme, setPieceThemeState] = useState<PieceThemeId>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.PIECE_THEME);
       if (saved && Object.prototype.hasOwnProperty.call(PIECE_THEMES, saved)) {
+        if (isPaidShopPieceTheme(saved)) {
+          setActivePieceTheme('neo');
+          return 'neo';
+        }
         setActivePieceTheme(saved as PieceThemeId);
         return saved as PieceThemeId;
       }
@@ -394,20 +418,50 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return 'neo';
   });
 
+  const pieceThemeRef = useRef<PieceThemeId>(pieceTheme);
+  pieceThemeRef.current = pieceTheme;
+  const ownedPieceThemesRef = useRef<ShopPieceThemeId[]>([]);
+
+  const downgradePaidPieceThemeToNeo = useCallback(() => {
+    pendingSavedShopThemeRef.current = null;
+    setActivePieceTheme('neo');
+    if (isPaidShopPieceTheme(pieceThemeRef.current)) {
+      pieceThemeRef.current = 'neo';
+      setPieceThemeState('neo');
+    }
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.PIECE_THEME);
+      if (saved && isPaidShopPieceTheme(saved)) {
+        localStorage.setItem(STORAGE_KEYS.PIECE_THEME, 'neo');
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
   const setPieceTheme = useCallback(
-    (theme: PieceThemeId) => {
-      setPieceThemeState(theme);
-      setActivePieceTheme(theme);
+    (nextTheme: PieceThemeId) => {
+      if (
+        isPaidShopPieceTheme(nextTheme) &&
+        !ownedPieceThemesRef.current.includes(nextTheme as ShopPieceThemeId)
+      ) {
+        downgradePaidPieceThemeToNeo();
+        return;
+      }
+      pendingSavedShopThemeRef.current = null;
+      pieceThemeRef.current = nextTheme;
+      setPieceThemeState(nextTheme);
+      setActivePieceTheme(nextTheme);
       try {
-        localStorage.setItem(STORAGE_KEYS.PIECE_THEME, theme);
+        localStorage.setItem(STORAGE_KEYS.PIECE_THEME, nextTheme);
       } catch {
         // Ignore
       }
-      const pairedBoard = PIECE_THEMES[theme]?.autoBoardTheme;
+      const pairedBoard = PIECE_THEMES[nextTheme]?.autoBoardTheme;
       if (pairedBoard && Object.prototype.hasOwnProperty.call(BOARD_THEMES, pairedBoard)) {
         setBoardTheme(pairedBoard);
       }
-      if (theme === 'sweet' || theme === 'wizard') {
+      if (nextTheme === 'sweet' || nextTheme === 'wizard') {
         if (pieceShopOpenRef.current) {
           pendingBoardSpawnOnShopCloseRef.current = true;
         } else {
@@ -415,7 +469,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [setBoardTheme],
+    [downgradePaidPieceThemeToNeo, setBoardTheme],
   );
 
   const [authLoading, setAuthLoading] = useState<boolean>(false);
@@ -463,40 +517,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     readUnlockedVoicesHint(user?.id ?? null),
   );
   const [voiceStatusResolvedUserId, setVoiceStatusResolvedUserId] = useState<string | null>(null);
-  const [ownedPieceThemes, setOwnedPieceThemes] = useState<ShopPieceThemeId[]>(() =>
-    readOwnedPieceThemesHint(user?.id ?? null),
-  );
-  const [gemStatusResolvedUserId, setGemStatusResolvedUserId] = useState<string | null>(null);
+  const [ownedPieceThemes, setOwnedPieceThemes] = useState<ShopPieceThemeId[]>([]);
+  const [, setGemStatusResolvedUserId] = useState<string | null>(null);
 
   const isPieceThemeOwned = useCallback(
     (themeId: PieceThemeId): boolean => {
-      const spec = PIECE_THEMES[themeId];
-      if (!spec?.shopPriceGems) return true;
-      return Boolean(user && ownedPieceThemes.includes(themeId as ShopPieceThemeId));
+      if (!isPaidShopPieceTheme(themeId)) return true;
+      return Boolean(
+        isUserAccountSecured(user) && ownedPieceThemes.includes(themeId as ShopPieceThemeId),
+      );
     },
     [ownedPieceThemes, user],
   );
 
-  // Sync owned piece themes cache hint on user switch and guard against unowned localStorage override
+  // Reset verified shop piece themes synchronously on user switch & whenever account is missing or unsecured
   useEffect(() => {
-    setOwnedPieceThemes(readOwnedPieceThemesHint(user?.id ?? null));
+    ownedPieceThemesRef.current = [];
+    setOwnedPieceThemes([]);
+    setVerifiedOwnedShopPieceThemes([]);
     setGemStatusResolvedUserId(null);
   }, [user?.id]);
 
   useEffect(() => {
-    const spec = PIECE_THEMES[pieceTheme];
-    if (!spec?.shopPriceGems) return;
-    if (!user) {
-      setPieceTheme('neo');
-      return;
+    if (!user || !isUserAccountSecured(user)) {
+      ownedPieceThemesRef.current = [];
+      setOwnedPieceThemes([]);
+      setVerifiedOwnedShopPieceThemes([]);
+      clearOwnedPieceThemesHint(user?.id ?? null);
+      downgradePaidPieceThemeToNeo();
     }
-    if (
-      gemStatusResolvedUserId === user.id &&
-      !ownedPieceThemes.includes(pieceTheme as ShopPieceThemeId)
-    ) {
-      setPieceTheme('neo');
-    }
-  }, [gemStatusResolvedUserId, ownedPieceThemes, pieceTheme, setPieceTheme, user]);
+  }, [downgradePaidPieceThemeToNeo, user]);
 
   const isMahiruUnlocked = Boolean(user && unlockedVoices.mahiru);
   const isDopamineUnlocked = Boolean(user && unlockedVoices.dopamine);
@@ -1208,15 +1258,74 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [persistUserLocalOnly, user],
   );
 
+  const applyServerGemStatus = useCallback(
+    (uid: string | null, st: GemWalletStatus | null) => {
+      if (!uid || !st || !st.accountSecured) {
+        setGemWalletStatus(uid && st ? st : null);
+        ownedPieceThemesRef.current = [];
+        setOwnedPieceThemes([]);
+        setVerifiedOwnedShopPieceThemes([]);
+        writeOwnedPieceThemesHint(uid, []);
+        clearOwnedPieceThemesHint(uid);
+        if (uid) {
+          setGemStatusResolvedUserId(uid);
+        }
+        downgradePaidPieceThemeToNeo();
+        return;
+      }
+
+      setGemWalletStatus(st);
+      const owned = (st.ownedPieceThemes ?? []).filter((x): x is ShopPieceThemeId =>
+        VALID_SHOP_PIECE_THEMES.has(x),
+      );
+      ownedPieceThemesRef.current = owned;
+      setOwnedPieceThemes(owned);
+      setVerifiedOwnedShopPieceThemes(owned);
+      writeOwnedPieceThemesHint(uid, owned);
+      setGemStatusResolvedUserId(uid);
+
+      const pendingSaved = pendingSavedShopThemeRef.current;
+      if (pendingSaved) {
+        pendingSavedShopThemeRef.current = null;
+        if (owned.includes(pendingSaved)) {
+          setPieceTheme(pendingSaved);
+          return;
+        }
+      }
+
+      if (
+        isPaidShopPieceTheme(pieceThemeRef.current) &&
+        !owned.includes(pieceThemeRef.current as ShopPieceThemeId)
+      ) {
+        downgradePaidPieceThemeToNeo();
+        return;
+      }
+
+      try {
+        const rawSaved = localStorage.getItem(STORAGE_KEYS.PIECE_THEME);
+        if (
+          rawSaved &&
+          isPaidShopPieceTheme(rawSaved) &&
+          !owned.includes(rawSaved as ShopPieceThemeId)
+        ) {
+          localStorage.setItem(STORAGE_KEYS.PIECE_THEME, 'neo');
+        }
+      } catch {
+        // Ignore
+      }
+    },
+    [downgradePaidPieceThemeToNeo, setPieceTheme],
+  );
+
   const changeAccountPassword = useCallback(
     async (params: { currentPassword?: string; newPassword: string }): Promise<string> => {
       const { user: updated, messageVi } = await apiChangePassword(params);
       persistUserLocalOnly(updated);
       const st = await apiFetchGemWalletStatus();
-      if (st) setGemWalletStatus(st);
+      applyServerGemStatus(updated.id, st);
       return messageVi;
     },
-    [persistUserLocalOnly],
+    [applyServerGemStatus, persistUserLocalOnly],
   );
 
   const upgradeGuestAccount = useCallback(
@@ -1228,42 +1337,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const { user: updated, messageVi } = await apiUpgradeGuestAccount(params);
       persistUserLocalOnly(updated);
       const st = await apiFetchGemWalletStatus();
-      if (st) {
-        setGemWalletStatus(st);
-        const owned = (st.ownedPieceThemes ?? []).filter((x): x is ShopPieceThemeId =>
-          VALID_SHOP_PIECE_THEMES.has(x),
-        );
-        setOwnedPieceThemes(owned);
-        writeOwnedPieceThemesHint(updated.id, owned);
-      }
-      setGemStatusResolvedUserId(updated.id);
+      applyServerGemStatus(updated.id, st);
       return messageVi;
     },
-    [persistUserLocalOnly],
-  );
-
-  const applyServerGemStatus = useCallback(
-    (uid: string | null, st: GemWalletStatus | null) => {
-      if (st) {
-        setGemWalletStatus(st);
-        const owned = (st.ownedPieceThemes ?? []).filter((x): x is ShopPieceThemeId =>
-          VALID_SHOP_PIECE_THEMES.has(x),
-        );
-        setOwnedPieceThemes(owned);
-        writeOwnedPieceThemesHint(uid, owned);
-      }
-      if (uid) {
-        setGemStatusResolvedUserId(uid);
-      }
-    },
-    [],
+    [applyServerGemStatus, persistUserLocalOnly],
   );
 
   const refreshGemWalletStatus = useCallback(async (): Promise<GemWalletStatus | null> => {
     const curUid = userRef.current?.id ?? null;
     if (!curUid) {
-      setGemWalletStatus(null);
-      setOwnedPieceThemes([]);
+      applyServerGemStatus(null, null);
       return null;
     }
     const st = await apiFetchGemWalletStatus();
@@ -1274,8 +1357,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const uid = user?.id ?? null;
     if (!uid) {
-      setGemWalletStatus(null);
-      setOwnedPieceThemes([]);
+      applyServerGemStatus(null, null);
       return;
     }
     let cancelled = false;
@@ -1302,32 +1384,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const claimDailyGemCheckin = useCallback(async () => {
     const out = await apiClaimDailyGemCheckin();
-    setGemWalletStatus(out.status);
+    const curUid = userRef.current?.id ?? null;
+    applyServerGemStatus(curUid, out.status);
     return {
       newlyClaimed: out.newlyClaimed,
       addedGems: out.addedGems,
       messageVi: out.messageVi,
     };
-  }, []);
+  }, [applyServerGemStatus]);
 
   const claimGemMilestone = useCallback(
     async (milestone: GemMilestoneKey) => {
       const out = await apiClaimGemMilestone(milestone);
-      setGemWalletStatus(out.status);
+      const curUid = userRef.current?.id ?? null;
+      applyServerGemStatus(curUid, out.status);
       return {
         newlyClaimed: out.newlyClaimed,
         addedGems: out.addedGems,
         messageVi: out.messageVi,
       };
     },
-    [],
+    [applyServerGemStatus],
   );
 
   const openVoiceChest = useCallback(async (): Promise<VoiceChestOpenResult> => {
     const out = await apiOpenVoiceChest();
-    setGemWalletStatus(out.status);
+    const curUid = userRef.current?.id ?? null;
+    applyServerGemStatus(curUid, out.status);
     return out;
-  }, []);
+  }, [applyServerGemStatus]);
 
   const commitChestVoiceUnlock = useCallback(
     (voiceId: SpecialVoiceId, autoEquip = false) => {
@@ -1418,12 +1503,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setUnlockedVoices({ ...EMPTY_UNLOCKED_VOICES });
     setVoiceStatusResolvedUserId(null);
     setGemWalletStatus(null);
+    ownedPieceThemesRef.current = [];
     setOwnedPieceThemes([]);
+    setVerifiedOwnedShopPieceThemes([]);
     setGemStatusResolvedUserId(null);
     setPieceShopOpen(false);
-    if (PIECE_THEMES[pieceTheme]?.shopPriceGems) {
-      setPieceTheme('neo');
-    }
+    downgradePaidPieceThemeToNeo();
     syncSpeechPreferences({
       internalVoiceCode: null,
       voiceGrants: {
