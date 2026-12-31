@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, Loader2, ShieldCheck, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
+import { Eye, EyeOff, Loader2, ShieldCheck, Volume2, VolumeX, X } from 'lucide-react';
 import { GemCrystalIcon } from '@/components/GemHubModal';
 import type { GemMilestoneKey, GemWalletStatus, UserProfile } from '@/shared/types';
 
@@ -16,6 +16,48 @@ const FIREWORK_PALETTES: ReadonlyArray<readonly [string, string, string]> = [
   ['#4CC9F0', '#B8F2E6', '#FFD166'], // Celestial Cyan & Gold
   ['#F72585', '#FF9E00', '#FFF3B0'], // Royal Festival Peony
   ['#06D6A0', '#A8F9DF', '#FFD166'], // Emerald Jade
+];
+
+interface CoupletScrollSpec {
+  id: string;
+  words: readonly [string, string, string, string];
+  seal: string;
+  delayMs: number;
+  offsetYClass: string;
+}
+
+const LEFT_COUPLET_SCROLLS: readonly CoupletScrollSpec[] = [
+  {
+    id: 'scroll-left-outer',
+    words: ['KHAI', 'XUÂN', 'ĐẠI', 'THẮNG'],
+    seal: 'LỘC',
+    delayMs: 40,
+    offsetYClass: 'md:-translate-y-4',
+  },
+  {
+    id: 'scroll-left-inner',
+    words: ['VẠN', 'SỰ', 'NHƯ', 'Ý'],
+    seal: 'PHÚC',
+    delayMs: 170,
+    offsetYClass: 'md:translate-y-3',
+  },
+];
+
+const RIGHT_COUPLET_SCROLLS: readonly CoupletScrollSpec[] = [
+  {
+    id: 'scroll-right-inner',
+    words: ['TẤN', 'TÀI', 'TẤN', 'LỘC'],
+    seal: 'TÀI',
+    delayMs: 170,
+    offsetYClass: 'md:translate-y-3',
+  },
+  {
+    id: 'scroll-right-outer',
+    words: ['KỲ', 'ĐẠO', 'THĂNG', 'HOA'],
+    seal: '2027',
+    delayMs: 40,
+    offsetYClass: 'md:-translate-y-4',
+  },
 ];
 
 type PetalKind = 'sakura' | 'mai';
@@ -124,6 +166,225 @@ function drawHeartNotchedPetal(
   ctx.fill();
 }
 
+/**
+ * Imperial Red-and-Gold Hanging Scroll (`Câu Đối Cuộn Đỏ Vàng` inspired by traditional East Asian / Vietnamese Tết scrolls):
+ * - Top & bottom 3D red lacquer cylindrical rollers with carved metallic gold filigree end-caps
+ * - Two miniature red lanterns with silk tassels hanging from the top roller's golden end-caps
+ * - Cream xuan-paper decorated with vermilion plum/peach blossom branches at top & bottom
+ * - Physically unrolls downward from 0px height to full height when `unrolled` becomes true
+ */
+const ImperialTetScroll: React.FC<{
+  spec: CoupletScrollSpec;
+  unrolled: boolean;
+  compact?: boolean;
+}> = ({ spec, unrolled, compact = false }) => {
+  const targetBodyHeight = compact ? 156 : 272;
+  const scrollWidthClass = compact ? 'w-[70px]' : 'w-[92px] lg:w-[104px]';
+  const rollerWidthClass = compact ? 'w-[86px]' : 'w-[114px] lg:w-[128px]';
+
+  return (
+    <div
+      data-testid={`newyear-couplet-${spec.id}`}
+      className={`pointer-events-none flex flex-col items-center transition-all duration-500 ${spec.offsetYClass} ${
+        unrolled ? 'opacity-100 scale-100' : 'opacity-0 scale-90'
+      }`}
+      style={{
+        transitionDelay: unrolled ? `${spec.delayMs}ms` : '0ms',
+      }}
+    >
+      {/* Top Cylindrical Red Lacquer Roller + Carved Gold End-Caps + 2 Hanging Mini Red Lanterns */}
+      <div className={`relative z-20 flex h-[18px] items-center justify-between ${rollerWidthClass}`}>
+        {/* Left Carved Gold End-Cap */}
+        <div
+          className="relative h-[20px] w-[13px] shrink-0 rounded-l-[4px] border border-[#FFF1A8]/55 shadow-md"
+          style={{
+            background:
+              'linear-gradient(180deg, #5A3A08 0%, #F7D056 32%, #FFF3B0 50%, #C78B16 76%, #4B2E05 100%)',
+          }}
+        >
+          {/* Mini Hanging Red Lantern (Left) */}
+          <div
+            className="absolute left-1/2 top-[19px] flex -translate-x-1/2 flex-col items-center"
+            style={{
+              transformOrigin: 'top center',
+              animation: unrolled ? 'ctTetLanternSway 3.1s ease-in-out infinite' : 'none',
+            }}
+          >
+            <div className="h-2 w-[1.5px] bg-[#F5C542]" />
+            <div className="h-[3px] w-[8px] rounded-full bg-[#F5C542]" />
+            <div
+              className="h-[11px] w-[13px] rounded-full border border-[#FDE68A]/65 shadow-[0_0_8px_rgba(239,68,68,0.65)]"
+              style={{
+                background:
+                  'radial-gradient(circle at 38% 35%, #FF7875 0%, #E11D2A 58%, #880912 100%)',
+              }}
+            />
+            <div className="h-[3px] w-[7px] rounded-full bg-[#F5C542]" />
+            <div className="h-3.5 w-[2px] rounded-b bg-gradient-to-b from-[#EF4444] to-[#B91C1C]" />
+          </div>
+        </div>
+
+        {/* Center Glossy Red Cylindrical Roller Bar */}
+        <div
+          className="h-[16px] flex-1 border-y border-[#F6C453]/65 shadow-[0_4px_10px_rgba(0,0,0,0.6)]"
+          style={{
+            background:
+              'linear-gradient(180deg, #7C080F 0%, #DC1E28 28%, #FF6B72 46%, #B8111A 74%, #5E050A 100%)',
+          }}
+        />
+
+        {/* Right Carved Gold End-Cap */}
+        <div
+          className="relative h-[20px] w-[13px] shrink-0 rounded-r-[4px] border border-[#FFF1A8]/55 shadow-md"
+          style={{
+            background:
+              'linear-gradient(180deg, #5A3A08 0%, #F7D056 32%, #FFF3B0 50%, #C78B16 76%, #4B2E05 100%)',
+          }}
+        >
+          {/* Mini Hanging Red Lantern (Right) */}
+          <div
+            className="absolute left-1/2 top-[19px] flex -translate-x-1/2 flex-col items-center"
+            style={{
+              transformOrigin: 'top center',
+              animation: unrolled ? 'ctTetLanternSway 3.1s ease-in-out 0.6s infinite' : 'none',
+            }}
+          >
+            <div className="h-2 w-[1.5px] bg-[#F5C542]" />
+            <div className="h-[3px] w-[8px] rounded-full bg-[#F5C542]" />
+            <div
+              className="h-[11px] w-[13px] rounded-full border border-[#FDE68A]/65 shadow-[0_0_8px_rgba(239,68,68,0.65)]"
+              style={{
+                background:
+                  'radial-gradient(circle at 38% 35%, #FF7875 0%, #E11D2A 58%, #880912 100%)',
+              }}
+            />
+            <div className="h-[3px] w-[7px] rounded-full bg-[#F5C542]" />
+            <div className="h-3.5 w-[2px] rounded-b bg-gradient-to-b from-[#EF4444] to-[#B91C1C]" />
+          </div>
+        </div>
+      </div>
+
+      {/* Unrolling Silk & Cream Xuan-Paper Body */}
+      <div
+        className={`relative z-10 overflow-hidden shadow-[0_14px_32px_rgba(0,0,0,0.68)] ${scrollWidthClass}`}
+        style={{
+          height: unrolled ? `${targetBodyHeight}px` : '0px',
+          transition: `height 820ms cubic-bezier(0.22, 1, 0.36, 1) ${spec.delayMs + 70}ms`,
+          background: 'linear-gradient(90deg, #B8111A 0%, #DF1F29 50%, #B8111A 100%)',
+          padding: compact ? '4px' : '6px',
+          borderLeft: '1px solid rgba(246,196,83,0.5)',
+          borderRight: '1px solid rgba(246,196,83,0.5)',
+        }}
+      >
+        {/* Inner Gold Frame + Cream Parchment */}
+        <div
+          className="relative flex h-full w-full flex-col items-center justify-between overflow-hidden rounded-[2px] py-2.5"
+          style={{
+            height: `${targetBodyHeight - (compact ? 8 : 12)}px`,
+            border: '1.5px solid #E5A92E',
+            background:
+              'linear-gradient(180deg, #FFFDF5 0%, #FBF0D4 50%, #FFF9E6 100%)',
+          }}
+        >
+          {/* Top Vermilion Plum Blossom Branch SVG */}
+          <svg
+            viewBox="0 0 100 36"
+            className="pointer-events-none absolute inset-x-0 top-0 w-full opacity-85"
+            aria-hidden="true"
+          >
+            <path
+              d="M0,4 Q32,12 58,24 M28,10 Q42,22 38,31 M45,17 Q68,14 84,22"
+              stroke="#C81E28"
+              strokeWidth="1.7"
+              fill="none"
+              strokeLinecap="round"
+            />
+            <circle cx="58" cy="24" r="4.2" fill="#E11D2A" />
+            <circle cx="58" cy="24" r="1.4" fill="#FDE68A" />
+            <circle cx="38" cy="30" r="3.4" fill="#EF4444" />
+            <circle cx="72" cy="17" r="3.6" fill="#DC2626" />
+            <circle cx="85" cy="22" r="2.8" fill="#F43F5E" />
+            <circle cx="18" cy="14" r="3.2" fill="#E11D2A" />
+          </svg>
+
+          {/* Vertical Festive Tết Calligraphy Words */}
+          <div
+            className={`relative z-10 my-auto flex flex-col items-center justify-center ${
+              compact ? 'gap-1 pt-1' : 'gap-2.5 pt-2'
+            }`}
+          >
+            {spec.words.map((word, idx) => (
+              <span
+                key={`${spec.id}-${idx}`}
+                style={{ fontFamily: "'Noto Serif', 'Times New Roman', serif" }}
+                className={`font-extrabold tracking-normal text-[#9E0E17] drop-shadow-[0_1px_0_rgba(245,184,46,0.45)] ${
+                  compact ? 'text-[11px]' : 'text-[14px] lg:text-[15px]'
+                }`}
+              >
+                {word}
+              </span>
+            ))}
+
+            {/* Traditional Vermilion Square Seal Stamp at Bottom of Calligraphy */}
+            <span
+              className={`mt-0.5 inline-flex items-center justify-center rounded-[2px] border border-[#991B1B] bg-[#C81E28] font-mono font-black text-[#FFF7D6] shadow-sm ${
+                compact ? 'px-1 py-0.5 text-[7.5px]' : 'px-1.5 py-0.5 text-[9px]'
+              }`}
+            >
+              {spec.seal}
+            </span>
+          </div>
+
+          {/* Bottom Vermilion Plum Blossom Branch SVG */}
+          <svg
+            viewBox="0 0 100 34"
+            className="pointer-events-none absolute inset-x-0 bottom-0 w-full opacity-85"
+            aria-hidden="true"
+          >
+            <path
+              d="M100,31 Q65,24 36,12 M68,25 Q54,14 58,6 M48,18 Q26,22 14,15"
+              stroke="#C81E28"
+              strokeWidth="1.6"
+              fill="none"
+              strokeLinecap="round"
+            />
+            <circle cx="36" cy="12" r="4" fill="#E11D2A" />
+            <circle cx="36" cy="12" r="1.3" fill="#FDE68A" />
+            <circle cx="58" cy="7" r="3.1" fill="#EF4444" />
+            <circle cx="22" cy="18" r="3.4" fill="#DC2626" />
+            <circle cx="80" cy="22" r="3" fill="#E11D2A" />
+          </svg>
+        </div>
+      </div>
+
+      {/* Bottom Cylindrical Red Lacquer Roller + Carved Gold End-Caps (Travels downward as scroll unrolls!) */}
+      <div className={`relative z-20 flex h-[17px] items-center justify-between ${rollerWidthClass}`}>
+        <div
+          className="h-[19px] w-[13px] shrink-0 rounded-l-[4px] border border-[#FFF1A8]/55 shadow-md"
+          style={{
+            background:
+              'linear-gradient(180deg, #5A3A08 0%, #F7D056 32%, #FFF3B0 50%, #C78B16 76%, #4B2E05 100%)',
+          }}
+        />
+        <div
+          className="h-[15px] flex-1 border-y border-[#F6C453]/65 shadow-[0_6px_14px_rgba(0,0,0,0.75)]"
+          style={{
+            background:
+              'linear-gradient(180deg, #7C080F 0%, #DC1E28 28%, #FF6B72 46%, #B8111A 74%, #5E050A 100%)',
+          }}
+        />
+        <div
+          className="h-[19px] w-[13px] shrink-0 rounded-r-[4px] border border-[#FFF1A8]/55 shadow-md"
+          style={{
+            background:
+              'linear-gradient(180deg, #5A3A08 0%, #F7D056 32%, #FFF3B0 50%, #C78B16 76%, #4B2E05 100%)',
+          }}
+        />
+      </div>
+    </div>
+  );
+};
+
 export const NewYear2027LixiModal: React.FC<{
   open: boolean;
   user: UserProfile;
@@ -148,9 +409,6 @@ export const NewYear2027LixiModal: React.FC<{
   onClose,
 }) => {
   const lixiMeta = status?.milestones?.newYear2027Lixi;
-  const minGems = lixiMeta?.minGems ?? 7;
-  const maxGems = lixiMeta?.maxGems ?? 17;
-  const rangeLabel = `${minGems}–${maxGems}`;
 
   const [envelopeOpened, setEnvelopeOpened] = useState(false);
   const [claiming, setClaiming] = useState(false);
@@ -182,7 +440,7 @@ export const NewYear2027LixiModal: React.FC<{
       user.provider === 'google',
   );
   const alreadyClaimed = Boolean(lixiMeta?.claimed);
-  const displayAwardedGems = awardedGems ?? lixiMeta?.claimedGems ?? minGems;
+  const displayAwardedGems = awardedGems ?? lixiMeta?.claimedGems ?? null;
 
   const getWebAudio = useCallback((): AudioContext | null => {
     if (audioMutedRef.current) return null;
@@ -301,30 +559,31 @@ export const NewYear2027LixiModal: React.FC<{
     }
   }, [getWebAudio]);
 
-  const playEnvelopeOpenGuzhengSfx = useCallback(() => {
+  const playEnvelopeAndScrollUnfurlSfx = useCallback(() => {
     const ctx = getWebAudio();
     if (!ctx) return;
     try {
       const t0 = ctx.currentTime;
-      const len = Math.floor(ctx.sampleRate * 0.24);
+      const len = Math.floor(ctx.sampleRate * 0.55);
       const buf = ctx.createBuffer(1, len, ctx.sampleRate);
       const data = buf.getChannelData(0);
       for (let i = 0; i < len; i += 1) {
         data[i] = Math.random() * 2 - 1;
       }
 
-      // 1. Crisp red-envelope paper slide
+      // 1. Crisp red-envelope paper slide + 4 silk scrolls unfurling whoosh
       const paper = ctx.createBufferSource();
       paper.buffer = buf;
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(1400, t0);
-      bp.frequency.linearRampToValueAtTime(3200, t0 + 0.2);
-      bp.Q.value = 1.85;
+      bp.frequency.setValueAtTime(1350, t0);
+      bp.frequency.linearRampToValueAtTime(2400, t0 + 0.18);
+      bp.frequency.exponentialRampToValueAtTime(680, t0 + 0.52);
+      bp.Q.value = 1.65;
       const pg = ctx.createGain();
       pg.gain.setValueAtTime(0.01, t0);
-      pg.gain.linearRampToValueAtTime(0.18, t0 + 0.05);
-      pg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.22);
+      pg.gain.linearRampToValueAtTime(0.18, t0 + 0.06);
+      pg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.54);
       paper.connect(bp).connect(pg).connect(ctx.destination);
       paper.start(t0);
 
@@ -405,7 +664,6 @@ export const NewYear2027LixiModal: React.FC<{
         userInteractedRef.current = true;
       })
       .catch(() => {
-        // Browser blocked unprompted autoplay on cold F5 reload -> start immediately on first touch/click/key
         window.addEventListener('pointerdown', resumeOnFirstGesture, { capture: true, once: true });
         window.addEventListener('keydown', resumeOnFirstGesture, { capture: true, once: true });
         window.addEventListener('touchstart', resumeOnFirstGesture, { capture: true, once: true });
@@ -614,7 +872,6 @@ export const NewYear2027LixiModal: React.FC<{
       salvoTimersRef.current.push(t0);
     };
 
-    // Immediate opening blooms so the sky is festive from frame 1
     burstFirework(
       canvas.width * 0.18,
       canvas.height * 0.24,
@@ -660,7 +917,6 @@ export const NewYear2027LixiModal: React.FC<{
       windBoostX *= 0.96;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      // 1. Radial sky glow flashes
       ctx.globalCompositeOperation = 'lighter';
       for (let i = flashes.length - 1; i >= 0; i -= 1) {
         const f = flashes[i];
@@ -677,7 +933,6 @@ export const NewYear2027LixiModal: React.FC<{
         if (f.alpha <= 0) flashes.splice(i, 1);
       }
 
-      // 2. Rising firework rockets
       for (let i = rockets.length - 1; i >= 0; i -= 1) {
         const r = rockets[i];
         r.x += r.vx;
@@ -702,7 +957,6 @@ export const NewYear2027LixiModal: React.FC<{
         }
       }
 
-      // 3. Blooming firework sparks with multi-point trails & glitter
       for (let i = sparks.length - 1; i >= 0; i -= 1) {
         const s = sparks[i];
         s.vx *= s.drag;
@@ -736,7 +990,6 @@ export const NewYear2027LixiModal: React.FC<{
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
 
-      // 4. 3D Fluttering Blossom Petals (Hoa Đào hồng & Hoa Mai vàng)
       const breeze = Math.sin(timeTick * 0.85) * 0.48 + windBoostX;
       for (let i = 0; i < petals.length; i += 1) {
         const p = petals[i];
@@ -763,7 +1016,6 @@ export const NewYear2027LixiModal: React.FC<{
         ctx.restore();
       }
 
-      // 5. Celebration Petal & Gold Foil Cannon Ribbons
       for (let i = ribbons.length - 1; i >= 0; i -= 1) {
         const rb = ribbons[i];
         rb.vx *= 0.985;
@@ -815,7 +1067,7 @@ export const NewYear2027LixiModal: React.FC<{
 
     if (envelopeOpened || alreadyClaimed) {
       setEnvelopeOpened(true);
-      playEnvelopeOpenGuzhengSfx();
+      playEnvelopeAndScrollUnfurlSfx();
       playSpringWindChimeSfx();
       envelopeBurstFnRef.current?.();
       return;
@@ -835,7 +1087,7 @@ export const NewYear2027LixiModal: React.FC<{
         setAwardedGems(res.addedGems);
       }
       setEnvelopeOpened(true);
-      playEnvelopeOpenGuzhengSfx();
+      playEnvelopeAndScrollUnfurlSfx();
       playSpringWindChimeSfx();
       envelopeBurstFnRef.current?.();
     } catch (err) {
@@ -876,7 +1128,7 @@ export const NewYear2027LixiModal: React.FC<{
         setAwardedGems(res.addedGems);
       }
       setEnvelopeOpened(true);
-      playEnvelopeOpenGuzhengSfx();
+      playEnvelopeAndScrollUnfurlSfx();
       playSpringWindChimeSfx();
       envelopeBurstFnRef.current?.();
     } catch (err) {
@@ -895,26 +1147,28 @@ export const NewYear2027LixiModal: React.FC<{
       data-testid="newyear-2027-lixi-modal"
       role="dialog"
       aria-modal="true"
-      aria-label="Lì Xì Khai Xuân Đầu Năm Mới 01/01/2027"
+      aria-label="Quà Lì Xì Đầu Năm Mới 2027"
       className="fixed inset-0 z-[75] flex flex-col items-center justify-center overflow-hidden select-none"
       style={{
         background:
           'radial-gradient(circle at 50% 24%, rgba(62, 14, 24, 0.94) 0%, rgba(20, 12, 22, 0.96) 58%, rgba(9, 8, 13, 0.98) 100%)',
       }}
     >
+      <style>{`
+        @keyframes ctTetLanternSway {
+          0%, 100% { transform: translateX(-50%) rotate(-5deg); }
+          50% { transform: translateX(-50%) rotate(5deg); }
+        }
+      `}</style>
+
       {/* Full-Viewport Fireworks & 3D Sakura/Mai Blossom Petals Canvas */}
       <canvas
         ref={canvasRef}
         className="absolute inset-0 h-full w-full cursor-pointer"
       />
 
-      {/* Top HUD Controls (Music Toggle + Close Button) */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 mx-auto flex w-full max-w-5xl items-center justify-between px-4 pt-4 sm:px-6">
-        <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-[#F6C453]/35 bg-[#1B1014]/80 px-3.5 py-1.5 text-xs font-extrabold tracking-wide text-[#FDE68A] shadow-lg backdrop-blur">
-          <Sparkles className="h-3.5 w-3.5 text-[#F6C453]" />
-          <span>KHAI XUÂN ĐẦU NĂM · 01/01/2027</span>
-        </div>
-
+      {/* Top-Right HUD Controls ONLY (Top-Left 'KHAI XUÂN ĐẦU NĂM' pill removed per user request) */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 mx-auto flex w-full max-w-6xl items-center justify-end px-4 pt-4 sm:px-6">
         <div className="pointer-events-auto flex items-center gap-2">
           <button
             type="button"
@@ -948,9 +1202,10 @@ export const NewYear2027LixiModal: React.FC<{
         </div>
       </div>
 
-      {/* Center Interactive 3D Lì Xì Red Envelope Stage */}
-      <div className="pointer-events-none relative z-10 flex w-full max-w-md flex-col items-center px-4 pt-10">
-        <div className="mb-3 text-center">
+      {/* Main Stage Shifted Slightly Higher (-mt-7 sm:-mt-9) + Flanked by 4 Unrolling Imperial Scrolls */}
+      <div className="pointer-events-none relative z-10 -mt-6 flex w-full max-w-6xl flex-col items-center px-3 sm:-mt-8 sm:px-6">
+        {/* Heading Block — Guaranteed Clear Above Opened Flap & Reward Slip */}
+        <div className="text-center">
           <h2 className="text-xl font-black tracking-tight text-[#FFF7D6] drop-shadow-[0_2px_12px_rgba(245,158,11,0.35)] sm:text-2xl">
             {envelopeOpened ? 'Lộc Xuân Đã Vào Ví!' : 'Quà Lì Xì Đầu Năm Mới 2027'}
           </h2>
@@ -961,142 +1216,211 @@ export const NewYear2027LixiModal: React.FC<{
           </p>
         </div>
 
-        {/* 3D Lacquer Red Envelope */}
-        <div
-          className="pointer-events-auto relative mt-14 h-[268px] w-[224px] cursor-pointer transition-transform duration-300 hover:scale-[1.02]"
-          style={{ perspective: '1050px' }}
-          onClick={() => {
-            if (!showSecurityStep) {
-              void executeOpenAndClaim();
-            }
-          }}
-        >
-          {/* Ambient Golden Halo */}
-          <div
-            className="pointer-events-none absolute -inset-5 rounded-3xl opacity-75 blur-2xl transition-opacity duration-500"
-            style={{
-              background: envelopeOpened
-                ? 'radial-gradient(circle, rgba(253,224,71,0.55) 0%, rgba(225,29,72,0.18) 70%, transparent 100%)'
-                : 'radial-gradient(circle, rgba(245,158,11,0.34) 0%, rgba(190,18,60,0.15) 70%, transparent 100%)',
-            }}
-          />
+        {/* 5-Column Stage on Tablet/Desktop: [2 Left Scrolls] — [3D Lì Xì Envelope] — [2 Right Scrolls] */}
+        <div className="mt-4 flex w-full items-center justify-center gap-4 md:gap-7 lg:gap-11">
+          {/* Left Pair of Unrolling Scrolls (Desktop/Tablet) */}
+          <div className="hidden md:flex md:items-start md:gap-3.5 lg:gap-5">
+            {LEFT_COUPLET_SCROLLS.map((spec) => (
+              <ImperialTetScroll
+                key={spec.id}
+                spec={spec}
+                unrolled={envelopeOpened}
+              />
+            ))}
+          </div>
 
-          {/* Envelope Back */}
-          <div
-            className="absolute inset-0 rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.72)]"
-            style={{
-              background: 'linear-gradient(180deg, #990F17 0%, #6B070E 100%)',
-              border: '2px solid #F6C453',
-            }}
-          />
+          {/* Center Interactive 3D Lì Xì Envelope (With Clean Headroom & Fixed Flap Z-Order!) */}
+          <div className="flex flex-col items-center">
+            <div
+              className="pointer-events-auto relative h-[256px] w-[220px] cursor-pointer transition-all duration-500 hover:scale-[1.02]"
+              style={{
+                perspective: '1050px',
+                marginTop: envelopeOpened ? '86px' : '22px',
+              }}
+              onClick={() => {
+                if (!showSecurityStep) {
+                  void executeOpenAndClaim();
+                }
+              }}
+            >
+              {/* Ambient Golden Halo */}
+              <div
+                className="pointer-events-none absolute -inset-5 rounded-3xl opacity-75 blur-2xl transition-opacity duration-500"
+                style={{
+                  background: envelopeOpened
+                    ? 'radial-gradient(circle, rgba(253,224,71,0.55) 0%, rgba(225,29,72,0.18) 70%, transparent 100%)'
+                    : 'radial-gradient(circle, rgba(245,158,11,0.34) 0%, rgba(190,18,60,0.15) 70%, transparent 100%)',
+                }}
+              />
 
-          {/* Sliding Golden Blessing & +20 Gems Slip Inside */}
-          <div
-            data-testid="newyear-lixi-reward-card"
-            className="absolute inset-x-3 top-4 z-10 rounded-xl p-3.5 text-center shadow-2xl"
-            style={{
-              background: 'linear-gradient(180deg, #FFFDF5 0%, #FDE69E 100%)',
-              border: '1.5px solid #D9941A',
-              color: '#7C1016',
-              opacity: envelopeOpened ? 1 : 0,
-              transform: envelopeOpened
-                ? 'translateY(-94px) scale(1.04)'
-                : 'translateY(12px) scale(0.94)',
-              transition:
-                'transform 0.62s cubic-bezier(0.22, 1, 0.36, 1) 0.1s, opacity 0.32s ease 0.06s',
-            }}
-          >
-            <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#B45309]">
-              Chúc Mừng Năm Mới
-            </div>
-            <div className="mt-1 inline-flex items-center justify-center gap-1.5 rounded-full border border-[#F59E0B]/45 bg-[#FFF8DC] px-3 py-1 text-xl font-black text-[#BE123C] shadow-inner">
-              <span>+{displayAwardedGems}</span>
-              <GemCrystalIcon className="h-5 w-5" />
-              <span className="text-sm font-extrabold">Gems</span>
-            </div>
-            <div className="mt-1.5 text-xs font-bold text-[#78350F]">
-              Tấn tài tấn lộc · Đắc thắng 2027
+              {/* Opened Flap Back-Lining (z-[4] BEHIND the reward card so it NEVER covers +Gems or heading!) */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 rounded-b-2xl"
+                style={{
+                  height: '82px',
+                  zIndex: 4,
+                  background: 'linear-gradient(0deg, #7A0910 0%, #A31019 100%)',
+                  clipPath: 'polygon(0 100%, 100% 100%, 100% 58%, 50% 0, 0 58%)',
+                  transformOrigin: 'bottom center',
+                  opacity: envelopeOpened ? 1 : 0,
+                  transform: envelopeOpened
+                    ? 'translateY(-81px) scaleY(1)'
+                    : 'translateY(-81px) scaleY(0.05)',
+                  transition:
+                    'transform 0.48s cubic-bezier(0.22, 1, 0.36, 1) 0.08s, opacity 0.2s ease 0.08s',
+                }}
+              />
+
+              {/* Envelope Back Wall */}
+              <div
+                className="absolute inset-0 rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.72)]"
+                style={{
+                  zIndex: 6,
+                  background: 'linear-gradient(180deg, #8A0C14 0%, #64060C 100%)',
+                  border: '2px solid #F6C453',
+                }}
+              />
+
+              {/* Sliding Golden Blessing & +Gems Slip (z-[15]: strictly IN FRONT OF opened flap z-[4] & BEHIND front pocket z-[20]!) */}
+              <div
+                data-testid="newyear-lixi-reward-card"
+                className="absolute inset-x-3 top-3 rounded-xl px-3 py-3 text-center shadow-2xl"
+                style={{
+                  zIndex: 15,
+                  background: 'linear-gradient(180deg, #FFFDF5 0%, #FDE69E 100%)',
+                  border: '1.5px solid #D9941A',
+                  color: '#7C1016',
+                  opacity: envelopeOpened ? 1 : 0,
+                  pointerEvents: envelopeOpened ? 'auto' : 'none',
+                  transform: envelopeOpened
+                    ? 'translateY(-76px) scale(1.03)'
+                    : 'translateY(18px) scale(0.94)',
+                  transition:
+                    'transform 0.58s cubic-bezier(0.22, 1, 0.36, 1) 0.14s, opacity 0.28s ease 0.1s',
+                }}
+              >
+                <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#B45309]">
+                  Chúc Mừng Năm Mới
+                </div>
+                <div className="mt-1 inline-flex items-center justify-center gap-1.5 rounded-full border border-[#F59E0B]/45 bg-[#FFF8DC] px-3 py-1 text-xl font-black text-[#BE123C] shadow-inner">
+                  <span>+{displayAwardedGems ?? ''}</span>
+                  <GemCrystalIcon className="h-5 w-5" />
+                  <span className="text-sm font-extrabold">Gems</span>
+                </div>
+                <div className="mt-1.5 text-[11.5px] font-bold text-[#78350F]">
+                  Tấn tài tấn lộc · Đắc thắng 2027
+                </div>
+              </div>
+
+              {/* Front Lacquer Pocket (z-[20]) — NO random range revealed! */}
+              <div
+                className="absolute inset-x-0 bottom-0 flex h-[178px] flex-col items-center justify-end overflow-hidden rounded-b-2xl pb-4"
+                style={{
+                  zIndex: 20,
+                  background:
+                    'linear-gradient(165deg, #E11D2A 0%, #B9101C 58%, #880912 100%)',
+                  border: '2px solid #F6C453',
+                  borderTop: '1px solid rgba(255, 224, 140, 0.55)',
+                }}
+              >
+                <div
+                  className="pointer-events-none absolute -bottom-12 h-32 w-32 rounded-full opacity-15"
+                  style={{ border: '4px solid #FFD86B' }}
+                />
+                <div
+                  className="pointer-events-none absolute top-4 h-11 w-11 rotate-45 rounded-lg opacity-15"
+                  style={{ border: '2px solid #FFD86B' }}
+                />
+
+                <div className="text-xs font-black uppercase tracking-[0.2em] text-[#FDE68A]">
+                  DUCKCHESS 2027
+                </div>
+                <div className="mt-1 rounded-full bg-black/25 px-3 py-1 text-xs font-bold text-[#FFF3C4]">
+                  {claiming
+                    ? 'Đang mở lộc xuân...'
+                    : envelopeOpened
+                      ? `Số dư ví: ${status?.balance ?? displayAwardedGems ?? 0} Gems`
+                      : 'Chạm phong bao để mở'}
+                </div>
+              </div>
+
+              {/* Closed Front Top Flap (Folds up to 90deg and hands off cleanly to back-lining z-[4] so it NEVER blocks the card!) */}
+              <div
+                className="pointer-events-none absolute inset-x-0 top-0 h-[104px] rounded-t-2xl"
+                style={{
+                  zIndex: 30,
+                  background: 'linear-gradient(180deg, #F42A38 0%, #C61420 100%)',
+                  clipPath: 'polygon(0 0, 100% 0, 100% 42%, 50% 100%, 0 42%)',
+                  borderTop: '2px solid #F6C453',
+                  transformOrigin: 'top center',
+                  opacity: envelopeOpened ? 0 : 1,
+                  transform: envelopeOpened ? 'rotateX(95deg)' : 'rotateX(0deg)',
+                  transition:
+                    'transform 0.26s ease-in, opacity 0.12s ease 0.18s',
+                }}
+              />
+
+              {/* Gold Wax Seal Button */}
+              <button
+                type="button"
+                data-testid="newyear-open-lixi-seal-btn"
+                disabled={claiming}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void executeOpenAndClaim();
+                }}
+                className="absolute left-1/2 top-[96px] z-40 flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full text-[#7F1017] shadow-[0_0_22px_rgba(255,209,102,0.75)] transition-all duration-300 hover:scale-110 disabled:opacity-75"
+                style={{
+                  background:
+                    'radial-gradient(circle at 32% 30%, #FFF6C2 0%, #F5B82E 58%, #C2780C 100%)',
+                  border: '2.5px solid #FFF8DC',
+                  opacity: envelopeOpened ? 0 : 1,
+                  pointerEvents: envelopeOpened ? 'none' : 'auto',
+                  transform: envelopeOpened
+                    ? 'translate(-50%, -50%) scale(1.45) rotate(120deg)'
+                    : 'translate(-50%, -50%) scale(1)',
+                }}
+              >
+                {claiming ? (
+                  <Loader2 className="h-5 w-5 animate-spin text-[#7F1017]" />
+                ) : (
+                  <>
+                    <span className="text-[11px] font-black leading-none tracking-tight">
+                      LỘC 2027
+                    </span>
+                    <span className="mt-0.5 text-xs font-black leading-none">MỞ</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
 
-          {/* Front Lacquer Pocket */}
-          <div
-            className="absolute inset-x-0 bottom-0 z-20 flex h-[192px] flex-col items-center justify-end overflow-hidden rounded-b-2xl pb-4"
-            style={{
-              background:
-                'linear-gradient(165deg, #E11D2A 0%, #B9101C 58%, #880912 100%)',
-              border: '2px solid #F6C453',
-              borderTop: '1px solid rgba(255, 224, 140, 0.55)',
-            }}
-          >
-            {/* Subtle Traditional Coin Lattice Crest */}
-            <div
-              className="pointer-events-none absolute -bottom-12 h-32 w-32 rounded-full opacity-15"
-              style={{ border: '4px solid #FFD86B' }}
-            />
-            <div
-              className="pointer-events-none absolute top-4 h-12 w-12 rotate-45 rounded-lg opacity-15"
-              style={{ border: '2px solid #FFD86B' }}
-            />
-
-            <div className="text-xs font-black uppercase tracking-[0.2em] text-[#FDE68A]">
-              DUCKCHESS 2027
-            </div>
-            <div className="mt-1 rounded-full bg-black/25 px-3 py-1 text-xs font-bold text-[#FFF3C4]">
-              {claiming
-                ? 'Đang mở lộc xuân...'
-                : envelopeOpened
-                  ? `Số dư ví: ${status?.balance ?? displayAwardedGems} Gems`
-                  : `Lộc ngẫu nhiên ${rangeLabel} Gems`}
-            </div>
+          {/* Right Pair of Unrolling Scrolls (Desktop/Tablet) */}
+          <div className="hidden md:flex md:items-start md:gap-3.5 lg:gap-5">
+            {RIGHT_COUPLET_SCROLLS.map((spec) => (
+              <ImperialTetScroll
+                key={spec.id}
+                spec={spec}
+                unrolled={envelopeOpened}
+              />
+            ))}
           </div>
-
-          {/* Top 3D Flip Flap */}
-          <div
-            className="absolute inset-x-0 top-0 z-30 h-[112px] rounded-t-2xl"
-            style={{
-              background: 'linear-gradient(180deg, #F42A38 0%, #C61420 100%)',
-              clipPath: 'polygon(0 0, 100% 0, 100% 42%, 50% 100%, 0 42%)',
-              borderTop: '2px solid #F6C453',
-              transformOrigin: 'top center',
-              transform: envelopeOpened ? 'rotateX(180deg)' : 'rotateX(0deg)',
-              transition: 'transform 0.52s cubic-bezier(0.34, 1.56, 0.64, 1)',
-            }}
-          />
-
-          {/* Gold Wax Seal Button */}
-          <button
-            type="button"
-            data-testid="newyear-open-lixi-seal-btn"
-            disabled={claiming}
-            onClick={(e) => {
-              e.stopPropagation();
-              void executeOpenAndClaim();
-            }}
-            className="absolute left-1/2 top-[102px] z-40 flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full text-[#7F1017] shadow-[0_0_22px_rgba(255,209,102,0.75)] transition-all duration-300 hover:scale-110 disabled:opacity-75"
-            style={{
-              background:
-                'radial-gradient(circle at 32% 30%, #FFF6C2 0%, #F5B82E 58%, #C2780C 100%)',
-              border: '2.5px solid #FFF8DC',
-              opacity: envelopeOpened ? 0 : 1,
-              pointerEvents: envelopeOpened ? 'none' : 'auto',
-              transform: envelopeOpened
-                ? 'translate(-50%, -50%) scale(1.45) rotate(120deg)'
-                : 'translate(-50%, -50%) scale(1)',
-            }}
-          >
-            {claiming ? (
-              <Loader2 className="h-5 w-5 animate-spin text-[#7F1017]" />
-            ) : (
-              <>
-                <span className="text-[11px] font-black leading-none tracking-tight">
-                  LỘC 2027
-                </span>
-                <span className="mt-0.5 text-xs font-black leading-none">MỞ</span>
-              </>
-            )}
-          </button>
         </div>
+
+        {/* Mobile Compact 4-Scroll Row (On < 768px screens when opened) */}
+        {envelopeOpened && (
+          <div className="mt-3 flex items-start justify-center gap-2 md:hidden">
+            {[...LEFT_COUPLET_SCROLLS, ...RIGHT_COUPLET_SCROLLS].map((spec) => (
+              <ImperialTetScroll
+                key={`mob-${spec.id}`}
+                spec={spec}
+                unrolled={envelopeOpened}
+                compact
+              />
+            ))}
+          </div>
+        )}
 
         {/* Inline Account Protection Prompt for Unsecured Quick/Guest Accounts */}
         {showSecurityStep && !envelopeOpened && (
@@ -1106,7 +1430,7 @@ export const NewYear2027LixiModal: React.FC<{
           >
             <div className="flex items-center gap-2 text-xs font-extrabold text-[#FDE68A]">
               <ShieldCheck className="h-4 w-4 shrink-0 text-[#81B64C]" />
-              <span>Đặt mật khẩu lưu ví để mở Lì Xì nhận {rangeLabel} Gems</span>
+              <span>Đặt mật khẩu lưu ví để mở Lì Xì Đầu Năm</span>
             </div>
             <div className="mt-2.5 space-y-2">
               <input
@@ -1163,7 +1487,7 @@ export const NewYear2027LixiModal: React.FC<{
           </div>
         )}
 
-        {/* Primary Action Footer */}
+        {/* Primary Action Footer (NO Gem range disclosed before opening!) */}
         <div className="pointer-events-auto mt-5 flex flex-wrap items-center justify-center gap-2.5">
           {!envelopeOpened ? (
             !showSecurityStep && (
@@ -1180,7 +1504,7 @@ export const NewYear2027LixiModal: React.FC<{
                     <span>Đang mở Lì Xì...</span>
                   </>
                 ) : (
-                  <span>🧧 Mở Lì Xì Lộc Xuân ({rangeLabel} Gems)</span>
+                  <span>🧧 Mở Lì Xì Đầu Năm</span>
                 )}
               </button>
             )

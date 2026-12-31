@@ -161,7 +161,7 @@ describe('New Year 01/01/2027 Lì Xì Login Gift (Random 7–17 Gems, BGM & MIT 
         db.claimGemMilestone(player.id, 'newyear_lixi_2027', TEST_ENV, beforeNewYearVnMs),
       ).toThrow(/01\/01\/2027/);
 
-      // 2. On 01/01/2027 VN -> activeToday true, deterministic roll 0.5 -> 12 Gems
+      // 2. On 01/01/2027 VN -> activeToday true, hidden range (no minGems/maxGems leaked), deterministic roll 0.5 -> 12 Gems
       const stDuring = db.getGemWalletStatus(player.id, TEST_ENV, onNewYearDayVnMs);
       expect(stDuring.milestones.newYear2027Lixi).toEqual({
         eventDateVn: '2027-01-01',
@@ -169,8 +169,6 @@ describe('New Year 01/01/2027 Lì Xì Login Gift (Random 7–17 Gems, BGM & MIT 
         eligible: true,
         claimed: false,
         claimedGems: null,
-        minGems: 7,
-        maxGems: 17,
       });
 
       const claim1 = db.claimGemMilestone(

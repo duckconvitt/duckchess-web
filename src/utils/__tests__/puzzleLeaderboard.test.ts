@@ -126,11 +126,13 @@ describe('Puzzle Leaderboard (Daily / Monthly / Total UTC+7), Anti-Cheat & Autom
     // December 2026 ('2026-12'): activeForPeriod MUST be false ("tháng này chưa có, bắt đầu từ tháng sau")
     expect(getPuzzleRankRewardSpec('month', '2026-12', 1)).toMatchObject({
       rewardKind: 'voice_choice',
+      labelVi: 'Rương Tự Chọn Voice',
       activeForPeriod: false,
     });
     // January 2027 ('2027-01'): activeForPeriod MUST be true!
     expect(getPuzzleRankRewardSpec('month', '2027-01', 1)).toMatchObject({
       rewardKind: 'voice_choice',
+      labelVi: 'Rương Tự Chọn Voice',
       activeForPeriod: true,
     });
     expect(getPuzzleRankRewardSpec('month', '2027-01', 2)?.gemAmount).toBe(10);

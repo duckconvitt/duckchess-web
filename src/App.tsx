@@ -233,6 +233,31 @@ export function App() {
   const isSettingsActive = activeTab === 'settings';
   const feedbackFormUrl = buildMahiruFeedbackFormUrl(user);
 
+  const desktopGemHudPill = (
+    <GemBalancePill
+      balance={gemWalletStatus?.balance ?? 0}
+      canCheckInToday={Boolean(gemWalletStatus && !gemWalletStatus.checkedInToday)}
+      canClaimNewYearLixi={canClaimNewYearLixi}
+      onOpenNewYearLixi={() => {
+        stopSpeech();
+        setLixiModalOpen(true);
+      }}
+      onOpenShop={openPieceShop}
+      onOpenChest={() => {
+        setGemModalTab('chest');
+        setGemModalOpen(true);
+      }}
+      onOpenRewards={() => {
+        setGemModalTab('rewards');
+        setGemModalOpen(true);
+      }}
+      onOpenDonate={() => {
+        setGemModalTab('donate');
+        setGemModalOpen(true);
+      }}
+    />
+  );
+
   return (
     <div className="min-h-screen bg-[#302E2B] text-[#EBEBEB] lg:flex">
       {/* Sleek Modern Game Rail Sidebar (Left) */}
@@ -710,34 +735,15 @@ export function App() {
 
       {/* Main Workspace — Top-Right Game HUD Row + Full Viewport Responsive Stage */}
       <main className="relative flex flex-1 min-w-0 flex-col px-2 py-2 sm:px-3 lg:px-4">
-        {/* Desktop Top-Right Game Currency HUD Bar (never overlaps Khiên Gia Sư or card headers) */}
-        <div
-          data-testid="desktop-top-right-gem-hud"
-          className="mx-auto hidden w-full max-w-[1960px] shrink-0 items-center justify-end pb-1.5 lg:flex"
-        >
-          <GemBalancePill
-            balance={gemWalletStatus?.balance ?? 0}
-            canCheckInToday={Boolean(gemWalletStatus && !gemWalletStatus.checkedInToday)}
-            canClaimNewYearLixi={canClaimNewYearLixi}
-            onOpenNewYearLixi={() => {
-              stopSpeech();
-              setLixiModalOpen(true);
-            }}
-            onOpenShop={openPieceShop}
-            onOpenChest={() => {
-              setGemModalTab('chest');
-              setGemModalOpen(true);
-            }}
-            onOpenRewards={() => {
-              setGemModalTab('rewards');
-              setGemModalOpen(true);
-            }}
-            onOpenDonate={() => {
-              setGemModalTab('donate');
-              setGemModalOpen(true);
-            }}
-          />
-        </div>
+        {/* Desktop Top-Right Game Currency HUD Bar (on Puzzle tab it shares the single top row with PracticeArenaView's 4-tab bar) */}
+        {activeTab !== 'practice' && (
+          <div
+            data-testid="desktop-top-right-gem-hud"
+            className="mx-auto hidden h-9 w-full max-w-[1960px] shrink-0 items-center justify-end mb-1.5 lg:flex"
+          >
+            {desktopGemHudPill}
+          </div>
+        )}
 
         {reviewRewardToast && (
           <div
@@ -760,7 +766,7 @@ export function App() {
         )}
         <div
           className={`mx-auto flex w-full max-w-[1960px] flex-1 justify-center ${
-            activeTab === 'practice' ? 'items-start pt-0.5' : 'items-center'
+            activeTab === 'practice' ? 'items-start' : 'items-center'
           }`}
         >
           <div className="w-full">
@@ -782,7 +788,10 @@ export function App() {
                 />
               )}
               {activeTab === 'practice' && (
-                <PracticeArenaView onPlayPositionVsBot={handlePlayPositionVsBot} />
+                <PracticeArenaView
+                  onPlayPositionVsBot={handlePlayPositionVsBot}
+                  desktopRightHud={desktopGemHudPill}
+                />
               )}
               {activeTab === 'doctor' && (
                 <GameDoctorView

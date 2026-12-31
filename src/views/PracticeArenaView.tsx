@@ -16,6 +16,7 @@ export interface PracticeArenaViewProps {
     labelVi: string;
     playerColor: 'w' | 'b';
   }) => void;
+  desktopRightHud?: React.ReactNode;
 }
 
 type PracticePillarTab = 'tactics' | 'openings' | 'skills' | 'leaderboard';
@@ -24,6 +25,7 @@ const PILLAR_ORDER: PracticePillarTab[] = ['tactics', 'openings', 'skills', 'lea
 
 export const PracticeArenaView: React.FC<PracticeArenaViewProps> = ({
   onPlayPositionVsBot,
+  desktopRightHud,
 }) => {
   const [activePillar, setActivePillar] = useState<PracticePillarTab>('tactics');
   const [preferredRushMode, setPreferredRushMode] = useState<'blitz_3m' | 'survival_3' | undefined>(
@@ -87,12 +89,17 @@ export const PracticeArenaView: React.FC<PracticeArenaViewProps> = ({
 
   return (
     <div className="space-y-3">
-      {/* Clean Minimal Segmented Navigation Bar */}
-      <div className="flex justify-center">
+      {/* Single-Row Top Header: Puzzle 4-Tab Bar horizontally aligned with Desktop [Shop | Rương | Gem +] HUD */}
+      <div
+        data-testid="practice-top-header-row"
+        className="flex items-center justify-center lg:justify-between lg:gap-3 xl:grid xl:grid-cols-[1fr_auto_1fr]"
+      >
+        <div aria-hidden="true" className="hidden xl:block" />
+
         <div
           role="tablist"
           aria-label="Chế độ luyện tập Puzzle"
-          className="relative grid w-full max-w-2xl grid-cols-2 sm:grid-cols-4 gap-1 sm:gap-0 rounded-xl border border-[#32302C] bg-[#181715] p-1 shadow-md"
+          className="relative grid w-full max-w-2xl lg:max-w-[636px] xl:w-[644px] grid-cols-2 sm:grid-cols-4 gap-1 sm:gap-0 sm:h-9 rounded-xl border border-[#32302C] bg-[#181715] p-1 shadow-md"
         >
           <span
             aria-hidden="true"
@@ -109,7 +116,7 @@ export const PracticeArenaView: React.FC<PracticeArenaViewProps> = ({
                 aria-selected={active}
                 data-testid={`practice-pillar-${tab.id}`}
                 onClick={() => selectPillar(tab.id)}
-                className={`relative z-10 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-colors ${
+                className={`relative z-10 inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 sm:py-0 sm:h-full text-xs font-extrabold leading-none transition-colors ${
                   active
                     ? 'bg-[#81B64C] sm:bg-transparent text-[#141E0D]'
                     : 'text-[#A7A6A2] hover:text-white'
@@ -121,6 +128,17 @@ export const PracticeArenaView: React.FC<PracticeArenaViewProps> = ({
             );
           })}
         </div>
+
+        {desktopRightHud ? (
+          <div
+            data-testid="desktop-top-right-gem-hud"
+            className="hidden h-9 shrink-0 items-center justify-end lg:flex"
+          >
+            {desktopRightHud}
+          </div>
+        ) : (
+          <div aria-hidden="true" className="hidden xl:block" />
+        )}
       </div>
 
       <div

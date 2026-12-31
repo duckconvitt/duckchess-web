@@ -68,9 +68,9 @@ export const GemBalancePill: React.FC<{
           type="button"
           data-testid={compact ? 'mobile-newyear-lixi-trigger' : 'top-right-newyear-lixi-btn'}
           onClick={onOpenNewYearLixi}
-          title="Mở Lì Xì Khai Xuân 01/01/2027 (7–17 Gems)"
+          title="Mở Lì Xì Đầu Năm Mới 2027"
           className={`group relative inline-flex items-center rounded-full border border-[#F6C453]/75 bg-gradient-to-r from-[#B91C1C] via-[#DC2626] to-[#B91C1C] text-[#FFF7D6] shadow-[0_0_14px_rgba(239,68,68,0.45)] transition hover:scale-[1.03] hover:border-[#FDE68A] ${
-            compact ? 'px-2 py-0.5 gap-1' : 'px-2.5 py-1 gap-1.5'
+            compact ? 'h-7 px-2 gap-1' : 'h-9 px-3 gap-1.5'
           }`}
         >
           <span
@@ -79,7 +79,7 @@ export const GemBalancePill: React.FC<{
           >
             福
           </span>
-          <span className={`font-extrabold tracking-tight text-[#FFF7D6] ${compact ? 'text-[11px]' : 'text-xs'}`}>
+          <span className={`font-extrabold leading-none tracking-tight text-[#FFF7D6] ${compact ? 'text-[11px]' : 'text-xs'}`}>
             Lì Xì
           </span>
           <span className="h-1.5 w-1.5 animate-ping rounded-full bg-[#FDE68A]" />
@@ -93,7 +93,7 @@ export const GemBalancePill: React.FC<{
           onClick={onOpenShop}
           title="Cửa hàng giao diện quân cờ (10 Gems)"
           className={`group relative inline-flex items-center rounded-full border border-[#3B3834] bg-[#211F1C] text-[#F3EFEA] shadow-sm transition hover:border-[#81B64C]/65 hover:bg-[#282521] ${
-            compact ? 'px-2 py-0.5 gap-1' : 'px-2.5 py-1 gap-1.5'
+            compact ? 'h-7 px-2 gap-1' : 'h-9 px-3 gap-1.5'
           }`}
         >
           <img
@@ -105,7 +105,7 @@ export const GemBalancePill: React.FC<{
               compact ? 'h-[18px] w-[18px]' : 'h-5 w-5'
             }`}
           />
-          <span className={`font-bold text-[#EBEBEB] ${compact ? 'text-[11px]' : 'text-xs'}`}>
+          <span className={`font-bold leading-none text-[#EBEBEB] ${compact ? 'text-[11px]' : 'text-xs'}`}>
             Shop
           </span>
         </button>
@@ -118,7 +118,7 @@ export const GemBalancePill: React.FC<{
           onClick={onOpenChest}
           title="Mở Rương Giọng Đọc (10 Gems)"
           className={`group relative inline-flex items-center rounded-full border border-[#3B3834] bg-[#211F1C] text-[#F3EFEA] shadow-sm transition hover:border-[#F59E0B]/60 hover:bg-[#282521] ${
-            compact ? 'px-2 py-0.5 gap-1' : 'px-2.5 py-1 gap-1.5'
+            compact ? 'h-7 px-2 gap-1' : 'h-9 px-3 gap-1.5'
           }`}
         >
           <img
@@ -129,7 +129,7 @@ export const GemBalancePill: React.FC<{
               compact ? 'h-[18px] w-[18px]' : 'h-5 w-5'
             }`}
           />
-          <span className={`font-bold text-[#EBEBEB] ${compact ? 'text-[11px]' : 'text-xs'}`}>
+          <span className={`font-bold leading-none text-[#EBEBEB] ${compact ? 'text-[11px]' : 'text-xs'}`}>
             Rương
           </span>
           {balance >= 10 && (
@@ -141,7 +141,7 @@ export const GemBalancePill: React.FC<{
       <div
         data-testid={compact ? 'mobile-gem-balance-pill' : 'top-right-gem-balance-pill'}
         className={`inline-flex items-center rounded-full border border-[#3B3834] bg-[#211F1C] shadow-sm transition hover:border-[#524E48] ${
-          compact ? 'px-1.5 py-0.5 gap-1.5' : 'pl-2.5 pr-1.5 py-1 gap-2'
+          compact ? 'h-7 pl-2 pr-1 gap-1.5' : 'h-9 pl-3 pr-1.5 gap-2'
         }`}
       >
         <button
@@ -153,7 +153,7 @@ export const GemBalancePill: React.FC<{
               ? 'Hôm nay chưa điểm danh! Bấm để nhận +1 Gem'
               : 'Điểm danh hằng ngày & Nhiệm vụ nhận Gem'
           }
-          className="group relative inline-flex items-center gap-1.5 rounded-full py-0.5 text-left transition"
+          className="group relative inline-flex h-full items-center gap-1.5 rounded-full text-left transition"
         >
           <span className="relative shrink-0">
             <GemCrystalIcon className={compact ? 'h-[18px] w-[18px]' : 'h-5 w-5'} />
@@ -164,7 +164,7 @@ export const GemBalancePill: React.FC<{
 
           <span
             data-testid={compact ? 'mobile-gem-balance-count' : 'gem-balance-count'}
-            className={`min-w-[1rem] text-center font-mono font-extrabold tabular-nums text-white ${
+            className={`min-w-[1rem] text-center font-mono font-extrabold leading-none tabular-nums text-white ${
               compact ? 'text-xs' : 'text-[13px]'
             }`}
           >
@@ -179,7 +179,7 @@ export const GemBalancePill: React.FC<{
           aria-label="Ủng hộ nhận thêm Gem"
           title="Ủng hộ qua SePay nhận thêm Gem (10.000đ = +10 Gems)"
           className={`shrink-0 inline-flex items-center justify-center rounded-full bg-[#81B64C] text-[#141E0D] transition hover:bg-[#91C859] active:scale-95 ${
-            compact ? 'h-5 w-5' : 'h-[22px] w-[22px]'
+            compact ? 'h-5 w-5' : 'h-6 w-6'
           }`}
         >
           <Plus className="h-3 w-3 stroke-[3]" />

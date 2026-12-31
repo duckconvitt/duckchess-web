@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Loader2, Lock, Play, RefreshCw, Sparkles, Zap } from 'lucide-react';
+import { Check, ChevronDown, Copy, Loader2, Lock, Play, RefreshCw, Sparkles, Volume2, Zap } from 'lucide-react';
 import { GemCrystalIcon } from '@/components/GemHubModal';
 import {
   HeartLifeIcon,
@@ -18,6 +18,7 @@ import type {
   SpecialVoiceId,
 } from '@/shared/types';
 import { useApp } from '@/state/AppContext';
+import { playChestSfx, preloadChestSfx } from '@/utils/chestSfx';
 
 export interface PuzzleLeaderboardSectionProps {
   onStartSolving?: (mode: PuzzleLeaderboardMetric) => void;
@@ -139,18 +140,23 @@ const RewardPill: React.FC<{
         title={
           mutedSeason
             ? 'Áp dụng chính thức từ Tháng 01/2027 (tháng này chưa tính thưởng)'
-            : 'Quán quân Tháng được tự chọn 1 Giọng Gia Sư bất kỳ'
+            : 'Quán quân Tháng nhận Rương Tự Chọn Voice — mở khóa 1 Giọng Gia Sư bất kỳ'
         }
-        className={`inline-flex items-center gap-1 rounded-md border font-extrabold whitespace-nowrap ${
-          compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]'
+        className={`inline-flex items-center gap-1.5 rounded-lg border font-extrabold whitespace-nowrap ${
+          compact ? 'px-2 py-0.5 text-[10.5px]' : 'px-2.5 py-1 text-[11px]'
         } ${
           mutedSeason
-            ? 'border-[#F5C563]/30 bg-[#2A2418] text-[#D8B979] opacity-80'
-            : 'border-[#F5C563]/60 bg-[#332915] text-[#FFE29A]'
+            ? 'border-[#F5C563]/30 bg-[#2A2418] text-[#D8B979] opacity-85'
+            : 'border-[#F5C563]/65 bg-gradient-to-r from-[#362A14] to-[#261E10] text-[#FFE59E] shadow-[0_0_12px_rgba(245,197,99,0.16)]'
         }`}
       >
-        <Sparkles className="h-3 w-3 shrink-0 text-[#F5C563]" />
-        <span>{badge.labelVi}</span>
+        <img
+          src="/assets/chest/voice-chest.png"
+          alt=""
+          aria-hidden="true"
+          className="h-4 w-4 shrink-0 object-contain drop-shadow-[0_1px_4px_rgba(245,197,99,0.45)]"
+        />
+        <span>Rương Tự Chọn Voice</span>
       </span>
     );
   }
@@ -203,6 +209,12 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
   const [claimResult, setClaimResult] = useState<PuzzleClaimVoiceRewardResponse | null>(null);
   const [claimErrorVi, setClaimErrorVi] = useState<string | null>(null);
   const [copiedGiftCode, setCopiedGiftCode] = useState<boolean>(false);
+  const [voiceChestPreviewOpen, setVoiceChestPreviewOpen] = useState<boolean>(false);
+  const [chestPulseKey, setChestPulseKey] = useState<number>(0);
+
+  useEffect(() => {
+    preloadChestSfx();
+  }, []);
 
   const ownedVoiceMap: Record<SpecialVoiceId, boolean> = useMemo(
     () => ({
@@ -279,6 +291,7 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
         voiceId: selectedVoiceId,
       });
       setClaimResult(res);
+      playChestSfx('reveal', { volume: 0.7 });
       if (res.outcomeType === 'unlocked') {
         commitChestVoiceUnlock(res.voiceId, true);
       }
@@ -328,17 +341,23 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
           className="rounded-xl border border-[#F5C563]/65 bg-gradient-to-b from-[#2E2617] to-[#211E18] p-4 shadow-xl space-y-3.5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F5C563] text-[#1A150B]">
-                <RatingTrophyIcon className="h-5 w-5" />
+            <div className="flex items-center gap-3">
+              <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#F5C563]/55 bg-[#1B160C] shadow-[0_0_16px_rgba(245,197,99,0.28)]">
+                <img
+                  src="/assets/chest/voice-chest.png"
+                  alt=""
+                  aria-hidden="true"
+                  className="h-8 w-8 object-contain"
+                />
               </div>
               <div>
                 <h3 className="text-sm font-black text-[#FFE29A]">
-                  Quán Quân {pendingVoiceGrant.metric === 'survival_3' ? 'Sinh Tồn' : 'Blitz 3 Phút'} Tháng{' '}
+                  Rương Tự Chọn Voice · Quán Quân{' '}
+                  {pendingVoiceGrant.metric === 'survival_3' ? 'Sinh Tồn' : 'Blitz 3 Phút'} Tháng{' '}
                   {pendingVoiceGrant.periodDisplayVi}!
                 </h3>
                 <p className="text-xs text-[#D6CFC2]">
-                  Phần thưởng Hạng #1: Hãy chọn 1 Giọng Gia Sư bạn yêu thích để mở khóa ngay
+                  Phần thưởng Hạng #1: Chọn 1 Giọng Gia Sư bạn yêu thích trong rương để mở khóa ngay
                 </p>
               </div>
             </div>
@@ -459,7 +478,15 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {data && !data.monthlyRewardActive && (
+              <span
+                data-testid="puzzle-lb-monthly-next-month-note"
+                className="inline-flex h-9 items-center rounded-xl border border-[#F5C563]/40 bg-[#2B2315] px-3 text-[11px] font-bold text-[#F5C563]"
+              >
+                Khởi động · Trao thưởng từ 01/2027
+              </span>
+            )}
             <span
               data-testid="puzzle-lb-period-month"
               className="inline-flex h-9 items-center rounded-xl border border-[#81B64C]/45 bg-[#232B1D] px-3.5 text-xs font-extrabold text-[#D5F0B5]"
@@ -480,41 +507,157 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
           </div>
         </div>
 
-        {/* Monthly Prize Strip */}
+        {/* Monthly Bento Prize Showcase: Hero "Rương Tự Chọn Voice" (with Chest Asset & SFX) + Top 2-3 + Top 4-10 */}
         <div
           data-testid="puzzle-lb-monthly-prize-strip"
-          className="flex min-h-[42px] flex-wrap items-center justify-between gap-2 rounded-xl border border-[#33312D] bg-[#1C1B18] px-3.5 py-2 text-xs"
+          className="space-y-2"
         >
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            <span className="font-extrabold text-[#EBEBEB]">Thưởng Tháng:</span>
-            <span className="inline-flex items-center gap-1 rounded-md border border-[#F5C563]/50 bg-[#2E2616] px-2 py-0.5 font-extrabold text-[#FFE29A]">
-              <span>Top 1:</span>
-              <Sparkles className="h-3 w-3 text-[#F5C563]" />
-              <span>Tự chọn 1 Voice</span>
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-md border border-[#81B64C]/40 bg-[#232B1D] px-2 py-0.5 font-bold text-[#D5F0B5]">
-              <span>Top 2–3:</span>
-              <GemCrystalIcon className="h-3.5 w-3.5" />
-              <span className="font-mono font-extrabold">+10</span>
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-md border border-[#3E3C37] bg-[#252320] px-2 py-0.5 font-bold text-[#E2DFD9]">
-              <span>Top 4–10:</span>
-              <GemCrystalIcon className="h-3.5 w-3.5" />
-              <span className="font-mono font-extrabold">+5</span>
-            </span>
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
+            {/* Hero Tier: Top 1 — Rương Tự Chọn Voice (Interactive Chest + SFX) */}
+            <button
+              type="button"
+              data-testid="puzzle-lb-voice-chest-showcase"
+              aria-expanded={voiceChestPreviewOpen}
+              onClick={() => {
+                playChestSfx(voiceChestPreviewOpen ? 'tick' : 'unlock', {
+                  volume: voiceChestPreviewOpen ? 0.35 : 0.6,
+                });
+                setChestPulseKey((k) => k + 1);
+                setVoiceChestPreviewOpen((prev) => !prev);
+              }}
+              className="group relative flex min-h-[68px] items-center justify-between gap-3 overflow-hidden rounded-xl border border-[#F5C563]/55 bg-gradient-to-r from-[#2D2312] via-[#251E12] to-[#1D1A15] px-3.5 py-2.5 text-left shadow-[0_6px_20px_rgba(0,0,0,0.28)] transition duration-200 hover:border-[#F8D57E] hover:shadow-[0_0_22px_rgba(245,197,99,0.2)] md:col-span-6"
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -left-6 top-1/2 h-24 w-24 -translate-y-1/2 rounded-full bg-[#F5C563]/18 blur-2xl transition-opacity duration-200 group-hover:opacity-100"
+              />
+              <div className="relative flex min-w-0 items-center gap-3">
+                <div
+                  key={chestPulseKey}
+                  className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#F5C563]/40 bg-[#18130B]/90 shadow-inner transition-transform duration-200 group-hover:scale-105 group-active:scale-95"
+                >
+                  <img
+                    src="/assets/chest/voice-chest.png"
+                    alt=""
+                    aria-hidden="true"
+                    className="h-10 w-10 select-none object-contain drop-shadow-[0_3px_10px_rgba(245,197,99,0.5)]"
+                  />
+                </div>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center rounded-md bg-[#F5C563] px-1.5 py-0.5 font-mono text-[10px] font-black uppercase tracking-wide text-[#1A1306]">
+                      TOP 1
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-[#E6C77B]">
+                      <Volume2 className="h-3 w-3 shrink-0 text-[#F5C563]" />
+                      <span>Quán Quân Tháng</span>
+                    </span>
+                  </div>
+                  <div className="truncate text-sm font-black tracking-tight text-[#FFF0C2]">
+                    Rương Tự Chọn Voice
+                  </div>
+                  <div className="truncate text-[11px] font-medium text-[#C8BEA8]">
+                    Mở rương chọn 1 trong 6 Giọng Gia Sư yêu thích
+                  </div>
+                </div>
+              </div>
+
+              <span className="relative hidden shrink-0 items-center gap-1 rounded-lg border border-[#F5C563]/35 bg-[#19150E]/85 px-2.5 py-1 text-[11px] font-bold text-[#FFE39A] transition group-hover:border-[#F5C563]/70 sm:inline-flex">
+                <span>6 Voice</span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                    voiceChestPreviewOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </span>
+            </button>
+
+            {/* Tier 2: Top 2–3 (+10 Gems) */}
+            <div className="flex min-h-[68px] items-center justify-between gap-2.5 rounded-xl border border-[#81B64C]/40 bg-gradient-to-br from-[#232C1D] to-[#1B2017] px-3.5 py-2.5 md:col-span-3">
+              <div className="min-w-0 space-y-1">
+                <span className="inline-flex items-center rounded-md border border-[#81B64C]/45 bg-[#81B64C]/18 px-1.5 py-0.5 font-mono text-[10px] font-extrabold uppercase tracking-wide text-[#C4ECA0]">
+                  TOP 2 – 3
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <GemCrystalIcon className="h-5 w-5 shrink-0" />
+                  <span className="font-mono text-base font-black tabular-nums text-[#E5FAD1]">
+                    +10 Gems
+                  </span>
+                </div>
+              </div>
+              <span className="text-right text-[11px] font-semibold leading-tight text-[#A5BC93]">
+                Á quân &amp;
+                <br />
+                Hạng 3
+              </span>
+            </div>
+
+            {/* Tier 3: Top 4–10 (+5 Gems) */}
+            <div className="flex min-h-[68px] items-center justify-between gap-2.5 rounded-xl border border-[#3C3934] bg-[#1C1B18] px-3.5 py-2.5 md:col-span-3">
+              <div className="min-w-0 space-y-1">
+                <span className="inline-flex items-center rounded-md border border-[#4A4741] bg-[#282622] px-1.5 py-0.5 font-mono text-[10px] font-extrabold uppercase tracking-wide text-[#D5D2CB]">
+                  TOP 4 – 10
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <GemCrystalIcon className="h-5 w-5 shrink-0" />
+                  <span className="font-mono text-base font-black tabular-nums text-white">
+                    +5 Gems
+                  </span>
+                </div>
+              </div>
+              <span className="text-right text-[11px] font-semibold leading-tight text-[#9B9890]">
+                Top 10
+                <br />
+                cao thủ
+              </span>
+            </div>
           </div>
 
-          {data && !data.monthlyRewardActive ? (
-            <span
-              data-testid="puzzle-lb-monthly-next-month-note"
-              className="inline-flex items-center rounded-md border border-[#F5C563]/40 bg-[#2B2315] px-2 py-0.5 text-[11px] font-bold text-[#F5C563]"
+          {/* Expandable 6-Voice Chest Contents Preview Drawer */}
+          {voiceChestPreviewOpen && (
+            <div
+              data-testid="puzzle-lb-voice-chest-preview-drawer"
+              className="rounded-xl border border-[#F5C563]/35 bg-[#1A1814] p-3 animate-ct-tab-slide-right"
             >
-              Tháng này chưa có thưởng · Bắt đầu từ 01/2027
-            </span>
-          ) : (
-            <span className="text-[11px] font-medium text-[#9FD367]">
-              Chốt 00:00 ngày 01 tháng sau
-            </span>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="font-extrabold text-[#FFE39A]">
+                  Danh sách 6 Giọng Gia Sư trong Rương Tự Chọn Voice (Hạng #1 được chọn 1):
+                </span>
+                <span className="text-[#9E9B95]">
+                  Nếu đã sở hữu đủ 6 giọng sẽ nhận Giftcode tặng bạn bè
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                {VOICE_CHOICE_OPTIONS.map((v) => {
+                  const owned = ownedVoiceMap[v.voiceId];
+                  return (
+                    <div
+                      key={v.voiceId}
+                      onMouseEnter={() => playChestSfx('tick', { volume: 0.2, playbackRate: 1.08 })}
+                      className="flex items-center gap-2 rounded-lg border border-[#322F2A] bg-[#22201C] px-2.5 py-2 transition hover:border-[#F5C563]/50"
+                    >
+                      <img
+                        src={v.thumbSrc}
+                        alt={v.nameVi}
+                        className="h-8 w-8 shrink-0 rounded-full border border-white/15 object-cover"
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate text-[11px] font-extrabold text-white">
+                          {v.shortVi}
+                        </div>
+                        <div
+                          className={`text-[9.5px] font-bold ${
+                            owned ? 'text-[#9E9B95]' : 'text-[#9FD367]'
+                          }`}
+                        >
+                          {owned ? 'Đã sở hữu' : 'Có thể chọn'}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           )}
         </div>
 
@@ -797,7 +940,7 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
 
             {/* Clean Ranked Table */}
             <div className="overflow-hidden rounded-xl border border-[#3B3936] bg-[#262421] shadow-lg">
-              <div className="grid grid-cols-[3rem_1fr_auto] sm:grid-cols-[3.5rem_1fr_8.5rem_7.5rem_6.5rem] items-center border-b border-[#32302C] bg-[#1E1D1A] px-4 py-2.5 text-[11px] font-extrabold uppercase tracking-wider text-[#8E8C88]">
+              <div className="grid grid-cols-[3rem_1fr_auto] sm:grid-cols-[3.5rem_1fr_11.5rem_7rem_6.5rem] items-center border-b border-[#32302C] bg-[#1E1D1A] px-4 py-2.5 text-[11px] font-extrabold uppercase tracking-wider text-[#8E8C88]">
                 <span>Hạng</span>
                 <span>Kỳ thủ</span>
                 <span className="hidden sm:block text-right">Phần thưởng</span>
@@ -822,7 +965,7 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
                     <div
                       key={`${entry.publicCode}-${entry.rank}`}
                       data-testid={`puzzle-lb-row-${entry.rank}`}
-                      className={`grid grid-cols-[3rem_1fr_auto] sm:grid-cols-[3.5rem_1fr_8.5rem_7.5rem_6.5rem] items-center gap-2 px-4 py-2.5 transition ${
+                      className={`grid grid-cols-[3rem_1fr_auto] sm:grid-cols-[3.5rem_1fr_11.5rem_7rem_6.5rem] items-center gap-2 px-4 py-2.5 transition ${
                         entry.isMe
                           ? 'bg-[#81B64C]/12'
                           : 'hover:bg-[#2C2A26]'

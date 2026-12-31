@@ -89,7 +89,7 @@ export function getPuzzleRankRewardSpec(periodType, periodKey, rank) {
       return {
         rewardKind: 'voice_choice',
         gemAmount: 0,
-        labelVi: 'Chọn 1 Voice',
+        labelVi: 'Rương Tự Chọn Voice',
         activeForPeriod,
       };
     }

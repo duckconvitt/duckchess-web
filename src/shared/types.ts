@@ -666,8 +666,6 @@ export interface GemWalletStatus {
       eligible: boolean;
       claimed: boolean;
       claimedGems: number | null;
-      minGems: number;
-      maxGems: number;
     };
   };
   recentTransactions: GemTransactionItem[];

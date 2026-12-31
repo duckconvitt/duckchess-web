@@ -41,8 +41,6 @@ import {
   LUFFY_WIN_REWARD_GEMS,
   mapVoiceChestHistoryRow,
   NEW_YEAR_2027_LIXI_DATE_VN,
-  NEW_YEAR_2027_LIXI_MAX_GEMS,
-  NEW_YEAR_2027_LIXI_MIN_GEMS,
   normalizeSepayBankAccount,
   pickRandomUnownedVoiceFromChest,
   pickRandomVoiceFromChest,
@@ -2692,8 +2690,6 @@ export function createCloudflareD1Service(d1) {
             Boolean(userRow.password_hash || userRow.provider === 'google'),
           claimed: claimedKeys.has(`milestone:newyear_lixi_2027:${uid}`),
           claimedGems: lixiClaimedGems,
-          minGems: NEW_YEAR_2027_LIXI_MIN_GEMS,
-          maxGems: NEW_YEAR_2027_LIXI_MAX_GEMS,
         },
       },
       recentTransactions: (txOut?.results || []).map((t) => ({
