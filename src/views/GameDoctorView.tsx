@@ -111,10 +111,10 @@ function classifyTrialMoveQuality(params: {
   const winBeforeMover = params.side === 'w' ? winBeforeW : 100 - winBeforeW;
   const winAfterMover = params.side === 'w' ? winAfterW : 100 - winAfterW;
   const winDrop = Math.max(0, winBeforeMover - winAfterMover);
-  if (winDrop <= 2.5) return 'great';
-  if (winDrop <= 6.5) return 'good';
-  if (winDrop <= 12.5) return 'inaccuracy';
-  if (winDrop <= 22) return 'mistake';
+  if (winDrop <= 2.2) return 'excellent';
+  if (winDrop <= 5.5) return 'good';
+  if (winDrop <= 11) return 'inaccuracy';
+  if (winDrop <= 20) return 'mistake';
   return 'blunder';
 }
 
@@ -135,12 +135,13 @@ const QUALITY_STATS_ROWS: Array<{
   alwaysShow: boolean;
 }> = [
   { key: 'brilliant', labelVi: 'Thiên tài', alwaysShow: true },
-  { key: 'great', labelVi: 'Tuyệt vời', alwaysShow: false },
-  { key: 'tricky', labelVi: 'Hiểm hóc', alwaysShow: true },
+  { key: 'great', labelVi: 'Tuyệt vời', alwaysShow: true },
   { key: 'best', labelVi: 'Tốt nhất', alwaysShow: true },
+  { key: 'excellent', labelVi: 'Xuất sắc', alwaysShow: true },
+  { key: 'good', labelVi: 'Tốt', alwaysShow: true },
   { key: 'book', labelVi: 'Sách', alwaysShow: true },
-  { key: 'good', labelVi: 'Ổn định', alwaysShow: true },
-  { key: 'inaccuracy', labelVi: 'Chưa tối ưu', alwaysShow: true },
+  { key: 'tricky', labelVi: 'Hiểm hóc', alwaysShow: false },
+  { key: 'inaccuracy', labelVi: 'Không chính xác', alwaysShow: true },
   { key: 'mistake', labelVi: 'Sai lầm', alwaysShow: true },
   { key: 'miss', labelVi: 'Bỏ lỡ', alwaysShow: true },
   { key: 'blunder', labelVi: 'Sai lầm nghiêm trọng', alwaysShow: true },
@@ -151,6 +152,7 @@ const MOVE_VERDICT_PHRASE_VI: Record<MoveQuality, string> = {
   great: 'là nước tuyệt vời!',
   tricky: 'là nước hiểm hóc!?',
   best: 'là nước tốt nhất',
+  excellent: 'là nước xuất sắc',
   book: 'là nước sách khai cuộc',
   good: 'là nước tốt',
   inaccuracy: 'chưa thật tối ưu',
@@ -1712,6 +1714,7 @@ export const GameDoctorView: React.FC<GameDoctorViewProps> = ({
       great: 0,
       tricky: 0,
       best: 0,
+      excellent: 0,
       book: 0,
       good: 0,
       inaccuracy: 0,

@@ -816,8 +816,8 @@ describe('Local Engine, Game Doctor & License Key Edge Cases', () => {
       // Positional moves 10... Bd6 & 22... Ne4 must NEVER be falsely flagged as blunders/mistakes
       const bd6Move = sfReport.moves.find((m) => m.moveNumber === 10 && m.side === 'b');
       const ne4Move = sfReport.moves.find((m) => m.moveNumber === 22 && m.side === 'b');
-      expect(['best', 'good', 'great', 'book']).toContain(bd6Move?.quality);
-      expect(['best', 'good', 'great']).toContain(ne4Move?.quality);
+      expect(['best', 'excellent', 'good', 'great', 'book']).toContain(bd6Move?.quality);
+      expect(['best', 'excellent', 'good', 'great']).toContain(ne4Move?.quality);
 
       // Winner ontari111 (Black) must score higher accuracy than GUSCHINVIKTOR (White)
       expect(sfReport.blackAccuracy).toBeGreaterThan(sfReport.whiteAccuracy);
@@ -1860,9 +1860,9 @@ describe('DuckChess SQLite Database, VN Legal Consent, Friends (ID/Username) & A
 
       // 3. Horizon noise eliminated on quiet middlegame moves (never false Mistake/Blunder)
       expect(byLabel.get('8. Nd3')?.quality).not.toBe('mistake');
-      expect(['good', 'best', 'inaccuracy']).toContain(byLabel.get('11. h4')?.quality);
-      expect(['good', 'best']).toContain(byLabel.get('11... O-O-O')?.quality);
-      expect(['good', 'best']).toContain(byLabel.get('12. Qg5')?.quality);
+      expect(['excellent', 'good', 'best', 'inaccuracy']).toContain(byLabel.get('11. h4')?.quality);
+      expect(['excellent', 'good', 'best']).toContain(byLabel.get('11... O-O-O')?.quality);
+      expect(['excellent', 'good', 'best']).toContain(byLabel.get('12. Qg5')?.quality);
 
       // 4. Genuine Brilliant (!!) sacrifices vs Deflection / Standing-Offer / Already-Winning exclusions
       expect(byLabel.get('14. Ba3')?.quality).not.toBe('brilliant');

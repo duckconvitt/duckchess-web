@@ -476,7 +476,12 @@ export function buildCoachMoveNarrative(params: {
   } else if (quality === 'book') {
     motif = 'center_control';
     coachSpeechActorVi = `Đúng bài khai cuộc (${playedMove.san}): {actor} đưa ${pieceLabel} lên [${playedMove.to}] giúp giữ trung tâm và mở quân nhanh.`;
-  } else if (playedMove.piece === 'q' && afterChess.moveNumber() <= 5 && quality !== 'best') {
+  } else if (
+    playedMove.piece === 'q' &&
+    afterChess.moveNumber() <= 5 &&
+    quality !== 'best' &&
+    quality !== 'excellent'
+  ) {
     motif = 'early_queen';
     coachSpeechActorVi = `Lưu ý: {ACTOR} đưa Hậu ra sớm (${playedMove.san}) dễ bị Mã hoặc Tượng đối phương đuổi mất nhịp.`;
   } else if (quality === 'inaccuracy') {

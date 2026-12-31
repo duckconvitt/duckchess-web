@@ -183,6 +183,7 @@ export type MoveQuality =
   | 'great'
   | 'tricky'
   | 'best'
+  | 'excellent'
   | 'book'
   | 'good'
   | 'inaccuracy'

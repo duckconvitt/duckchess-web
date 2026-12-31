@@ -144,13 +144,78 @@ const ECO_OPENING_LINES: ReadonlyArray<ReadonlyArray<string>> = [
   ['d2d4', 'g8f6', 'c2c4', 'g7g6', 'b1c3', 'd7d5', 'c4d5', 'f6d5', 'e2e4', 'd5c3', 'b2c3', 'f8g7'],
   ['d2d4', 'f7f5', 'c2c4', 'g8f6', 'g2g3', 'e7e6', 'f1g2'],
   ['d2d4', 'g8f6', 'c2c4', 'e7e5', 'd4e5', 'f6g4'],
-  // Flank Openings (1. c4, 1. Nf3, 1. b3)
+  // Flank Openings (1. c4, 1. Nf3, 1. b3, 1. c3, 1. g3, 1. f4)
   ['c2c4', 'e7e5', 'b1c3', 'g8f6', 'g2g3', 'd7d5', 'c4d5', 'f6d5', 'f1g2'],
   ['c2c4', 'c7c5', 'b1c3', 'b8c6', 'g2g3', 'g7g6', 'f1g2', 'f8g7'],
   ['c2c4', 'g8f6', 'b1c3', 'e7e6', 'g1f3', 'd7d5', 'd2d4'],
   ['g1f3', 'd7d5', 'c2c4', 'e7e6', 'g2g3', 'g8f6', 'f1g2'],
   ['g1f3', 'g8f6', 'g2g3', 'g7g6', 'f1g2', 'f8g7', 'e1g1', 'e8g8'],
   ['b2b3', 'e7e5', 'c1b2', 'b8c6', 'e2e3', 'g8f6'],
+];
+
+// Extended ECO Volumes A–E SAN book lines (up to 18 plies) matching Chess.com Master Opening Book
+const ECO_SAN_BOOK_LINES: ReadonlyArray<ReadonlyArray<string>> = [
+  // Open Games (1.e4 e5) — Petrov, Three/Four Knights, Italian, Scotch Gambit, Ruy Lopez, King's Gambit, Vienna
+  ['e4', 'e5', 'Nf3', 'Nf6', 'Nc3', 'Nc6', 'Bb5', 'Bb4', 'O-O', 'O-O', 'd3', 'd6'],
+  ['e4', 'e5', 'Nf3', 'Nf6', 'Nc3', 'Bb4'],
+  ['e4', 'e5', 'Nf3', 'Nf6', 'd4', 'Nxe4', 'Bd3', 'd5', 'Nxe5'],
+  ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Nc3', 'Bc5', 'd3', 'd6', 'Bg5', 'h6'],
+  ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Nc3', 'Bc5', 'O-O', 'd6', 'd3', 'Bg4'],
+  ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Nc3', 'Nxe4', 'Nxe4', 'd5'],
+  ['e4', 'e5', 'Nf3', 'Nc6', 'd4', 'exd4', 'Bc4', 'Bc5', 'c3', 'Nf6', 'cxd4', 'Bb4+'],
+  ['e4', 'e5', 'Nf3', 'Nc6', 'd4', 'exd4', 'Bc4', 'Nf6', 'O-O', 'Nxe4'],
+  ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6', 'O-O', 'Be7', 'Re1', 'b5', 'Bb3', 'O-O', 'c3', 'd5'],
+  ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6', 'O-O', 'b5', 'Bb3', 'Bc5', 'c3', 'd6'],
+  ['e4', 'e5', 'Bc4', 'Nf6', 'd3', 'Bc5', 'Nf3', 'd6', 'O-O', 'O-O'],
+  ['e4', 'e5', 'd4', 'exd4', 'c3', 'dxc3', 'Bc4', 'cxb2', 'Bxb2'],
+  // Sicilian Defense (1.e4 c5) — Najdorf, Dragon, Closed-to-Dragon, Bc4 Sozin, Alapin, Kan, Taimanov, Rossolimo, Moscow
+  ['e4', 'c5', 'Nf3', 'd6', 'Bc4', 'e6', 'O-O', 'Nf6', 'Re1', 'Be7'],
+  ['e4', 'c5', 'Nf3', 'd6', 'Bc4', 'Nf6', 'd3', 'Nc6', 'O-O', 'e6'],
+  ['e4', 'c5', 'Nf3', 'd6', 'Bb5+', 'Bd7', 'Bxd7+', 'Qxd7', 'c4', 'Nc6', 'Nc3', 'Nf6'],
+  ['e4', 'c5', 'Nf3', 'd6', 'Bb5+', 'Nc6', 'O-O', 'Bd7', 'Re1', 'Nf6'],
+  ['e4', 'c5', 'Nf3', 'Nc6', 'Bb5', 'g6', 'O-O', 'Bg7', 'Re1', 'Nf6'],
+  ['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'a6', 'f3', 'e5', 'Nb3', 'Be7', 'Be3', 'Be6', 'Qd2', 'O-O'],
+  ['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'a6', 'f3', 'e5', 'Nb3', 'Be7', 'Be3', 'O-O', 'Qd2', 'Be6'],
+  ['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'a6', 'Be3', 'e5', 'Nb3', 'Be6', 'f3', 'Be7', 'Qd2', 'O-O'],
+  ['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'a6', 'Bg5', 'e6', 'f4', 'Be7', 'Qf3', 'Qc7'],
+  ['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'g6', 'Be3', 'Bg7', 'f3', 'O-O', 'Qd2', 'Nc6', 'O-O-O', 'd5'],
+  ['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'g6', 'Be3', 'Bg7', 'Qd2', 'O-O', 'O-O-O', 'Nc6'],
+  ['e4', 'c5', 'Nc3', 'd6', 'Nf3', 'Nf6', 'd4', 'cxd4', 'Nxd4', 'g6', 'Be3', 'Bg7', 'Qd2', 'O-O', 'O-O-O'],
+  ['e4', 'c5', 'Nc3', 'Nc6', 'g3', 'g6', 'Bg2', 'Bg7', 'd3', 'd6', 'f4', 'e6', 'Nf3', 'Nge7'],
+  ['e4', 'c5', 'c3', 'Nc6', 'd4', 'cxd4', 'cxd4', 'd5', 'exd5', 'Qxd5', 'Nf3'],
+  ['e4', 'c5', 'c3', 'Nf6', 'e5', 'Nd5', 'd4', 'cxd4', 'Nf3', 'Nc6', 'cxd4', 'd6'],
+  ['e4', 'c5', 'Nf3', 'e6', 'd4', 'cxd4', 'Nxd4', 'Nc6', 'Nc3', 'Qc7', 'Be3', 'a6'],
+  // Caro-Kann, French, Scandinavian, Owen, Nimzowitsch, Pirc, Modern
+  ['e4', 'c6', 'd4', 'd5', 'Nc3', 'dxe4', 'Nxe4', 'Nf6', 'Nxf6+', 'exf6', 'c3', 'Bd6'],
+  ['e4', 'c6', 'd4', 'd5', 'Nd2', 'dxe4', 'Nxe4', 'Nf6', 'Nxf6+', 'exf6'],
+  ['e4', 'c6', 'd4', 'd5', 'Nd2', 'dxe4', 'Nxe4', 'Bf5', 'Ng3', 'Bg6', 'h4', 'h6', 'Nf3', 'Nd7'],
+  ['e4', 'c6', 'd4', 'd5', 'exd5', 'cxd5', 'Bd3', 'Nc6', 'c3', 'Nf6', 'Bf4', 'Bg4', 'Qb3'],
+  ['e4', 'c6', 'd4', 'd5', 'exd5', 'cxd5', 'Bd3', 'Nc6', 'c3', 'Nf6', 'h3', 'e5', 'dxe5', 'Nxe5', 'Nf3'],
+  ['e4', 'c6', 'd4', 'd5', 'exd5', 'cxd5', 'c4', 'Nf6', 'Nc3', 'e6', 'Nf3', 'Be7'],
+  ['e4', 'e6', 'd4', 'd5', 'Nd2', 'Nf6', 'e5', 'Nfd7', 'Bd3', 'c5', 'c3', 'Nc6'],
+  ['e4', 'e6', 'd4', 'd5', 'e5', 'c5', 'c3', 'Nc6', 'Nf3', 'Qb6', 'a3', 'c4'],
+  ['e4', 'd5', 'e5', 'Bf5', 'd4', 'e6', 'Nf3', 'c5'],
+  ['e4', 'd5', 'e5', 'c5', 'd4', 'Nc6', 'c3', 'Bf5'],
+  ['e4', 'd5', 'e5', 'Nc6', 'd4', 'f6'],
+  ['e4', 'b6', 'd4', 'Bb7', 'Bd3', 'e6', 'Nf3'],
+  ['e4', 'b6', 'Nf3', 'Bb7', 'Nc3', 'e6', 'd4'],
+  ['e4', 'Nc6', 'd4', 'd5', 'e5', 'Bf5'],
+  ['e4', 'Nc6', 'Nf3', 'e5'],
+  // Closed, London, Englund, Queen's Gambit, Slav, Indian, Flank (1.d4, 1.c4, 1.Nf3, 1.c3)
+  ['d4', 'e5', 'dxe5', 'Nc6', 'Nf3', 'Qe7'],
+  ['d4', 'e5', 'dxe5', 'Bc5', 'Nf3', 'd6', 'exd6', 'Ne7'],
+  ['d4', 'd5', 'Bf4', 'Nf6', 'Nf3', 'c5', 'e3', 'Nc6', 'Nbd2', 'e6', 'c3', 'Bd6'],
+  ['d4', 'd5', 'Bf4', 'Nf6', 'Nf3', 'c5', 'e3', 'Qb6', 'Nbd2', 'Qxb2', 'dxc5', 'Nc6', 'Rb1', 'Qc3', 'Bb5'],
+  ['d4', 'd5', 'Nf3', 'Nc6', 'g3', 'Nf6', 'Bg2', 'Bf5', 'O-O', 'e6'],
+  ['d4', 'd5', 'Nf3', 'Nf6', 'c4', 'e6', 'Nc3', 'Be7', 'Bg5', 'O-O', 'e3', 'h6', 'Bh4'],
+  ['d4', 'd5', 'c4', 'c6', 'Nf3', 'Nf6', 'Nc3', 'e6', 'e3', 'Nbd7', 'Bd3', 'dxc4', 'Bxc4', 'b5'],
+  ['d4', 'Nf6', 'c4', 'e6', 'Nf3', 'd5', 'g3', 'Be7', 'Bg2', 'O-O', 'O-O', 'dxc4'],
+  ['d4', 'Nf6', 'c4', 'g6', 'Nc3', 'Bg7', 'e4', 'd6', 'Nf3', 'O-O', 'Be2', 'e5', 'O-O', 'Nc6'],
+  ['d4', 'Nf6', 'Bf4', 'd5', 'e3', 'c5', 'c3', 'Nc6', 'Nd2', 'e6', 'Ngf3', 'Bd6'],
+  ['c3', 'Nf6', 'd4', 'd5', 'Bf4', 'e6', 'e3', 'Bd6'],
+  ['c3', 'e5', 'd4', 'exd4', 'cxd4', 'd5'],
+  ['f4', 'd5', 'Nf3', 'Nf6', 'e3', 'g6', 'Be2', 'Bg7', 'O-O', 'O-O'],
+  ['g3', 'd5', 'Bg2', 'Nf6', 'Nf3', 'g6', 'O-O', 'Bg7'],
 ];
 
 function normalizeFenKey(fen: string): string {
@@ -160,6 +225,15 @@ function normalizeFenKey(fen: string): string {
 
 const COMPILED_OPENING_BOOK: Map<string, Set<string>> = (() => {
   const map = new Map<string, Set<string>>();
+  const recordMove = (key: string, uci: string) => {
+    let set = map.get(key);
+    if (!set) {
+      set = new Set<string>();
+      map.set(key, set);
+    }
+    set.add(uci);
+  };
+
   for (const line of ECO_OPENING_LINES) {
     const board = new Chess();
     for (const uci of line) {
@@ -173,12 +247,22 @@ const COMPILED_OPENING_BOOK: Map<string, Set<string>> = (() => {
         break;
       }
       if (!moved) break;
-      let set = map.get(key);
-      if (!set) {
-        set = new Set<string>();
-        map.set(key, set);
+      recordMove(key, uci);
+    }
+  }
+
+  for (const sanLine of ECO_SAN_BOOK_LINES) {
+    const board = new Chess();
+    for (const san of sanLine) {
+      const key = normalizeFenKey(board.fen());
+      let moved: Move | null = null;
+      try {
+        moved = board.move(san);
+      } catch {
+        break;
       }
-      set.add(uci);
+      if (!moved) break;
+      recordMove(key, moveToUci(moved));
     }
   }
   return map;

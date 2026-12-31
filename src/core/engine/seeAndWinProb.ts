@@ -64,9 +64,11 @@ export function mateMovesToWhiteCp(mateMovesWhite: number): number {
  */
 export function computeEloLeniency(moverElo?: number): number {
   if (!moverElo || !Number.isFinite(moverElo)) return 1.0;
-  const clamped = Math.max(400, Math.min(2600, moverElo));
-  const raw = 1.18 - 0.18 * ((clamped - 600) / 900);
-  return Math.max(0.85, Math.min(1.22, raw));
+  const clamped = Math.max(400, Math.min(3200, moverElo));
+  if (clamped <= 1500) {
+    return Math.min(1.12, 1.0 + ((1500 - clamped) / 900) * 0.11);
+  }
+  return Math.max(0.74, 1.0 - ((clamped - 1500) / 1500) * 0.26);
 }
 
 export function winPctFromCp(cp: number): number {
@@ -342,9 +344,11 @@ export function extractTrickySignals(params: {
 
   // Locate opponent's actual King square so king-zone threats respect O-O / O-O-O castling
   const kingTargets = new Set<string>();
+  let oppKingFile = 'e';
   for (const row of afterChess.board()) {
     for (const cell of row) {
       if (cell && cell.color === opp && cell.type === 'k') {
+        oppKingFile = cell.square[0];
         const kf = cell.square.charCodeAt(0);
         const kr = Number(cell.square[1]);
         for (let df = -1; df <= 1; df += 1) {
@@ -449,7 +453,11 @@ export function extractTrickySignals(params: {
 
   const isKingZoneSacrificeOrCounterTrap =
     (kingTargets.has(playedMove.to) && netLossOnDest >= 175 && oppBestPiece === 'k') ||
-    (attacksKingZone && rankDeltaPov > 0 && !playedMove.captured && PIECE_VALUE_CP[playedMove.piece] === 320) ||
+    (attacksKingZone &&
+      oppKingFile !== 'e' &&
+      rankDeltaPov > 0 &&
+      !playedMove.captured &&
+      PIECE_VALUE_CP[playedMove.piece] === 320) ||
     (attacksImmobilizedValuablePiece && rankDeltaPov > 0) ||
     (leavesGambitBait && attacksValuableOrKingZone && rankDeltaPov >= 0);
 
@@ -467,7 +475,8 @@ export function extractTrickySignals(params: {
 export function classifyChessComMoveV2(input: ClassifyMoveV2Input): MoveQuality {
   const L = computeEloLeniency(input.moverElo);
   const epLost = Math.max(0, (input.bestWinPctPov - input.playedWinPctPov) / 100);
-  if (input.inBook && epLost <= 0.05) return 'book';
+  if (input.inBook) return 'book';
+  if (input.isCheckmate || input.legalMoveCount <= 1) return 'best';
 
   const minBeforeWinPct =
     input.priorWinPctPov !== undefined
@@ -494,26 +503,34 @@ export function classifyChessComMoveV2(input: ClassifyMoveV2Input): MoveQuality 
     !input.hadNonSacMateIn1 &&
     !altForcesMate;
 
+  const isMajorQueenOrRookSac =
+    input.sacrifice !== null &&
+    (input.sacrifice.sacrificedPiece === 'q' || input.sacrifice.netSacrificeCp >= 400) &&
+    input.preMaterialLeadPovCp < 400;
+
   const altAlreadyWinning =
     altForcesMate ||
     (!isForcedMateSacrifice &&
       input.secondBestWinPctPov !== null &&
       (input.sacrifice?.kind === 'indirect'
-        ? input.secondBestWinPctPov >= 82
+        ? input.secondBestWinPctPov >= (isMajorQueenOrRookSac ? 89 : 82)
         : input.secondBestWinPctPov >= 92));
 
   const winCeilingOk =
     input.sacrifice?.kind === 'direct'
-      ? input.beforeWinPctPov <= 95.3 || isForcedMateSacrifice
-      : input.beforeWinPctPov <= 85 || isForcedMateSacrifice;
+      ? (input.beforeWinPctPov <= 95.3 && input.preMaterialLeadPovCp < 450) ||
+        isForcedMateSacrifice
+      : input.beforeWinPctPov <= (isMajorQueenOrRookSac ? 99.9 : 91) || isForcedMateSacrifice;
+
+  const isDirectRoutineRecapture =
+    input.isRoutineRecapture && input.sacrifice?.kind === 'direct';
 
   if (
-    !input.inBook &&
-    !input.isCheckmate &&
-    input.legalMoveCount > 1 &&
     input.sacrifice !== null &&
-    epLost <= 0.022 * L &&
-    (input.cpLoss <= Math.round(35 * L) || isForcedMateSacrifice) &&
+    !isDirectRoutineRecapture &&
+    !input.hadNonSacMateIn1 &&
+    epLost <= Math.max(0.026, 0.024 * L) &&
+    (input.cpLoss <= Math.max(30, Math.round(35 * L)) || isForcedMateSacrifice) &&
     isSoundSacrifice &&
     winCeilingOk &&
     !altAlreadyWinning
@@ -521,7 +538,30 @@ export function classifyChessComMoveV2(input: ClassifyMoveV2Input): MoveQuality 
     return 'brilliant';
   }
 
+  const prevOppErr = input.prevOppEpLost ?? 0;
+  const mySharpness =
+    input.secondBestWinPctPov !== null
+      ? input.playedWinPctPov - input.secondBestWinPctPov
+      : 0;
+
+  const soleForcedMateGreat =
+    input.bestMateInPov !== null &&
+    input.bestMateInPov !== undefined &&
+    input.bestMateInPov >= 2 &&
+    input.playedMateInPov !== null &&
+    input.playedMateInPov > 0 &&
+    !altForcesMate &&
+    (input.secondBestWinPctPov ?? 100) < 72.5;
+
+  const decisivePunishmentGreat =
+    prevOppErr >= 0.085 &&
+    minBeforeWinPct < 68 &&
+    mySharpness >= 11 &&
+    (input.secondBestWinPctPov ?? 100) < 72.5;
+
   const bypassGreatExclusion =
+    decisivePunishmentGreat ||
+    soleForcedMateGreat ||
     input.sacrifice !== null ||
     input.isUnderpromotion ||
     (input.playedMateInPov !== null &&
@@ -533,22 +573,18 @@ export function classifyChessComMoveV2(input: ClassifyMoveV2Input): MoveQuality 
     (input.isRoutineRecapture || input.isUndefendedFreeCapture) && !bypassGreatExclusion;
 
   const greatSecondBestCap = input.isUnderpromotion ? 85 : 72.5;
-  const mySharpness =
-    input.secondBestWinPctPov !== null
-      ? input.playedWinPctPov - input.secondBestWinPctPov
-      : 0;
   const isOutcomeFlipGreat =
     input.beforeWinPctPov < 48 && input.playedWinPctPov >= 55 && mySharpness >= 11;
 
   if (
-    !input.inBook &&
-    !input.isCheckmate &&
     epLost <= 0.012 &&
     input.legalMoveCount >= 2 &&
-    input.playedWinPctPov >= 40 &&
+    input.playedWinPctPov >= 38 &&
     input.secondBestWinPctPov !== null &&
-    (mySharpness >= 15 || isOutcomeFlipGreat) &&
-    input.secondBestWinPctPov < greatSecondBestCap &&
+    (soleForcedMateGreat ||
+      decisivePunishmentGreat ||
+      ((mySharpness >= 15 || isOutcomeFlipGreat) &&
+        input.secondBestWinPctPov < greatSecondBestCap)) &&
     !excludedFromGreat
   ) {
     return 'great';
@@ -556,36 +592,60 @@ export function classifyChessComMoveV2(input: ClassifyMoveV2Input): MoveQuality 
 
   const stillForcesMate = input.playedMateInPov !== null && input.playedMateInPov > 0;
 
-  // Miss (✖ / Bỏ lỡ): missed forced mate or failed to punish opponent's error / tactical shot without collapsing into a lost state
-  const missedForcedMate =
+  // Miss (✖ / Bỏ lỡ): missed short forced mate (M1..M3) or failed to punish opponent's immediate mistake/blunder
+  const missedShortForcedMate =
     !stillForcesMate &&
+    input.playedUci !== input.bestUci &&
     input.bestMateInPov !== null &&
     input.bestMateInPov !== undefined &&
-    input.bestMateInPov > 0 &&
+    input.bestMateInPov >= 1 &&
+    input.bestMateInPov <= 3;
+
+  const missedLongerForcedMate =
+    !stillForcesMate &&
+    input.playedUci !== input.bestUci &&
+    input.bestMateInPov !== null &&
+    input.bestMateInPov !== undefined &&
+    input.bestMateInPov >= 4 &&
     input.bestMateInPov <= 7 &&
     input.playedWinPctPov >= 42 &&
-    epLost >= 0.06;
+    input.playedWinPctPov <= 82 &&
+    epLost >= 0.14;
 
-  const prevOppErr = input.prevOppEpLost ?? 0;
+  const bestUniqueness =
+    input.secondBestWinPctPov !== null
+      ? input.bestWinPctPov - input.secondBestWinPctPov
+      : 0;
+
   const missedOpponentBlunderGift =
     !stillForcesMate &&
-    prevOppErr >= 0.075 &&
-    epLost >= 0.08 &&
-    epLost >= prevOppErr * 0.6 &&
-    epLost <= prevOppErr * 1.45 &&
-    input.playedWinPctPov >= 40 &&
-    input.playedWinPctPov <= 80 &&
-    input.bestWinPctPov >= 58;
+    input.playedUci !== input.bestUci &&
+    prevOppErr >= 0.068 &&
+    epLost >= 0.065 &&
+    input.bestWinPctPov >= 46 &&
+    (bestUniqueness >= 11.5 ||
+      (Boolean(input.bestMoveIsTacticalShot) && bestUniqueness >= 6) ||
+      (epLost >= prevOppErr * 0.55 &&
+        epLost <= prevOppErr * 1.55 &&
+        input.playedWinPctPov >= 34 &&
+        input.playedWinPctPov <= 84));
 
   const missedTacticalPunishment =
     !stillForcesMate &&
+    input.playedUci !== input.bestUci &&
+    Boolean(input.bestMoveIsTacticalShot) &&
     epLost >= 0.08 &&
+    epLost <= 0.24 &&
     input.playedWinPctPov >= 36 &&
     input.playedWinPctPov <= 65 &&
-    input.bestWinPctPov >= 57 &&
-    (prevOppErr >= 0.075 || Boolean(input.bestMoveIsTacticalShot));
+    input.bestWinPctPov >= 57;
 
-  if (missedForcedMate || missedOpponentBlunderGift || missedTacticalPunishment) {
+  if (
+    missedShortForcedMate ||
+    missedLongerForcedMate ||
+    missedOpponentBlunderGift ||
+    missedTacticalPunishment
+  ) {
     return 'miss';
   }
 
@@ -596,20 +656,20 @@ export function classifyChessComMoveV2(input: ClassifyMoveV2Input): MoveQuality 
     input.playedWinPctPov < 49;
   if (
     input.playedUci === input.bestUci ||
-    (epLost <= 0.008 && input.cpLoss <= 15 && !isSub50SpeculativeSacrifice)
+    (epLost <= 0.0045 && input.cpLoss <= 8 && !isSub50SpeculativeSacrifice)
   ) {
     return 'best';
   }
 
-  // Tricky (!? / Hiểm hóc): Chess.com Dec-2026 spec — "An OK move (Good/Inaccuracy) that is difficult to play against"
+  // Tricky (!? / Hiểm hóc): Practical opening/club gambit traps at non-master ratings
   const ts = input.trickySignals;
   const oppSharp = input.oppSharpness ?? 0;
   const opponentForcesMate =
     input.oppMateIn !== null && input.oppMateIn !== undefined && input.oppMateIn > 0;
+  const effectiveElo = input.moverElo ?? 1350;
 
   if (
-    !input.inBook &&
-    !input.isCheckmate &&
+    effectiveElo <= 1600 &&
     !input.isRoutineRecapture &&
     !opponentForcesMate &&
     ts &&
@@ -617,118 +677,148 @@ export function classifyChessComMoveV2(input: ClassifyMoveV2Input): MoveQuality 
     !ts.isPassiveRetreat &&
     !ts.sameThreatAsBest &&
     (epLost >= 0.009 || isSub50SpeculativeSacrifice) &&
-    epLost <= 0.148 * L &&
-    input.cpLoss <= Math.round(185 * L) &&
+    epLost <= 0.138 * L &&
+    input.cpLoss <= Math.round(170 * L) &&
     input.playedWinPctPov >= 27 &&
-    input.beforeWinPctPov <= 90
+    input.beforeWinPctPov <= 78
   ) {
-    const sharpTightropeTrap =
-      !ts.oppEatsMovedPieceForFree &&
-      !ts.oppBestIsTrivialEvasion &&
-      oppSharp >= 13.5 / L &&
-      (ts.createsTacticalThreat || input.sacrifice !== null);
-
     const speculativeGambitTrap =
       (input.sacrifice !== null || ts.isKingZoneSacrificeOrCounterTrap) &&
-      (!ts.oppEatsMovedPieceForFree || oppSharp >= 9.0) &&
-      (epLost >= 0.009 || isSub50SpeculativeSacrifice) &&
-      input.playedWinPctPov >= 28;
+      (!ts.oppEatsMovedPieceForFree || oppSharp >= 8.5);
 
-    if (sharpTightropeTrap || speculativeGambitTrap) {
+    if (speculativeGambitTrap) {
       return 'tricky';
     }
   }
 
-  if (!stillForcesMate && input.playedWinPctPov < 98) {
-    if (
-      epLost > 0.2 * L ||
-      (input.cpLoss >= Math.round(450 * L) &&
-        input.playedWinPctPov < 85 &&
-        input.beforeWinPctPov >= 22)
-    ) {
-      return 'blunder';
-    }
-    if (
-      (epLost > 0.105 * L && input.cpLoss >= Math.round(95 * L)) ||
-      (input.cpLoss >= Math.round(180 * L) &&
-        input.beforeWinPctPov >= 8 &&
-        epLost >= 0.035 * L)
-    ) {
-      return 'mistake';
-    }
-    if (
-      (epLost > 0.062 * L && input.cpLoss >= Math.round(68 * L)) ||
-      (input.cpLoss >= Math.round(115 * L) &&
-        input.beforeWinPctPov >= 10 &&
-        epLost >= 0.03 * L)
-    ) {
-      return 'inaccuracy';
-    }
+  // Allowing a newly-created short forced mate (M1..M5) against oneself
+  const alreadyBeingShortMated =
+    input.bestMateInPov !== null &&
+    input.bestMateInPov !== undefined &&
+    input.bestMateInPov < 0 &&
+    input.bestMateInPov >= -8;
+  const allowsNewShortMate =
+    !alreadyBeingShortMated &&
+    input.oppMateIn !== null &&
+    input.oppMateIn !== undefined &&
+    input.oppMateIn >= 1 &&
+    input.oppMateIn <= 5;
+
+  if (allowsNewShortMate) {
+    return input.beforeWinPctPov >= 28 ? 'blunder' : 'mistake';
   }
 
-  if (epLost <= 0.062 * L || input.cpLoss < Math.round(68 * L)) return 'good';
-  if (epLost <= 0.105 * L) return 'inaccuracy';
-  if (epLost <= 0.2 * L) return 'mistake';
-  return 'blunder';
+  // Decisively winning non-best moves (still forcing mate or keeping >= 91% Win%)
+  if (stillForcesMate || input.playedWinPctPov >= 91) {
+    if (stillForcesMate || (input.playedWinPctPov >= 92 && input.cpLoss <= 240)) {
+      return 'excellent';
+    }
+    return 'good';
+  }
+
+  // Chess.com Blunder requires throwing away a playable/winning game (beforeWinPctPov >= 24)
+  if (
+    input.beforeWinPctPov >= 24 &&
+    (epLost > 0.178 * L ||
+      (epLost > 0.145 * L && input.cpLoss >= Math.round(180 * L)) ||
+      (input.cpLoss >= Math.round(420 * L) && input.playedWinPctPov < 85))
+  ) {
+    return 'blunder';
+  }
+
+  // Tail-decompressed loss when defending a worse position (capped at Mistake, never Blunder)
+  const defendingCplEp =
+    input.beforeWinPctPov < 34 && input.cpLoss >= 65
+      ? input.cpLoss /
+        1250 /
+        (1 + 0.16 * Math.min(8, Math.max(0, (44 - input.beforeWinPctPov) / 7)))
+      : 0;
+  const effectiveEp = Math.max(epLost, defendingCplEp);
+
+  const mistakeEpThreshold = input.beforeWinPctPov < 34 ? 0.088 * L : 0.098 * L;
+  if (
+    effectiveEp > mistakeEpThreshold ||
+    (input.cpLoss >= Math.round(150 * L) && epLost >= 0.032)
+  ) {
+    return 'mistake';
+  }
+
+  if (
+    (input.beforeWinPctPov < 34 && effectiveEp > 0.056 * L) ||
+    (epLost > 0.062 * L && input.cpLoss >= Math.round(68 * L)) ||
+    (input.cpLoss >= Math.round(115 * L) && epLost >= 0.03 * L)
+  ) {
+    return 'inaccuracy';
+  }
+
+  if (epLost <= 0.022 * L && input.cpLoss <= Math.round(40 * L)) {
+    return 'excellent';
+  }
+
+  return 'good';
 }
 
 export function computeMoveAccuracy(
   bestWinPctPov: number,
   playedWinPctPov: number,
   isExactBestOrBookOrBrilliant: boolean,
+  cpLoss?: number,
+  preAbsCp?: number,
 ): number {
   if (isExactBestOrBookOrBrilliant || playedWinPctPov >= bestWinPctPov) return 100;
   const winDiffPct = Math.max(0, bestWinPctPov - playedWinPctPov);
-  const raw = 103.1668 * Math.exp(-0.04354 * winDiffPct) - 3.1669 + 1.0;
-  return Math.max(5, Math.min(100, Math.round(raw * 10) / 10));
+  if (cpLoss !== undefined && preAbsCp !== undefined) {
+    const winAcc = 103.1668 * Math.exp(-0.068 * winDiffPct) - 3.1669 + 1.0;
+    const preAbsPawns = Math.min(12, Math.abs(preAbsCp) / 100);
+    const effPawns = (Math.max(0, cpLoss) / 100) / (1 + 0.35 * preAbsPawns);
+    const cplAcc = 100 * Math.exp(-1.05 * effPawns);
+    const blended = 0.65 * winAcc + 0.35 * cplAcc;
+    return Math.max(10, Math.min(100, Math.round(blended * 10) / 10));
+  }
+  const raw = 103.1668 * Math.exp(-0.052 * winDiffPct) - 3.1669 + 1.0;
+  return Math.max(10, Math.min(100, Math.round(raw * 10) / 10));
 }
 
 export function computeGameAccuracy(
-  whiteWinPcts: number[],
+  _whiteWinPcts: number[],
   sideItems: Array<{ plyIdx: number; acc: number; isBook?: boolean }>,
 ): number {
   if (sideItems.length === 0) return 90;
   // Chess.com CAPS2 excludes Opening Book plies unless every move played by that side was Book
   const nonBookItems = sideItems.filter((it) => !it.isBook);
-  const activeItems = nonBookItems.length > 0 ? nonBookItems : sideItems;
   if (nonBookItems.length === 0) return 98.5;
 
-  let weightedSum = 0;
-  let weightTotal = 0;
+  let accSum = 0;
   let invAccSum = 0;
 
-  for (const item of activeItems) {
-    const start = Math.max(0, item.plyIdx - 2);
-    const end = Math.min(whiteWinPcts.length - 1, item.plyIdx + 2);
-    const slice = whiteWinPcts.slice(start, end + 1);
-    let stdDev = 0.5;
-    if (slice.length >= 2) {
-      const mean = slice.reduce((s, v) => s + v, 0) / slice.length;
-      const variance = slice.reduce((s, v) => s + (v - mean) ** 2, 0) / slice.length;
-      stdDev = Math.sqrt(variance);
-    }
-    const weight = Math.max(0.5, Math.min(12, stdDev));
-    const safeAcc = Math.max(5, Math.min(100, item.acc));
-    weightedSum += weight * safeAcc;
-    weightTotal += weight;
+  for (const item of nonBookItems) {
+    const safeAcc = Math.max(10, Math.min(100, item.acc));
+    accSum += safeAcc;
     invAccSum += 1 / safeAcc;
   }
 
-  const weightedMean = weightTotal > 0 ? weightedSum / weightTotal : 90;
-  const harmonicMean = invAccSum > 0 ? activeItems.length / invAccSum : weightedMean;
-  return Math.max(12, Math.min(99, Math.round((0.5 * weightedMean + 0.5 * harmonicMean) * 10) / 10));
+  const arithmeticMean = accSum / nonBookItems.length;
+  const harmonicMean = invAccSum > 0 ? nonBookItems.length / invAccSum : arithmeticMean;
+  return Math.max(
+    12,
+    Math.min(99.4, Math.round((0.85 * arithmeticMean + 0.15 * harmonicMean) * 10) / 10),
+  );
 }
 
 export function estimateGamePerformanceElo(
   accuracy: number,
   playerElo?: number,
   opponentElo?: number,
+  outcomeScore?: number,
 ): number {
   const validP = playerElo && Number.isFinite(playerElo) ? playerElo : undefined;
   const validO = opponentElo && Number.isFinite(opponentElo) ? opponentElo : undefined;
-  const anchor = validP && validO ? validP * 0.7 + validO * 0.3 : validP ?? validO ?? 1000;
-  const expectedAcc = Math.min(90, Math.max(55, 56 + (anchor - 400) * 0.019));
-  const delta = accuracy - expectedAcc;
-  const offset = delta >= 0 ? delta * 25 + Math.max(0, accuracy - 88) * 16 : delta * 20;
-  return Math.max(250, Math.min(2850, Math.round((anchor + offset) / 50) * 50));
+  const anchor = validP && validO ? validP * 0.65 + validO * 0.35 : validP ?? validO ?? 1000;
+  const expectedAcc = Math.min(93, Math.max(56, 73.5 + (anchor - 1000) * 0.007));
+  const outcomeAdj =
+    outcomeScore !== undefined && Number.isFinite(outcomeScore)
+      ? (outcomeScore - 0.5) * 200
+      : 0;
+  const raw = anchor + (accuracy - expectedAcc) * 25 + outcomeAdj;
+  return Math.max(100, Math.min(3550, Math.round(raw / 50) * 50));
 }

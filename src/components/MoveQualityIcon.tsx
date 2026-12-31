@@ -3,8 +3,6 @@ import type { MoveQuality } from '@/shared/types';
 
 export type ExtendedClassificationKind =
   | MoveQuality
-  | 'excellent'
-  | 'miss'
   | 'winner'
   | 'checkmate';
 

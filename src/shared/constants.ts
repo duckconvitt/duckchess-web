@@ -455,6 +455,12 @@ export const MOVE_QUALITY_META: Record<
     badgeClass: 'bg-[#81B64C]/25 text-[#a6dc70] border-[#81B64C]/50',
     colorHex: '#81B64C',
   },
+  excellent: {
+    symbol: '👍',
+    labelVi: 'Xuất sắc',
+    badgeClass: 'bg-[#96BC4B]/22 text-[#b8df6e] border-[#96BC4B]/50',
+    colorHex: '#96BC4B',
+  },
   book: {
     symbol: '📖',
     labelVi: 'Sách khai cuộc',

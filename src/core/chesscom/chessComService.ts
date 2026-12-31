@@ -971,6 +971,7 @@ function createEmptyQualityCounts(): MoveQualityCounts {
     great: 0,
     tricky: 0,
     best: 0,
+    excellent: 0,
     book: 0,
     good: 0,
     inaccuracy: 0,
@@ -978,6 +979,17 @@ function createEmptyQualityCounts(): MoveQualityCounts {
     miss: 0,
     blunder: 0,
   };
+}
+
+function parsePgnSideOutcomeScores(resultTag?: string): {
+  whiteScore: number | undefined;
+  blackScore: number | undefined;
+} {
+  const clean = (resultTag ?? '').trim();
+  if (clean === '1-0') return { whiteScore: 1, blackScore: 0 };
+  if (clean === '0-1') return { whiteScore: 0, blackScore: 1 };
+  if (clean === '1/2-1/2' || clean === '½-½') return { whiteScore: 0.5, blackScore: 0.5 };
+  return { whiteScore: undefined, blackScore: undefined };
 }
 
 function parseOptionalRating(
@@ -1510,7 +1522,7 @@ export async function analyzeFullGamePgnWithStockfish(
     const afterChess = new Chess(fenAfter);
     const prevMoverAfterChess = i >= 2 ? new Chess(fens[i - 1]) : null;
     const isCheckmate = nextPos.isCheckmate || afterChess.isCheckmate();
-    const inBook = i < 20 && isBookMove(fenBefore, playedUci);
+    const inBook = i < 24 && isBookMove(fenBefore, playedUci);
 
     const matBefore = getMaterialBalanceCp(beforeChess);
     const matAfter = getMaterialBalanceCp(afterChess);
@@ -1637,6 +1649,8 @@ export async function analyzeFullGamePgnWithStockfish(
       bestWinPctPov,
       playedWinPctPov,
       isExactBestOrBookOrBrilliant,
+      cpLoss,
+      Math.abs(evalBeforeCp),
     );
 
     if (side === 'w') {
@@ -1720,8 +1734,19 @@ export async function analyzeFullGamePgnWithStockfish(
 
   const whiteAccuracy = computeGameAccuracy(whiteWinPcts, whiteItems);
   const blackAccuracy = computeGameAccuracy(whiteWinPcts, blackItems);
-  const whiteEstimatedElo = estimateGamePerformanceElo(whiteAccuracy, whiteElo, blackElo);
-  const blackEstimatedElo = estimateGamePerformanceElo(blackAccuracy, blackElo, whiteElo);
+  const { whiteScore, blackScore } = parsePgnSideOutcomeScores(headers.Result);
+  const whiteEstimatedElo = estimateGamePerformanceElo(
+    whiteAccuracy,
+    whiteElo,
+    blackElo,
+    whiteScore,
+  );
+  const blackEstimatedElo = estimateGamePerformanceElo(
+    blackAccuracy,
+    blackElo,
+    whiteElo,
+    blackScore,
+  );
 
   return {
     id: `review-${Date.now()}`,
@@ -1787,6 +1812,8 @@ export function analyzeFullGamePgn(
       bestWinPctPov,
       playedWinPctPov,
       quality === 'book' || quality === 'brilliant' || quality === 'great' || quality === 'best',
+      cpLoss,
+      Math.abs(evalBeforeCp),
     );
 
     if (side === 'w') {
@@ -1851,8 +1878,21 @@ export function analyzeFullGamePgn(
   const blackAccuracy = computeGameAccuracy(whiteWinPcts, blackItems);
   const whiteElo = parseOptionalRating(headers.WhiteElo, headers.White);
   const blackElo = parseOptionalRating(headers.BlackElo, headers.Black);
-  const whiteEstimatedElo = estimateGamePerformanceElo(whiteAccuracy, whiteElo, blackElo);
-  const blackEstimatedElo = estimateGamePerformanceElo(blackAccuracy, blackElo, whiteElo);
+  const { whiteScore: localWhiteScore, blackScore: localBlackScore } = parsePgnSideOutcomeScores(
+    headers.Result,
+  );
+  const whiteEstimatedElo = estimateGamePerformanceElo(
+    whiteAccuracy,
+    whiteElo,
+    blackElo,
+    localWhiteScore,
+  );
+  const blackEstimatedElo = estimateGamePerformanceElo(
+    blackAccuracy,
+    blackElo,
+    whiteElo,
+    localBlackScore,
+  );
 
   return {
     id: `review-${Date.now()}`,
