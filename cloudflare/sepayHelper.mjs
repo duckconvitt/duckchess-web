@@ -9,6 +9,9 @@ export const SEPAY_VND_PER_GEM = 1_000;
 export const DAILY_CHECKIN_REWARD_GEMS = 1;
 export const CAMPAIGN_FULL_REWARD_GEMS = 5;
 export const LUFFY_WIN_REWARD_GEMS = 5;
+export const NEW_YEAR_2027_LIXI_DATE_VN = '2027-01-01';
+export const NEW_YEAR_2027_LIXI_MIN_GEMS = 7;
+export const NEW_YEAR_2027_LIXI_MAX_GEMS = 17;
 export const TOTAL_CURRICULUM_TILES = 64; // 8 stages × (7 lessons + 1 boss)
 export const VOICE_CHEST_COST_GEMS = 10;
 export const PIECE_THEME_SHOP_COST_GEMS = 10;
@@ -88,6 +91,17 @@ function cryptoRandomFloat() {
   const arr = new Uint32Array(1);
   crypto.getRandomValues(arr);
   return arr[0] / 0x100000000;
+}
+
+/**
+ * Cryptographically rolls an unbiased random integer in `[7, 17]` inclusive (11 outcomes)
+ * for the New Year's Day `01/01/2027` Lì Xì Login Gift.
+ */
+export function rollNewYear2027LixiGems(randomFloatFn = cryptoRandomFloat) {
+  const span = NEW_YEAR_2027_LIXI_MAX_GEMS - NEW_YEAR_2027_LIXI_MIN_GEMS + 1;
+  const fn = typeof randomFloatFn === 'function' ? randomFloatFn : cryptoRandomFloat;
+  const rand = Math.max(0, Math.min(0.999999999, Number(fn()) || 0));
+  return NEW_YEAR_2027_LIXI_MIN_GEMS + Math.floor(rand * span);
 }
 
 const GIFT_CODE_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789'; // 36 chars (252 = 36 * 7 unbiased threshold)

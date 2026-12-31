@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  GemMilestoneKey,
   GemWalletStatus,
   SpecialVoiceId,
   UserProfile,
@@ -42,7 +43,9 @@ export const GemCrystalIcon: React.FC<{ className?: string }> = ({ className = '
 export const GemBalancePill: React.FC<{
   balance: number;
   canCheckInToday: boolean;
+  canClaimNewYearLixi?: boolean;
   compact?: boolean;
+  onOpenNewYearLixi?: () => void;
   onOpenShop?: () => void;
   onOpenChest?: () => void;
   onOpenRewards: () => void;
@@ -50,7 +53,9 @@ export const GemBalancePill: React.FC<{
 }> = ({
   balance,
   canCheckInToday,
+  canClaimNewYearLixi = false,
   compact = false,
+  onOpenNewYearLixi,
   onOpenShop,
   onOpenChest,
   onOpenRewards,
@@ -58,6 +63,29 @@ export const GemBalancePill: React.FC<{
 }) => {
   return (
     <div className="inline-flex items-center gap-1.5 sm:gap-2">
+      {canClaimNewYearLixi && onOpenNewYearLixi && (
+        <button
+          type="button"
+          data-testid={compact ? 'mobile-newyear-lixi-trigger' : 'top-right-newyear-lixi-btn'}
+          onClick={onOpenNewYearLixi}
+          title="Mở Lì Xì Khai Xuân 01/01/2027 (7–17 Gems)"
+          className={`group relative inline-flex items-center rounded-full border border-[#F6C453]/75 bg-gradient-to-r from-[#B91C1C] via-[#DC2626] to-[#B91C1C] text-[#FFF7D6] shadow-[0_0_14px_rgba(239,68,68,0.45)] transition hover:scale-[1.03] hover:border-[#FDE68A] ${
+            compact ? 'px-2 py-0.5 gap-1' : 'px-2.5 py-1 gap-1.5'
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className="inline-flex h-4 w-3.5 items-center justify-center rounded-[3px] border border-[#FDE68A] bg-[#991B1B] text-[9px] font-black leading-none text-[#FDE68A]"
+          >
+            福
+          </span>
+          <span className={`font-extrabold tracking-tight text-[#FFF7D6] ${compact ? 'text-[11px]' : 'text-xs'}`}>
+            Lì Xì
+          </span>
+          <span className="h-1.5 w-1.5 animate-ping rounded-full bg-[#FDE68A]" />
+        </button>
+      )}
+
       {onOpenShop && (
         <button
           type="button"
@@ -196,7 +224,7 @@ export const GemHubModal: React.FC<{
     addedGems: number;
     messageVi: string;
   }>;
-  onClaimMilestone: (milestone: 'campaign_full' | 'luffy_win') => Promise<{
+  onClaimMilestone: (milestone: GemMilestoneKey) => Promise<{
     newlyClaimed: boolean;
     addedGems: number;
     messageVi: string;
@@ -384,7 +412,7 @@ export const GemHubModal: React.FC<{
     }
   };
 
-  const handleClaimMilestoneClick = async (key: 'campaign_full' | 'luffy_win') => {
+  const handleClaimMilestoneClick = async (key: GemMilestoneKey) => {
     if (busyAction) return;
     if (!isAccountSecured) {
       requireAccountSecurityFirst();

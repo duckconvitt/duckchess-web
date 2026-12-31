@@ -553,10 +553,13 @@ export type GemTransactionKind =
   | 'daily_checkin'
   | 'campaign_full'
   | 'luffy_win'
+  | 'new_year_lixi'
   | 'sepay_donate'
   | 'voice_chest_open'
   | 'puzzle_leaderboard_reward'
   | 'shop_piece_theme';
+
+export type GemMilestoneKey = 'campaign_full' | 'luffy_win' | 'newyear_lixi_2027';
 
 export type SpecialVoiceId = 'mahiru' | 'dopamine' | 'aatrox' | 'rem' | 'luffy' | 'doraemon';
 
@@ -657,6 +660,15 @@ export interface GemWalletStatus {
       claimed: boolean;
       rewardGems: number;
     };
+    newYear2027Lixi?: {
+      eventDateVn: string;
+      activeToday: boolean;
+      eligible: boolean;
+      claimed: boolean;
+      claimedGems: number | null;
+      minGems: number;
+      maxGems: number;
+    };
   };
   recentTransactions: GemTransactionItem[];
   chestHistory?: VoiceChestHistoryItem[];
@@ -674,7 +686,7 @@ export interface PieceThemePurchaseResult {
   messageVi: string;
 }
 
-export type PuzzleLeaderboardPeriod = 'day' | 'month' | 'total';
+export type PuzzleLeaderboardPeriod = 'month';
 export type PuzzleLeaderboardMetric = 'blitz_3m' | 'survival_3';
 
 export interface PuzzleSolveProofItem {
@@ -701,7 +713,7 @@ export interface PuzzlePendingVoiceReward {
 
 export interface PuzzleRecentRewardItem {
   id: number;
-  periodType: 'day' | 'month';
+  periodType: 'month';
   periodKey: string;
   periodDisplayVi: string;
   metric: PuzzleLeaderboardMetric;

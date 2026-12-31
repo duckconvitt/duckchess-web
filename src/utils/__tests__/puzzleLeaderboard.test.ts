@@ -4,7 +4,7 @@ import { createDuckChessDatabase } from '../../../backend/duckchessDb.mjs';
 // @ts-expect-error Cloudflare D1 service ESM module
 import { createCloudflareD1Service } from '../../../cloudflare/d1Service.mjs';
 // @ts-expect-error Shared Puzzle Leaderboard helper
-import { createPuzzleRunToken, getPuzzleRankRewardSpec, getVietnamLeaderboardPeriods, MONTHLY_REWARD_START_KEY, resolvePuzzleRunHmacSecret, verifyPuzzleSubmission } from '../../../cloudflare/puzzleLeaderboardHelper.mjs';
+import { createPuzzleRunToken, getPuzzleRankRewardSpec, getVietnamLeaderboardPeriods, MONTHLY_REWARD_START_KEY, normalizeLeaderboardQuery, resolvePuzzleRunHmacSecret, verifyPuzzleSubmission } from '../../../cloudflare/puzzleLeaderboardHelper.mjs';
 // @ts-expect-error Canonical 84-puzzle UCI solution map
 import { PUZZLE_SOLUTIONS_CATALOG } from '../../../cloudflare/puzzleSolutionsCatalog.mjs';
 
@@ -117,13 +117,11 @@ describe('Puzzle Leaderboard (Daily / Monthly / Total UTC+7), Anti-Cheat & Autom
     });
 
     expect(MONTHLY_REWARD_START_KEY).toBe('2027-01');
-    expect(getPuzzleRankRewardSpec('day', '2026-12-30', 1)).toMatchObject({
-      rewardKind: 'gems',
-      gemAmount: 1,
-      activeForPeriod: true,
-    });
-    expect(getPuzzleRankRewardSpec('day', '2026-12-30', 3)?.gemAmount).toBe(1);
-    expect(getPuzzleRankRewardSpec('day', '2026-12-30', 4)).toBeNull();
+    // Daily & Total leaderboards have been removed -> only Monthly ('month') exists!
+    expect(getPuzzleRankRewardSpec('day', '2026-12-30', 1)).toBeNull();
+    expect(getPuzzleRankRewardSpec('total', 'all', 1)).toBeNull();
+    expect(normalizeLeaderboardQuery({ period: 'day', metric: 'blitz_3m' }).period).toBe('month');
+    expect(normalizeLeaderboardQuery({ period: 'total', metric: 'survival_3' }).period).toBe('month');
 
     // December 2026 ('2026-12'): activeForPeriod MUST be false ("tháng này chưa có, bắt đầu từ tháng sau")
     expect(getPuzzleRankRewardSpec('month', '2026-12', 1)).toMatchObject({
@@ -269,11 +267,12 @@ describe('Puzzle Leaderboard (Daily / Monthly / Total UTC+7), Anti-Cheat & Autom
       const themedRec = db.recordVerifiedPuzzleRun(player.id, themedVer, startMs + 11_000);
       expect(themedRec).toMatchObject({ recorded: false, reason: 'practice_only' });
 
-      // 7. Public leaderboard response defaults to 'blitz_3m' and NEVER exposes internal `users.id`
+      // 7. Public leaderboard response normalizes strictly to 'month' + 'blitz_3m' and NEVER exposes internal `users.id`
       const lb = db.getPuzzleLeaderboard(
         { period: 'day', metric: 'solved', viewerUserId: player.id },
         startMs + 16_000,
       );
+      expect(lb.period).toBe('month');
       expect(lb.metric).toBe('blitz_3m');
       expect(lb.entries).toHaveLength(1);
       expect(lb.entries[0].publicCode).toMatch(/^DC-\d{6}$/);
@@ -362,28 +361,26 @@ describe('Puzzle Leaderboard (Daily / Monthly / Total UTC+7), Anti-Cheat & Autom
       expect(decMonthLb.monthlyRewardActive).toBe(false);
 
       // Advance clock to 2027-01-01 01:00 VN (`2026-12-31T18:00:00Z`):
-      // - Daily Top 1, 2, 3 of `2026-12-31` (`blitz_3m`) MUST each get +1 Gem (Rank #4 gets 0 Gems)!
-      // - Monthly `2026-12` MUST NOT pay out any monthly Voice or monthly Gems!
+      // - Daily leaderboard is removed (0 daily Gems paid)!
+      // - Monthly `2026-12` warm-up MUST NOT pay out any monthly Voice or monthly Gems!
       const jan01MorningMs = Date.parse('2026-12-31T18:00:00.000Z');
-      const janDayLbCf = await cfDb.getPuzzleLeaderboard(
-        { period: 'day', metric: 'blitz_3m', viewerUserId: cfPlayers[0].id },
+      const janMonthLbCf = await cfDb.getPuzzleLeaderboard(
+        { period: 'month', metric: 'blitz_3m', viewerUserId: cfPlayers[0].id },
         jan01MorningMs,
       );
-      const janDayLbNode = nodeDb.getPuzzleLeaderboard(
-        { period: 'day', metric: 'blitz_3m', viewerUserId: nodePlayers[0].id },
+      const janMonthLbNode = nodeDb.getPuzzleLeaderboard(
+        { period: 'month', metric: 'blitz_3m', viewerUserId: nodePlayers[0].id },
         jan01MorningMs,
       );
-      expect(janDayLbCf.todayDateVn).toBe('2027-01-01');
-      // No monthly voice choice granted for December 2026!
-      expect(janDayLbCf.pendingVoiceRewards).toHaveLength(0);
-      expect(janDayLbNode.pendingVoiceRewards).toHaveLength(0);
+      expect(janMonthLbCf.todayDateVn).toBe('2027-01-01');
+      expect(janMonthLbCf.pendingVoiceRewards).toHaveLength(0);
+      expect(janMonthLbNode.pendingVoiceRewards).toHaveLength(0);
 
       for (let idx = 0; idx < 4; idx += 1) {
-        const expectedDailyGems = idx < 3 ? 1 : 0; // Top 1, 2, 3 get +1 Gem; Top 4 gets 0
         const wCf = await cfDb.getGemWalletStatus(cfPlayers[idx].id, TEST_ENV, jan01MorningMs);
         const wNode = nodeDb.getGemWalletStatus(nodePlayers[idx].id, TEST_ENV, jan01MorningMs);
-        expect(wCf.balance).toBe(expectedDailyGems);
-        expect(wNode.balance).toBe(expectedDailyGems);
+        expect(wCf.balance).toBe(0);
+        expect(wNode.balance).toBe(0);
       }
 
       // --- PHASE B: January 2027 ('2027-01') Full 11-Player Championship ---
@@ -473,13 +470,13 @@ describe('Puzzle Leaderboard (Daily / Monthly / Total UTC+7), Anti-Cheat & Autom
         ),
       ).rejects.toMatchObject({ statusCode: 409 });
 
-      // Verify exact total Gem balances across all 11 players:
-      // - Player 0 (Rank #1): +1 (Dec 31 day) + 1 (Jan 15 day) + 0 (Jan month Top 1 gets Voice) = 2 Gems
-      // - Player 1 (Rank #2): +1 (Dec 31 day) + 1 (Jan 15 day) + 10 (Jan month Top 2) = 12 Gems
-      // - Player 2 (Rank #3): +1 (Dec 31 day) + 1 (Jan 15 day) + 10 (Jan month Top 3) = 12 Gems
-      // - Players 3..9 (Ranks #4..#10): 0 daily + 5 (Jan month Top 4-10) = 5 Gems each!
-      // - Player 10 (Rank #11): 0 daily + 0 monthly = 0 Gems!
-      const expectedTotals = [2, 12, 12, 5, 5, 5, 5, 5, 5, 5, 0];
+      // Verify exact total Gem balances across all 11 players (Monthly-only rewards):
+      // - Player 0 (Rank #1): 0 Gems (Jan month Top 1 gets Voice Choice)
+      // - Player 1 (Rank #2): +10 Gems (Jan month Top 2)
+      // - Player 2 (Rank #3): +10 Gems (Jan month Top 3)
+      // - Players 3..9 (Ranks #4..#10): +5 Gems each (Jan month Top 4-10)
+      // - Player 10 (Rank #11): 0 Gems
+      const expectedTotals = [0, 10, 10, 5, 5, 5, 5, 5, 5, 5, 0];
       for (let idx = 0; idx < 11; idx += 1) {
         const wCf = await cfDb.getGemWalletStatus(cfPlayers[idx].id, TEST_ENV, feb01Ms + 5000);
         const wNode = nodeDb.getGemWalletStatus(nodePlayers[idx].id, TEST_ENV, feb01Ms + 5000);
@@ -487,17 +484,18 @@ describe('Puzzle Leaderboard (Daily / Monthly / Total UTC+7), Anti-Cheat & Autom
         expect(wNode.balance).toBe(expectedTotals[idx]);
       }
 
-      // Total ('all') leaderboard on 'survival_3' ranks all 11 survival players cleanly!
-      const totalLbCf = await cfDb.getPuzzleLeaderboard(
-        { period: 'total', metric: 'survival_3', viewerUserId: cfPlayers[10].id, limit: 5 },
-        feb01Ms + 5000,
+      // Monthly ('2027-01') leaderboard during Jan 2027 ranks all 11 survival players cleanly (and computes exact rank #11 outside Top 5 limit)!
+      const janLbCf = await cfDb.getPuzzleLeaderboard(
+        { period: 'month', metric: 'survival_3', viewerUserId: cfPlayers[10].id, limit: 5 },
+        jan15PlayMs + 60_000,
       );
-      expect(totalLbCf.totalParticipants).toBe(11);
-      expect(totalLbCf.entries).toHaveLength(5);
-      expect(totalLbCf.entries[0].bestSurvival).toBe(25);
-      // Viewer (`cfPlayers[10]`, Rank #11) is outside Top 5 limit, so `myEntry` computes exact rank #11!
-      expect(totalLbCf.myEntry?.rank).toBe(11);
-      expect(totalLbCf.myEntry?.bestSurvival).toBe(5);
+      expect(janLbCf.period).toBe('month');
+      expect(janLbCf.periodKey).toBe('2027-01');
+      expect(janLbCf.totalParticipants).toBe(11);
+      expect(janLbCf.entries).toHaveLength(5);
+      expect(janLbCf.entries[0].bestSurvival).toBe(25);
+      expect(janLbCf.myEntry?.rank).toBe(11);
+      expect(janLbCf.myEntry?.bestSurvival).toBe(5);
     } finally {
       nodeDb.close();
       d1Binding.close();

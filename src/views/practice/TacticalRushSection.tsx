@@ -689,7 +689,7 @@ export const TacticalRushSection: React.FC<TacticalRushSectionProps> = ({
                     }
                     onOpenLeaderboard();
                   }}
-                  title="Xem Bảng Xếp Hạng Ngày / Tháng / Tổng"
+                  title="Xem Bảng Xếp Hạng Tháng"
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[#383632] bg-[#181715] px-2.5 py-1 text-[11px] font-extrabold text-[#EBEBEB] transition hover:border-[#81B64C] hover:text-white"
                 >
                   <RatingTrophyIcon className="h-3.5 w-3.5 text-[#F5C563]" />

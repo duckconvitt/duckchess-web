@@ -19,6 +19,7 @@ import {
   GemHubModal,
   type GemHubTabId,
 } from './components/GemHubModal';
+import { NewYear2027LixiModal } from './components/NewYear2027LixiModal';
 import { PieceShopModal } from './components/PieceShopModal';
 import { RatingTrophyIcon, StreakFlameIcon } from './components/ProfileStatIcons';
 import { BOARD_THEMES, buildMahiruFeedbackFormUrl, PIECE_THEMES } from './shared/constants';
@@ -116,12 +117,19 @@ export function App() {
   const [reviewFabDismissed, setReviewFabDismissed] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [copiedSidebarId, setCopiedSidebarId] = useState(false);
+  const [lixiModalOpen, setLixiModalOpen] = useState(false);
+  const autoPromptedLixiUserRef = useRef<string | null>(null);
   const lastUserIdRef = useRef<string | null>(user?.id ?? null);
+
+  const newYearLixiInfo = gemWalletStatus?.milestones?.newYear2027Lixi;
+  const canClaimNewYearLixi = Boolean(newYearLixiInfo?.activeToday && !newYearLixiInfo?.claimed);
 
   useEffect(() => {
     const curId = user?.id ?? null;
     if (curId !== lastUserIdRef.current) {
       lastUserIdRef.current = curId;
+      autoPromptedLixiUserRef.current = null;
+      setLixiModalOpen(false);
       stopSpeech();
       setActiveTab('sparring');
       setPreviousNonLearnTab('sparring');
@@ -129,6 +137,14 @@ export function App() {
       setReviewFabDismissed(false);
     }
   }, [user?.id]);
+
+  useEffect(() => {
+    if (!user?.id || !canClaimNewYearLixi) return;
+    if (autoPromptedLixiUserRef.current === user.id) return;
+    autoPromptedLixiUserRef.current = user.id;
+    stopSpeech();
+    setLixiModalOpen(true);
+  }, [canClaimNewYearLixi, user?.id]);
 
   const switchTab = (nextTab: AppTab) => {
     if (nextTab !== activeTab) {
@@ -606,6 +622,11 @@ export function App() {
             compact
             balance={gemWalletStatus?.balance ?? 0}
             canCheckInToday={Boolean(gemWalletStatus && !gemWalletStatus.checkedInToday)}
+            canClaimNewYearLixi={canClaimNewYearLixi}
+            onOpenNewYearLixi={() => {
+              stopSpeech();
+              setLixiModalOpen(true);
+            }}
             onOpenShop={openPieceShop}
             onOpenChest={() => {
               setGemModalTab('chest');
@@ -697,6 +718,11 @@ export function App() {
           <GemBalancePill
             balance={gemWalletStatus?.balance ?? 0}
             canCheckInToday={Boolean(gemWalletStatus && !gemWalletStatus.checkedInToday)}
+            canClaimNewYearLixi={canClaimNewYearLixi}
+            onOpenNewYearLixi={() => {
+              stopSpeech();
+              setLixiModalOpen(true);
+            }}
             onOpenShop={openPieceShop}
             onOpenChest={() => {
               setGemModalTab('chest');
@@ -887,6 +913,15 @@ export function App() {
           setGemModalOpen(true);
         }}
         onClose={closePieceShop}
+      />
+
+      <NewYear2027LixiModal
+        open={lixiModalOpen}
+        user={user}
+        status={gemWalletStatus}
+        onClaimMilestone={claimGemMilestone}
+        onUpgradeGuestAccount={upgradeGuestAccount}
+        onClose={() => setLixiModalOpen(false)}
       />
     </div>
   );

@@ -4,6 +4,7 @@ import type {
   EloSkillScores,
   FriendshipOverview,
   FriendUserSummary,
+  GemMilestoneKey,
   GemWalletStatus,
   LuffyBossRaidStatus,
   MatchGameMode,
@@ -870,7 +871,7 @@ export async function apiClaimDailyGemCheckin(): Promise<{
 }
 
 export async function apiClaimGemMilestone(
-  milestone: 'campaign_full' | 'luffy_win',
+  milestone: GemMilestoneKey,
 ): Promise<{
   newlyClaimed: boolean;
   addedGems: number;
@@ -954,7 +955,7 @@ export async function apiBuyPieceTheme(
 }
 
 export async function apiFetchPuzzleLeaderboard(
-  period: PuzzleLeaderboardPeriod = 'day',
+  period: PuzzleLeaderboardPeriod = 'month',
   metric: PuzzleLeaderboardMetric = 'blitz_3m',
 ): Promise<PuzzleLeaderboardResponse> {
   const qs = new URLSearchParams({ period, metric });

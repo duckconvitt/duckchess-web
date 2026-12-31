@@ -536,7 +536,7 @@ export async function handleDbApiHttpRequest(req, res, customDb) {
       const tokenIn = extractSessionToken(req);
       const viewer = tokenIn ? db.getUserBySessionToken(tokenIn) : null;
       const leaderboard = db.getPuzzleLeaderboard({
-        period: parsedUrl.searchParams.get('period') || 'day',
+        period: parsedUrl.searchParams.get('period') || 'month',
         metric: parsedUrl.searchParams.get('metric') || 'blitz_3m',
         limit: parsedUrl.searchParams.get('limit') || '50',
         viewerUserId: viewer?.id || '',

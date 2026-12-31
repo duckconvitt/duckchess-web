@@ -13,7 +13,6 @@ import type {
   PuzzleClaimVoiceRewardResponse,
   PuzzleLeaderboardEntry,
   PuzzleLeaderboardMetric,
-  PuzzleLeaderboardPeriod,
   PuzzleLeaderboardResponse,
   PuzzleRankRewardBadge,
   SpecialVoiceId,
@@ -24,18 +23,7 @@ export interface PuzzleLeaderboardSectionProps {
   onStartSolving?: (mode: PuzzleLeaderboardMetric) => void;
 }
 
-const PERIOD_ORDER: PuzzleLeaderboardPeriod[] = ['day', 'month', 'total'];
 const METRIC_ORDER: PuzzleLeaderboardMetric[] = ['blitz_3m', 'survival_3'];
-
-const PERIOD_TABS: Array<{
-  id: PuzzleLeaderboardPeriod;
-  labelVi: string;
-  descVi: string;
-}> = [
-  { id: 'day', labelVi: 'Ngày', descVi: 'Top 1–3 nhận +1 Gem lúc 00:00 mỗi ngày' },
-  { id: 'month', labelVi: 'Tháng', descVi: 'Top 1 chọn 1 Voice · Top 2–3 +10 Gems · Top 4–10 +5 Gems' },
-  { id: 'total', labelVi: 'Tổng', descVi: 'Bảng vàng kỷ lục toàn thời gian' },
-];
 
 const METRIC_OPTIONS: Array<{
   id: PuzzleLeaderboardMetric;
@@ -116,28 +104,21 @@ const VOICE_CHOICE_OPTIONS: Array<{
   },
 ];
 
-function formatVnPeriodSubtitle(
-  data: PuzzleLeaderboardResponse | null,
-  period: PuzzleLeaderboardPeriod,
-): string {
+function formatVnMonthlySubtitle(data: PuzzleLeaderboardResponse | null): string {
   if (!data) {
-    if (period === 'day') return 'Đua kỷ lục trong ngày · Chốt thưởng 00:00 (giờ VN)';
-    if (period === 'month') return 'Đua kỷ lục trong tháng · Chốt thưởng 00:00 đầu tháng';
-    return 'Bảng vàng kỷ lục cao nhất mọi thời đại';
+    return 'Đua kỷ lục trong tháng · Chốt thưởng 00:00 ngày 01 tháng sau';
   }
-  if (period === 'day') {
-    const [y, m, d] = (data.todayDateVn || '').split('-');
-    const dateFmt = d && m && y ? `${d}/${m}/${y}` : data.todayDateVn;
-    return `Hôm nay ${dateFmt} · Chốt thưởng 00:00 mỗi ngày (giờ VN)`;
-  }
-  if (period === 'month') {
-    const [y, m] = (data.monthKeyVn || '').split('-');
-    const monthFmt = m && y ? `${m}/${y}` : data.monthKeyVn;
-    return data.monthlyRewardActive
-      ? `Tháng ${monthFmt} · Chốt thưởng 00:00 ngày 01 tháng sau`
-      : `Tháng ${monthFmt} · Kỳ khởi động (Bắt đầu trao thưởng từ Tháng 01/2027)`;
-  }
-  return 'Bảng vàng kỷ lục cao nhất mọi thời đại';
+  const [y, m] = (data.monthKeyVn || '').split('-');
+  const monthFmt = m && y ? `${m}/${y}` : data.monthKeyVn;
+  return data.monthlyRewardActive
+    ? `Tháng ${monthFmt} · Chốt thưởng 00:00 ngày 01 tháng sau`
+    : `Tháng ${monthFmt} · Kỳ khởi động (Bắt đầu trao thưởng từ Tháng 01/2027)`;
+}
+
+function formatMonthBadgeLabel(data: PuzzleLeaderboardResponse | null): string {
+  if (!data?.monthKeyVn) return 'BXH Tháng';
+  const [y, m] = data.monthKeyVn.split('-');
+  return m && y ? `Tháng ${m}/${y}` : `Tháng ${data.monthKeyVn}`;
 }
 
 function getInitials(displayName: string, username: string): string {
@@ -210,7 +191,6 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
     refreshGemWalletStatus,
   } = useApp();
 
-  const [period, setPeriod] = useState<PuzzleLeaderboardPeriod>('day');
   const [metric, setMetric] = useState<PuzzleLeaderboardMetric>('blitz_3m');
   const [slideDir, setSlideDir] = useState<'left' | 'right' | null>(null);
 
@@ -258,11 +238,11 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
   }, [hasAnyUnownedVoice, ownedVoiceMap, selectedVoiceId]);
 
   const loadLeaderboard = useCallback(
-    async (targetPeriod: PuzzleLeaderboardPeriod, targetMetric: PuzzleLeaderboardMetric) => {
+    async (targetMetric: PuzzleLeaderboardMetric) => {
       setLoading(true);
       setErrorVi(null);
       try {
-        const res = await apiFetchPuzzleLeaderboard(targetPeriod, targetMetric);
+        const res = await apiFetchPuzzleLeaderboard('month', targetMetric);
         setData(res);
       } catch (err) {
         setErrorVi(
@@ -278,16 +258,8 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
   );
 
   useEffect(() => {
-    void loadLeaderboard(period, metric);
-  }, [loadLeaderboard, period, metric]);
-
-  const handleSelectPeriod = (next: PuzzleLeaderboardPeriod) => {
-    if (next === period) return;
-    const prevIdx = PERIOD_ORDER.indexOf(period);
-    const nextIdx = PERIOD_ORDER.indexOf(next);
-    setSlideDir(nextIdx > prevIdx ? 'right' : 'left');
-    setPeriod(next);
-  };
+    void loadLeaderboard(metric);
+  }, [loadLeaderboard, metric]);
 
   const handleSelectMetric = (next: PuzzleLeaderboardMetric) => {
     if (next === metric) return;
@@ -311,7 +283,7 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
         commitChestVoiceUnlock(res.voiceId, true);
       }
       void refreshGemWalletStatus();
-      await loadLeaderboard(period, metric);
+      await loadLeaderboard(metric);
     } catch (err) {
       setClaimErrorVi(
         err instanceof Error && err.message
@@ -323,7 +295,6 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
     }
   };
 
-  const activePeriodIdx = Math.max(0, PERIOD_ORDER.indexOf(period));
   const activeMetricMeta = useMemo(
     () => METRIC_OPTIONS.find((m) => m.id === metric) ?? METRIC_OPTIONS[0],
     [metric],
@@ -468,7 +439,7 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
         </div>
       )}
 
-      {/* Top Fixed-Geometry Control Card: Title + Ngày / Tháng / Tổng + Blitz 3m / Sinh tồn 3 mạng */}
+      {/* Top Fixed-Geometry Control Card: Monthly Championship Header + Blitz 3m / Sinh tồn 3 mạng */}
       <div className="rounded-xl border border-[#3B3936] bg-[#262421] p-4 shadow-lg space-y-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
@@ -477,58 +448,31 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
             </div>
             <div>
               <h2 className="text-base font-extrabold tracking-tight text-white">
-                Bảng Xếp Hạng Puzzle
+                Bảng Xếp Hạng Tháng
               </h2>
               <p
                 data-testid="puzzle-lb-period-subtitle"
                 className="text-xs font-medium text-[#9E9B95]"
               >
-                {formatVnPeriodSubtitle(data, period)}
+                {formatVnMonthlySubtitle(data)}
               </p>
             </div>
           </div>
 
-          {/* Sliding Green Pill Segmented Switcher: Ngày / Tháng / Tổng */}
           <div className="flex items-center gap-2">
-            <div
-              role="tablist"
-              aria-label="Chu kỳ bảng xếp hạng"
-              className="relative grid w-full sm:w-[258px] grid-cols-3 rounded-xl border border-[#32302C] bg-[#181715] p-1"
+            <span
+              data-testid="puzzle-lb-period-month"
+              className="inline-flex h-9 items-center rounded-xl border border-[#81B64C]/45 bg-[#232B1D] px-3.5 text-xs font-extrabold text-[#D5F0B5]"
             >
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute bottom-1 top-1 left-1 w-[calc((100%-8px)/3)] rounded-lg bg-[#81B64C] shadow-sm transition-transform duration-200 ease-out"
-                style={{ transform: `translateX(${activePeriodIdx * 100}%)` }}
-              />
-              {PERIOD_TABS.map((t) => {
-                const active = period === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    data-testid={`puzzle-lb-period-${t.id}`}
-                    onClick={() => handleSelectPeriod(t.id)}
-                    title={t.descVi}
-                    className={`relative z-10 rounded-lg py-1.5 text-center text-xs font-extrabold transition-colors ${
-                      active
-                        ? 'text-[#141E0D]'
-                        : 'text-[#A7A6A2] hover:text-white'
-                    }`}
-                  >
-                    {t.labelVi}
-                  </button>
-                );
-              })}
-            </div>
+              {formatMonthBadgeLabel(data)}
+            </span>
 
             <button
               type="button"
               data-testid="puzzle-lb-refresh-btn"
               disabled={loading}
-              onClick={() => void loadLeaderboard(period, metric)}
-              title="Làm mới bảng xếp hạng"
+              onClick={() => void loadLeaderboard(metric)}
+              title="Làm mới bảng xếp hạng tháng"
               className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#34322F] bg-[#181715] text-[#A7A6A2] transition hover:border-[#4E4B46] hover:text-white disabled:opacity-50"
             >
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
@@ -536,75 +480,43 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
           </div>
         </div>
 
-        {/* Unified Fixed-Height Prize / Hall-of-Fame Strip (Always rendered on Ngày / Tháng / Tổng -> 0px vertical shift!) */}
-        {period === 'day' ? (
-          <div
-            data-testid="puzzle-lb-daily-prize-strip"
-            className="flex min-h-[42px] flex-wrap items-center justify-between gap-2 rounded-xl border border-[#33312D] bg-[#1C1B18] px-3.5 py-2 text-xs"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-extrabold text-[#EBEBEB]">Thưởng Ngày ({activeMetricMeta.labelVi}):</span>
-              <span className="inline-flex items-center gap-1 rounded-md border border-[#81B64C]/40 bg-[#232B1D] px-2 py-0.5 font-bold text-[#D5F0B5]">
-                <span>Top 1 · 2 · 3</span>
-                <span className="text-[#81B64C]">→</span>
-                <GemCrystalIcon className="h-3.5 w-3.5" />
-                <span className="font-mono font-extrabold">+1 Gem</span>
-              </span>
-            </div>
-            <span className="text-[11px] font-medium text-[#9E9B95]">
-              Tự động cộng vào Ví Gem lúc 00:00 (giờ VN)
+        {/* Monthly Prize Strip */}
+        <div
+          data-testid="puzzle-lb-monthly-prize-strip"
+          className="flex min-h-[42px] flex-wrap items-center justify-between gap-2 rounded-xl border border-[#33312D] bg-[#1C1B18] px-3.5 py-2 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <span className="font-extrabold text-[#EBEBEB]">Thưởng Tháng:</span>
+            <span className="inline-flex items-center gap-1 rounded-md border border-[#F5C563]/50 bg-[#2E2616] px-2 py-0.5 font-extrabold text-[#FFE29A]">
+              <span>Top 1:</span>
+              <Sparkles className="h-3 w-3 text-[#F5C563]" />
+              <span>Tự chọn 1 Voice</span>
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-md border border-[#81B64C]/40 bg-[#232B1D] px-2 py-0.5 font-bold text-[#D5F0B5]">
+              <span>Top 2–3:</span>
+              <GemCrystalIcon className="h-3.5 w-3.5" />
+              <span className="font-mono font-extrabold">+10</span>
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-md border border-[#3E3C37] bg-[#252320] px-2 py-0.5 font-bold text-[#E2DFD9]">
+              <span>Top 4–10:</span>
+              <GemCrystalIcon className="h-3.5 w-3.5" />
+              <span className="font-mono font-extrabold">+5</span>
             </span>
           </div>
-        ) : period === 'month' ? (
-          <div
-            data-testid="puzzle-lb-monthly-prize-strip"
-            className="flex min-h-[42px] flex-wrap items-center justify-between gap-2 rounded-xl border border-[#33312D] bg-[#1C1B18] px-3.5 py-2 text-xs"
-          >
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              <span className="font-extrabold text-[#EBEBEB]">Thưởng Tháng:</span>
-              <span className="inline-flex items-center gap-1 rounded-md border border-[#F5C563]/50 bg-[#2E2616] px-2 py-0.5 font-extrabold text-[#FFE29A]">
-                <span>Top 1:</span>
-                <Sparkles className="h-3 w-3 text-[#F5C563]" />
-                <span>Tự chọn 1 Voice</span>
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-md border border-[#81B64C]/40 bg-[#232B1D] px-2 py-0.5 font-bold text-[#D5F0B5]">
-                <span>Top 2–3:</span>
-                <GemCrystalIcon className="h-3.5 w-3.5" />
-                <span className="font-mono font-extrabold">+10</span>
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-md border border-[#3E3C37] bg-[#252320] px-2 py-0.5 font-bold text-[#E2DFD9]">
-                <span>Top 4–10:</span>
-                <GemCrystalIcon className="h-3.5 w-3.5" />
-                <span className="font-mono font-extrabold">+5</span>
-              </span>
-            </div>
 
-            {data && !data.monthlyRewardActive ? (
-              <span
-                data-testid="puzzle-lb-monthly-next-month-note"
-                className="inline-flex items-center rounded-md border border-[#F5C563]/40 bg-[#2B2315] px-2 py-0.5 text-[11px] font-bold text-[#F5C563]"
-              >
-                Tháng này chưa có thưởng · Bắt đầu từ 01/2027
-              </span>
-            ) : (
-              <span className="text-[11px] font-medium text-[#9FD367]">
-                Chốt 00:00 ngày 01 tháng sau
-              </span>
-            )}
-          </div>
-        ) : (
-          <div
-            data-testid="puzzle-lb-total-info-strip"
-            className="flex min-h-[42px] flex-wrap items-center justify-between gap-2 rounded-xl border border-[#33312D] bg-[#1C1B18] px-3.5 py-2 text-xs"
-          >
-            <span className="font-extrabold text-[#EBEBEB]">
-              Bảng Vàng Kỷ Lục · {activeMetricMeta.labelVi}
+          {data && !data.monthlyRewardActive ? (
+            <span
+              data-testid="puzzle-lb-monthly-next-month-note"
+              className="inline-flex items-center rounded-md border border-[#F5C563]/40 bg-[#2B2315] px-2 py-0.5 text-[11px] font-bold text-[#F5C563]"
+            >
+              Tháng này chưa có thưởng · Bắt đầu từ 01/2027
             </span>
-            <span className="text-[11px] font-medium text-[#9E9B95]">
-              Lưu giữ thành tích cao nhất mọi thời đại của từng kỳ thủ
+          ) : (
+            <span className="text-[11px] font-medium text-[#9FD367]">
+              Chốt 00:00 ngày 01 tháng sau
             </span>
-          </div>
-        )}
+          )}
+        </div>
 
         {/* Secondary Bar: Strictly 2 Competitive Modes (Blitz 3 phút & Sinh tồn 3 mạng) */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#32302C] pt-3">
@@ -700,11 +612,8 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
         ) : isLocalAccountSecured ? (
           <>
             <div className="text-xs font-semibold text-[#C8C6C1]">
-              Bạn chưa có kỷ lục <strong className="text-white">{activeMetricMeta.labelVi}</strong> ở bảng{' '}
-              <strong className="text-white">
-                {PERIOD_TABS.find((p) => p.id === period)?.labelVi}
-              </strong>
-              . Chơi ngay 1 lượt để lên bảng xếp hạng!
+              Bạn chưa có kỷ lục <strong className="text-white">{activeMetricMeta.labelVi}</strong> ở{' '}
+              <strong className="text-white">BXH Tháng</strong>. Chơi ngay 1 lượt để lên bảng xếp hạng!
             </div>
             {onStartSolving && (
               <button
@@ -729,7 +638,7 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
 
       {/* Main Leaderboard Body (Unified min-h-[380px] + Smooth Horizontal Slide) */}
       <div
-        key={`${period}:${metric}`}
+        key={`month:${metric}`}
         className={`min-h-[380px] transition-opacity duration-150 ${
           loading && data ? 'opacity-75' : 'opacity-100'
         } ${
@@ -756,7 +665,7 @@ export const PuzzleLeaderboardSection: React.FC<PuzzleLeaderboardSectionProps> =
             <p className="text-xs font-semibold text-[#FECACA]">{errorVi}</p>
             <button
               type="button"
-              onClick={() => void loadLeaderboard(period, metric)}
+              onClick={() => void loadLeaderboard(metric)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#4A4743] bg-[#181715] px-3.5 py-1.5 text-xs font-bold text-white transition hover:border-[#81B64C]"
             >
               <RefreshCw className="h-3.5 w-3.5" />

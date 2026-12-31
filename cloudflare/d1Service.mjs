@@ -40,9 +40,13 @@ import {
   isExtensionVipOnlySepayPayload,
   LUFFY_WIN_REWARD_GEMS,
   mapVoiceChestHistoryRow,
+  NEW_YEAR_2027_LIXI_DATE_VN,
+  NEW_YEAR_2027_LIXI_MAX_GEMS,
+  NEW_YEAR_2027_LIXI_MIN_GEMS,
   normalizeSepayBankAccount,
   pickRandomUnownedVoiceFromChest,
   pickRandomVoiceFromChest,
+  rollNewYear2027LixiGems,
   SEPAY_MIN_DONATE_VND,
   VOICE_CHEST_COST_GEMS,
 } from './sepayHelper.mjs';
@@ -2588,9 +2592,14 @@ export function createCloudflareD1Service(d1) {
         .all(),
       d1
         .prepare(
-          "SELECT idempotency_key FROM gem_transactions WHERE user_id = ? AND idempotency_key IN (?, ?)",
+          "SELECT idempotency_key, delta_gems FROM gem_transactions WHERE user_id = ? AND idempotency_key IN (?, ?, ?)",
         )
-        .bind(uid, `milestone:campaign_full:${uid}`, `milestone:luffy_win:${uid}`)
+        .bind(
+          uid,
+          `milestone:campaign_full:${uid}`,
+          `milestone:luffy_win:${uid}`,
+          `milestone:newyear_lixi_2027:${uid}`,
+        )
         .all(),
       d1
         .prepare(
@@ -2636,7 +2645,15 @@ export function createCloudflareD1Service(d1) {
       }),
     );
 
-    const claimedKeys = new Set((claimedOut?.results || []).map((r) => String(r.idempotency_key)));
+    const claimedRowsList = claimedOut?.results || [];
+    const claimedKeys = new Set(claimedRowsList.map((r) => String(r.idempotency_key)));
+    const lixiClaimedRow = claimedRowsList.find(
+      (r) => String(r.idempotency_key) === `milestone:newyear_lixi_2027:${uid}`,
+    );
+    const lixiClaimedGems =
+      lixiClaimedRow && Number(lixiClaimedRow.delta_gems) > 0
+        ? Number(lixiClaimedRow.delta_gems)
+        : null;
     const todayVn = getVietnamDateYmd(nowMs);
     const lastCheckin = walletRow?.last_checkin_date_vn ? String(walletRow.last_checkin_date_vn) : null;
     const checkedInToday = lastCheckin === todayVn;
@@ -2666,6 +2683,17 @@ export function createCloudflareD1Service(d1) {
           eligible: luffyWon,
           claimed: claimedKeys.has(`milestone:luffy_win:${uid}`),
           rewardGems: LUFFY_WIN_REWARD_GEMS,
+        },
+        newYear2027Lixi: {
+          eventDateVn: NEW_YEAR_2027_LIXI_DATE_VN,
+          activeToday: todayVn === NEW_YEAR_2027_LIXI_DATE_VN,
+          eligible:
+            todayVn === NEW_YEAR_2027_LIXI_DATE_VN &&
+            Boolean(userRow.password_hash || userRow.provider === 'google'),
+          claimed: claimedKeys.has(`milestone:newyear_lixi_2027:${uid}`),
+          claimedGems: lixiClaimedGems,
+          minGems: NEW_YEAR_2027_LIXI_MIN_GEMS,
+          maxGems: NEW_YEAR_2027_LIXI_MAX_GEMS,
         },
       },
       recentTransactions: (txOut?.results || []).map((t) => ({
@@ -2891,7 +2919,13 @@ export function createCloudflareD1Service(d1) {
     };
   }
 
-  async function claimGemMilestone(userId, milestoneKey, envLike = {}, nowMs = Date.now()) {
+  async function claimGemMilestone(
+    userId,
+    milestoneKey,
+    envLike = {},
+    nowMs = Date.now(),
+    randomFloatFn = undefined,
+  ) {
     await ensureReady();
     const uid = String(userId || '').trim();
     const userRow = await d1.prepare('SELECT * FROM users WHERE id = ? LIMIT 1').bind(uid).first();
@@ -2954,6 +2988,35 @@ export function createCloudflareD1Service(d1) {
         messageVi: out.newlyCredited
           ? 'Tuyệt đỉnh! Bạn nhận được +5 Gems chiến thắng Boss Luffy!'
           : 'Phần thưởng hạ Boss Luffy đã được cộng vào ví Gem của bạn trước đó.',
+        status,
+      };
+    }
+
+    if (key === 'newyear_lixi_2027') {
+      const todayVn = getVietnamDateYmd(nowMs);
+      if (todayVn !== NEW_YEAR_2027_LIXI_DATE_VN) {
+        const err = new Error(
+          'Sự kiện Lì Xì Đầu Năm Mới chỉ diễn ra duy nhất trong ngày 01/01/2027 (giờ Việt Nam).',
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+      const rolledGems = rollNewYear2027LixiGems(randomFloatFn);
+      const out = await awardGemsIdempotent({
+        userId: uid,
+        idempotencyKey: `milestone:newyear_lixi_2027:${uid}`,
+        kind: 'new_year_lixi',
+        deltaGems: rolledGems,
+        noteVi: `Lì Xì Khai Xuân 01/01/2027 (+${rolledGems} Gems)`,
+        nowMs,
+      });
+      const status = await getGemWalletStatus(uid, envLike, nowMs);
+      return {
+        newlyClaimed: out.newlyCredited,
+        addedGems: out.addedGems,
+        messageVi: out.newlyCredited
+          ? `Chúc Mừng Năm Mới 2027! Bạn bốc trúng +${out.addedGems} Gems Lì Xì Khai Xuân!`
+          : 'Bạn đã mở và nhận Lì Xì Khai Xuân 01/01/2027 trước đó rồi!',
         status,
       };
     }
@@ -3534,13 +3597,9 @@ export function createCloudflareD1Service(d1) {
       };
     }
 
-    const { dayKey, monthKey, totalKey } = getVietnamLeaderboardPeriods(nowMs);
+    const { monthKey } = getVietnamLeaderboardPeriods(nowMs);
     const nowIso = new Date(nowMs).toISOString();
-    const periodPairs = [
-      ['day', dayKey],
-      ['month', monthKey],
-      ['total', totalKey],
-    ];
+    const periodPairs = [['month', monthKey]];
 
     const upsertSql = `
       INSERT INTO puzzle_leaderboard_stats (
@@ -3572,7 +3631,7 @@ export function createCloudflareD1Service(d1) {
 
   async function settleCompletedPuzzlePeriods(nowMs = Date.now()) {
     await ensureReady();
-    const { dayKey: todayKey, monthKey: curMonthKey } = getVietnamLeaderboardPeriods(nowMs);
+    const { monthKey: curMonthKey } = getVietnamLeaderboardPeriods(nowMs);
     const nowIso = new Date(nowMs).toISOString();
 
     for (const metric of ['blitz_3m', 'survival_3']) {
@@ -3589,14 +3648,13 @@ export function createCloudflareD1Service(d1) {
             AND p.metric = ?
            WHERE p.period_key IS NULL
              AND ${scoreCol} > 0
-             AND (
-               (s.period_type = 'day' AND s.period_key < ?)
-               OR (s.period_type = 'month' AND s.period_key >= ? AND s.period_key < ?)
-             )
+             AND s.period_type = 'month'
+             AND s.period_key >= ?
+             AND s.period_key < ?
            ORDER BY s.period_key ASC
            LIMIT 8`,
         )
-        .bind(metric, todayKey, MONTHLY_REWARD_START_KEY, curMonthKey)
+        .bind(metric, MONTHLY_REWARD_START_KEY, curMonthKey)
         .all();
 
       const pendingPeriods = unsettledRes?.results || [];
@@ -3931,7 +3989,7 @@ export function createCloudflareD1Service(d1) {
             .all(),
           d1
             .prepare(
-              'SELECT id, period_type, period_key, metric, rank, reward_kind, gem_amount, chosen_voice_id, status, created_at, claimed_at FROM puzzle_reward_grants WHERE user_id = ? ORDER BY id DESC LIMIT 6',
+              "SELECT id, period_type, period_key, metric, rank, reward_kind, gem_amount, chosen_voice_id, status, created_at, claimed_at FROM puzzle_reward_grants WHERE user_id = ? AND period_type = 'month' ORDER BY id DESC LIMIT 6",
             )
             .bind(viewerUserId)
             .all(),
@@ -3949,7 +4007,7 @@ export function createCloudflareD1Service(d1) {
 
         recentMyRewards = (recentRes?.results || []).map((r) => ({
           id: Number(r.id),
-          periodType: String(r.period_type) === 'month' ? 'month' : 'day',
+          periodType: 'month',
           periodKey: String(r.period_key || ''),
           periodDisplayVi: formatPeriodDisplayVi(r.period_type, r.period_key),
           metric: String(r.metric) === 'survival_3' ? 'survival_3' : 'blitz_3m',

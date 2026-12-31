@@ -46,6 +46,7 @@ import { speakVietnamese, syncSpeechPreferences } from '@/utils/speech';
 import type {
   BoardThemeId,
   EloPlacementResult,
+  GemMilestoneKey,
   GemWalletStatus,
   PieceThemeId,
   PieceThemePurchaseResult,
@@ -152,7 +153,7 @@ interface AppContextValue {
     addedGems: number;
     messageVi: string;
   }>;
-  claimGemMilestone: (milestone: 'campaign_full' | 'luffy_win') => Promise<{
+  claimGemMilestone: (milestone: GemMilestoneKey) => Promise<{
     newlyClaimed: boolean;
     addedGems: number;
     messageVi: string;
@@ -1310,7 +1311,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const claimGemMilestone = useCallback(
-    async (milestone: 'campaign_full' | 'luffy_win') => {
+    async (milestone: GemMilestoneKey) => {
       const out = await apiClaimGemMilestone(milestone);
       setGemWalletStatus(out.status);
       return {

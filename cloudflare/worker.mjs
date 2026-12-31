@@ -612,7 +612,7 @@ async function handleD1ApiRequest(request, env, url, clientIp) {
       const tokenIn = extractSessionToken(request);
       const viewer = tokenIn ? await db.getUserBySessionToken(tokenIn) : null;
       const leaderboard = await db.getPuzzleLeaderboard({
-        period: url.searchParams.get('period') || 'day',
+        period: url.searchParams.get('period') || 'month',
         metric: url.searchParams.get('metric') || 'blitz_3m',
         limit: url.searchParams.get('limit') || '50',
         viewerUserId: viewer?.id || '',

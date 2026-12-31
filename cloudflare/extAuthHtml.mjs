@@ -1,5 +1,6 @@
 /**
- * CSP-Clean HTML & External Script Renderer for DuckChess Universal Extension Auth Popup.
+ * CSP-Clean Bilingual (`en` / `vi`) HTML & External Script Renderer for DuckChess Universal Extension
+ * Auth Popup & Polar International Checkout Return Page.
  * Zero inline scripts — all client interactivity lives in `/api/ext/auth/popup.js`.
  */
 
@@ -33,11 +34,95 @@ export function sanitizeOpenerOrigin(rawOrigin) {
   return '';
 }
 
+/**
+ * Resolves UI language (`'vi'` | `'en'`) for Extension Auth Popup & Polar Return Page:
+ * - Explicit `?lang=en` or `?lang=vi` wins.
+ * - Otherwise inspects `Accept-Language` header (`vi*` -> `'vi'`, else `'en'`).
+ */
+export function resolveExtAuthLang(rawLangParam = '', acceptLanguageHeader = '') {
+  const explicit = String(rawLangParam || '').trim().toLowerCase();
+  if (explicit === 'en') return 'en';
+  if (explicit === 'vi') return 'vi';
+  const accept = String(acceptLanguageHeader || '').trim().toLowerCase();
+  if (accept.startsWith('vi')) return 'vi';
+  return 'en';
+}
+
+const AUTH_I18N = {
+  vi: {
+    pageTitle: 'Đăng nhập duckchess',
+    subtitle: 'Đăng nhập tài khoản để đồng bộ tiện ích',
+    googleContinue: 'Tiếp tục bằng Google',
+    orAccountDivider: 'Hoặc tài khoản DuckChess',
+    handoffWarn:
+      '⚠ Trang này không mở trực tiếp từ cửa sổ bàn cờ. Chỉ tích xác nhận nếu chính bạn vừa bấm Đăng nhập từ tiện ích DuckChess trên thiết bị này.',
+    tabLogin: 'Đăng nhập',
+    tabRegister: 'Tạo tài khoản mới',
+    labelDisplayName: 'Tên hiển thị',
+    placeholderDisplayName: 'VD: Kỳ Thủ Vịt',
+    labelUsername: 'Tên đăng nhập (không dấu)',
+    placeholderUsername: 'vd: kythuvit123',
+    labelPassword: 'Mật khẩu',
+    placeholderPassword: 'Tối thiểu 6 ký tự',
+    consentHtml:
+      'Tôi đồng ý với Điều khoản sử dụng &amp; Chính sách bảo vệ dữ liệu cá nhân của DuckChess.',
+    submitLogin: 'Đăng nhập &amp; Quay lại bàn cờ',
+    successPageTitle: 'Đăng nhập thành công — duckchess',
+    successHeading: 'Đã kết nối duckchess!',
+    successGreetingPrefix: 'Xin chào',
+    successBodyHtml:
+      'Phiên đăng nhập đã được gửi tự động về bàn cờ <b>Chess.com / Lichess</b>. Cửa sổ này sẽ tự đóng sau giây lát (hoặc bạn có thể chuyển lại về tab bàn cờ).',
+    copyTokenBtn: '📋 Sao chép mã đăng nhập (dự phòng cho Safari iOS)',
+    polarPageTitle: 'Thanh toán thành công — duckchess VIP',
+    polarHeading: 'Thanh toán thành công!',
+    polarSubtitle: 'DuckChess VIP Không giới hạn ($3.99/tháng)',
+    polarBodyHtml:
+      'Gói <b>DuckChess VIP Không giới hạn</b> của bạn đang được kích hoạt tự động. Hãy quay lại tab bàn cờ <b>Chess.com / Lichess</b> — mũi tên gợi ý sẽ tự mở khóa trong vài giây!',
+    polarCloseBtn: 'Đóng &amp; Quay lại bàn cờ',
+  },
+  en: {
+    pageTitle: 'Sign in — duckchess',
+    subtitle: 'Sign in to connect extension',
+    googleContinue: 'Continue with Google',
+    orAccountDivider: 'Or DuckChess Account',
+    handoffWarn:
+      '⚠ This page was not opened directly from a chessboard tab. Only check this box if you personally clicked Sign in from the DuckChess extension on this device.',
+    tabLogin: 'Sign in',
+    tabRegister: 'Create Account',
+    labelDisplayName: 'Display Name',
+    placeholderDisplayName: 'e.g. Grandmaster Duck',
+    labelUsername: 'Username',
+    placeholderUsername: 'e.g. duckmaster123',
+    labelPassword: 'Password',
+    placeholderPassword: 'At least 6 characters',
+    consentHtml: 'I agree to the DuckChess Terms of Use &amp; Privacy Policy.',
+    submitLogin: 'Sign in &amp; Return to Board',
+    successPageTitle: 'Connected — duckchess',
+    successHeading: 'Connected to duckchess!',
+    successGreetingPrefix: 'Welcome,',
+    successBodyHtml:
+      'Your session has been synced automatically to your <b>Chess.com / Lichess</b> chessboard. This window will close momentarily (or you can switch back to your board tab).',
+    copyTokenBtn: '📋 Copy login code (iOS Safari fallback)',
+    polarPageTitle: 'Payment Confirmed — duckchess VIP',
+    polarHeading: 'Payment Confirmed!',
+    polarSubtitle: 'DuckChess VIP Unlimited ($3.99/month)',
+    polarBodyHtml:
+      'Your <b>DuckChess VIP Unlimited</b> subscription is activating automatically. Switch back to your <b>Chess.com / Lichess</b> tab — move hints will unlock within seconds!',
+    polarCloseBtn: 'Close &amp; Return to Chessboard',
+  },
+};
+
 const POPUP_CSS = `
   *{box-sizing:border-box;margin:0;padding:0}
   body{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;background:radial-gradient(circle at 20% 10%,#1b2b1d 0%,#0d140e 70%);color:#ecf4e6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;-webkit-font-smoothing:antialiased}
   .card{width:100%;max-width:400px;background:rgba(18,26,19,0.96);border:1.5px solid rgba(150,198,62,0.68);border-radius:18px;padding:22px 20px;box-shadow:0 18px 48px rgba(0,0,0,0.6)}
   .brand{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+  .brand-text{flex:1;min-width:0}
+  .lang-switch{margin-left:auto;display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:999px;background:#151f16;border:1px solid rgba(150,198,62,0.35);font-size:11px;font-weight:800;flex-shrink:0}
+  .lang-opt{color:#9eb093;text-decoration:none;padding:1px 3px;border-radius:4px}
+  .lang-opt:hover{color:#ecf4e6}
+  .lang-opt.active{color:#d9ff48}
+  .lang-sep{color:#4b5e45}
   .duck-badge{width:42px;height:42px;border-radius:12px;background:radial-gradient(circle at 30% 25%,rgba(217,255,72,0.25),rgba(22,36,24,0.95));border:1px solid rgba(250,204,21,0.55);display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0}
   .title{font-size:18px;font-weight:800;color:#d9ff48;letter-spacing:-0.2px}
   .subtitle{font-size:12px;color:#a5b89a;margin-top:2px;line-height:1.35}
@@ -78,22 +163,27 @@ export function renderExtAuthPopupHtml({
   googleMode = 'none', // 'oauth_code' | 'gis_token' | 'none'
   googleClientId = '',
   errorText = '',
+  lang = 'vi',
 } = {}) {
+  const uiLang = lang === 'en' ? 'en' : 'vi';
+  const t = AUTH_I18N[uiLang];
   const cleanChallenge = /^[0-9a-f]{64}$/i.test(String(handoffId || '').trim())
     ? String(handoffId).trim().toLowerCase()
     : '';
   const safeHandoff = escapeHtmlAttr(cleanChallenge);
   const safeOrigin = escapeHtmlAttr(openerOrigin);
   const safeClientId = escapeHtmlAttr(googleClientId);
-  const googleStartHref = `/api/ext/auth/google/start?handoff=${encodeURIComponent(cleanChallenge)}&origin=${encodeURIComponent(openerOrigin)}`;
+  const googleStartHref = `/api/ext/auth/google/start?handoff=${encodeURIComponent(cleanChallenge)}&origin=${encodeURIComponent(openerOrigin)}&lang=${encodeURIComponent(uiLang)}`;
+  const switchEnHref = `/api/ext/auth/popup?handoff=${encodeURIComponent(cleanChallenge)}&origin=${encodeURIComponent(openerOrigin)}&lang=en`;
+  const switchViHref = `/api/ext/auth/popup?handoff=${encodeURIComponent(cleanChallenge)}&origin=${encodeURIComponent(openerOrigin)}&lang=vi`;
 
   let googleBlockHtml = '';
-  let dividerHtml = '<div class="divider">Hoặc tài khoản DuckChess</div>';
+  let dividerHtml = `<div class="divider">${t.orAccountDivider}</div>`;
   if (googleMode === 'oauth_code') {
     googleBlockHtml = `
       <a class="google-btn" id="dc-google-oauth-link" referrerpolicy="same-origin" href="${escapeHtmlAttr(googleStartHref)}">
         <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
-        <span>Tiếp tục bằng Google</span>
+        <span>${t.googleContinue}</span>
       </a>`;
   } else if (googleMode === 'gis_token') {
     googleBlockHtml = `
@@ -105,24 +195,30 @@ export function renderExtAuthPopupHtml({
   }
 
   return `<!DOCTYPE html>
-<html lang="vi">
+<html lang="${uiLang}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Đăng nhập duckchess</title>
+  <title>${t.pageTitle}</title>
   <style>${POPUP_CSS}</style>
 </head>
 <body>
   <div class="card" id="dc-auth-root"
+       data-lang="${uiLang}"
        data-handoff="${safeHandoff}"
        data-origin="${safeOrigin}"
        data-google-mode="${escapeHtmlAttr(googleMode)}"
        data-google-client-id="${safeClientId}">
     <div class="brand">
       <div class="duck-badge">🦆</div>
-      <div>
+      <div class="brand-text">
         <div class="title">duckchess</div>
-        <div class="subtitle">Đăng nhập tài khoản để đồng bộ tiện ích</div>
+        <div class="subtitle">${t.subtitle}</div>
+      </div>
+      <div class="lang-switch" aria-label="Language">
+        <a class="lang-opt ${uiLang === 'en' ? 'active' : ''}" id="dc-lang-en" referrerpolicy="same-origin" href="${escapeHtmlAttr(switchEnHref)}">EN</a>
+        <span class="lang-sep">|</span>
+        <a class="lang-opt ${uiLang === 'vi' ? 'active' : ''}" id="dc-lang-vi" referrerpolicy="same-origin" href="${escapeHtmlAttr(switchViHref)}">VI</a>
       </div>
     </div>
 
@@ -131,7 +227,7 @@ export function renderExtAuthPopupHtml({
 
     <label id="dc-handoff-warn" class="handoff-warn-box hidden">
       <input id="inp-handoff-confirm" type="checkbox" />
-      <span>⚠ Trang này không mở trực tiếp từ cửa sổ bàn cờ. Chỉ tích xác nhận nếu chính bạn vừa bấm Đăng nhập từ tiện ích DuckChess trên thiết bị này.</span>
+      <span>${t.handoffWarn}</span>
     </label>
 
     <div id="dc-forms-wrap">
@@ -139,28 +235,28 @@ export function renderExtAuthPopupHtml({
       ${dividerHtml}
 
       <div class="tabs">
-        <button type="button" class="tab-btn" id="tab-login" data-active="true">Đăng nhập</button>
-        <button type="button" class="tab-btn" id="tab-register" data-active="false">Tạo tài khoản mới</button>
+        <button type="button" class="tab-btn" id="tab-login" data-active="true">${t.tabLogin}</button>
+        <button type="button" class="tab-btn" id="tab-register" data-active="false">${t.tabRegister}</button>
       </div>
 
       <form id="dc-account-form" autocomplete="on">
         <div class="field hidden" id="field-displayname">
-          <label for="inp-displayname">Tên hiển thị</label>
-          <input id="inp-displayname" class="input" type="text" maxlength="32" placeholder="VD: Kỳ Thủ Vịt" />
+          <label for="inp-displayname">${t.labelDisplayName}</label>
+          <input id="inp-displayname" class="input" type="text" maxlength="32" placeholder="${escapeHtmlAttr(t.placeholderDisplayName)}" />
         </div>
         <div class="field">
-          <label for="inp-username">Tên đăng nhập (không dấu)</label>
-          <input id="inp-username" class="input" type="text" required minlength="3" maxlength="24" placeholder="vd: kythuvit123" autocomplete="username" />
+          <label for="inp-username">${t.labelUsername}</label>
+          <input id="inp-username" class="input" type="text" required minlength="3" maxlength="24" placeholder="${escapeHtmlAttr(t.placeholderUsername)}" autocomplete="username" />
         </div>
         <div class="field">
-          <label for="inp-password">Mật khẩu</label>
-          <input id="inp-password" class="input" type="password" required minlength="6" maxlength="128" placeholder="Tối thiểu 6 ký tự" autocomplete="current-password" />
+          <label for="inp-password">${t.labelPassword}</label>
+          <input id="inp-password" class="input" type="password" required minlength="6" maxlength="128" placeholder="${escapeHtmlAttr(t.placeholderPassword)}" autocomplete="current-password" />
         </div>
         <label class="consent hidden" id="field-consent">
           <input id="inp-consent" type="checkbox" checked />
-          <span>Tôi đồng ý với Điều khoản sử dụng &amp; Chính sách bảo vệ dữ liệu cá nhân của DuckChess.</span>
+          <span>${t.consentHtml}</span>
         </label>
-        <button type="submit" class="submit-btn" id="btn-submit">Đăng nhập &amp; Quay lại bàn cờ</button>
+        <button type="submit" class="submit-btn" id="btn-submit">${t.submitLogin}</button>
       </form>
     </div>
   </div>
@@ -174,7 +270,10 @@ export function renderExtAuthSuccessHtml({
   user,
   quota,
   openerOrigin = '',
+  lang = 'vi',
 } = {}) {
+  const uiLang = lang === 'en' ? 'en' : 'vi';
+  const t = AUTH_I18N[uiLang];
   const payloadJson = JSON.stringify({
     type: 'DUCKCHESS_EXT_AUTH',
     token,
@@ -190,29 +289,69 @@ export function renderExtAuthSuccessHtml({
   });
 
   return `<!DOCTYPE html>
-<html lang="vi">
+<html lang="${uiLang}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Đăng nhập thành công — duckchess</title>
+  <title>${t.successPageTitle}</title>
   <style>${POPUP_CSS}</style>
 </head>
 <body>
   <div class="card" id="dc-auth-complete"
+       data-lang="${uiLang}"
        data-origin="${escapeHtmlAttr(openerOrigin)}"
        data-token="${escapeHtmlAttr(token)}"
        data-payload="${escapeHtmlAttr(payloadJson)}">
     <div class="brand">
       <div class="duck-badge">✅</div>
-      <div>
-        <div class="title">Đã kết nối duckchess!</div>
-        <div class="subtitle">Xin chào <b>${escapeHtmlAttr(user.displayName || user.username)}</b> (${escapeHtmlAttr(user.publicCode)})</div>
+      <div class="brand-text">
+        <div class="title">${t.successHeading}</div>
+        <div class="subtitle">${t.successGreetingPrefix} <b>${escapeHtmlAttr(user.displayName || user.username)}</b> (${escapeHtmlAttr(user.publicCode)})</div>
       </div>
     </div>
     <div class="ok-box">
-      Phiên đăng nhập đã được gửi tự động về bàn cờ <b>Chess.com / Lichess</b>. Cửa sổ này sẽ tự đóng sau giây lát (hoặc bạn có thể chuyển lại về tab bàn cờ).
+      ${t.successBodyHtml}
     </div>
-    <button type="button" class="copy-btn" id="dc-copy-token-btn">📋 Sao chép mã đăng nhập (dự phòng cho Safari iOS)</button>
+    <button type="button" class="copy-btn" id="dc-copy-token-btn">${t.copyTokenBtn}</button>
+  </div>
+  <script src="/api/ext/auth/popup.js"></script>
+</body>
+</html>`;
+}
+
+export function renderExtPolarReturnHtml({
+  checkoutId = '',
+  lang = 'en',
+} = {}) {
+  const uiLang = lang === 'vi' ? 'vi' : 'en';
+  const t = AUTH_I18N[uiLang];
+  const cleanCheckoutId = /^[a-zA-Z0-9_-]{3,128}$/.test(String(checkoutId || '').trim())
+    ? String(checkoutId).trim()
+    : '';
+
+  return `<!DOCTYPE html>
+<html lang="${uiLang}">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${t.polarPageTitle}</title>
+  <style>${POPUP_CSS}</style>
+</head>
+<body>
+  <div class="card" id="dc-polar-return"
+       data-lang="${uiLang}"
+       data-checkout-id="${escapeHtmlAttr(cleanCheckoutId)}">
+    <div class="brand">
+      <div class="duck-badge">👑</div>
+      <div class="brand-text">
+        <div class="title">${t.polarHeading}</div>
+        <div class="subtitle">${t.polarSubtitle}</div>
+      </div>
+    </div>
+    <div class="ok-box" id="dc-polar-msg">
+      ${t.polarBodyHtml}
+    </div>
+    <button type="button" class="submit-btn" id="dc-polar-close-btn">${t.polarCloseBtn}</button>
   </div>
   <script src="/api/ext/auth/popup.js"></script>
 </body>
@@ -222,7 +361,67 @@ export function renderExtAuthSuccessHtml({
 export const EXT_AUTH_POPUP_JS = `(function () {
   "use strict";
 
-  function finishAndNotify(payload, targetOrigin, tokenStr) {
+  var CLIENT_STRINGS = {
+    vi: {
+      syncingOk: "✅ Đăng nhập thành công! Đang đồng bộ về bàn cờ...",
+      copyFallbackBtn: "📋 Sao chép mã đăng nhập (dự phòng Safari iOS)",
+      copiedPopup: "✅ Đã sao chép mã! Quay lại bàn cờ và dán vào khung nổi.",
+      copiedComplete: "✅ Đã sao chép mã! Quay lại tab bàn cờ.",
+      genericErr: "Đã xảy ra lỗi, vui lòng thử lại.",
+      submitLogin: "Đăng nhập & Quay lại bàn cờ",
+      submitRegister: "Tạo tài khoản & Nhận 5 ván Free",
+      consentErr: "Vui lòng đồng ý với Điều khoản sử dụng để tạo tài khoản.",
+      loginFailErr: "Đăng nhập không thành công.",
+      networkErr: "Không thể kết nối máy chủ DuckChess. Vui lòng thử lại.",
+      googleFailErr: "Xác thực Google thất bại.",
+      googleNetErr: "Lỗi kết nối khi xác thực Google.",
+      polarCloseFallback: "✅ Bạn có thể đóng tab này và chuyển về tab bàn cờ Chess.com / Lichess."
+    },
+    en: {
+      syncingOk: "✅ Signed in! Syncing back to chessboard...",
+      copyFallbackBtn: "📋 Copy login code (iOS Safari fallback)",
+      copiedPopup: "✅ Code copied! Return to the chessboard and paste it into the HUD.",
+      copiedComplete: "✅ Code copied! Switch back to your chessboard tab.",
+      genericErr: "Something went wrong. Please try again.",
+      submitLogin: "Sign in & Return to Board",
+      submitRegister: "Create Account & Get 5 Free Games",
+      consentErr: "Please agree to the Terms of Use to create an account.",
+      loginFailErr: "Sign in failed.",
+      networkErr: "Could not connect to DuckChess server. Please try again.",
+      googleFailErr: "Google authentication failed.",
+      googleNetErr: "Connection error during Google authentication.",
+      polarCloseFallback: "✅ You can now close this tab and return to your Chess.com / Lichess board."
+    }
+  };
+
+  function detectDocLang(el) {
+    var attr = (el && el.getAttribute("data-lang")) || document.documentElement.getAttribute("lang") || "en";
+    return String(attr).toLowerCase() === "vi" ? "vi" : "en";
+  }
+
+  var polarReturnRoot = document.getElementById("dc-polar-return");
+  if (polarReturnRoot) {
+    var polarLang = detectDocLang(polarReturnRoot);
+    var polarDict = CLIENT_STRINGS[polarLang] || CLIENT_STRINGS.en;
+    try {
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, "", "/api/ext/billing/polar/return");
+      }
+    } catch (_) {}
+    var closeBtn = document.getElementById("dc-polar-close-btn");
+    if (closeBtn) {
+      closeBtn.addEventListener("click", function () {
+        try { window.close(); } catch (_) {}
+        setTimeout(function () {
+          var msgBox = document.getElementById("dc-polar-msg");
+          if (msgBox) msgBox.textContent = polarDict.polarCloseFallback;
+        }, 250);
+      });
+    }
+    return;
+  }
+
+  function finishAndNotify(payload, targetOrigin, tokenStr, dict) {
     try {
       if (window.opener && !window.opener.closed && targetOrigin) {
         window.opener.postMessage(payload, targetOrigin);
@@ -238,16 +437,16 @@ export const EXT_AUTH_POPUP_JS = `(function () {
     if (formsWrap) formsWrap.classList.add("hidden");
     if (successBox) {
       successBox.classList.remove("hidden");
-      successBox.textContent = "✅ Đăng nhập thành công! Đang đồng bộ về bàn cờ...";
+      successBox.textContent = dict.syncingOk;
       if (tokenStr) {
         var copyBtn = document.createElement("button");
         copyBtn.type = "button";
         copyBtn.className = "copy-btn";
-        copyBtn.textContent = "📋 Sao chép mã đăng nhập (dự phòng Safari iOS)";
+        copyBtn.textContent = dict.copyFallbackBtn;
         copyBtn.addEventListener("click", function () {
           if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(tokenStr).then(function () {
-              copyBtn.textContent = "✅ Đã sao chép mã! Quay lại bàn cờ và dán vào khung nổi.";
+              copyBtn.textContent = dict.copiedPopup;
             });
           }
         });
@@ -261,6 +460,8 @@ export const EXT_AUTH_POPUP_JS = `(function () {
 
   var completeRoot = document.getElementById("dc-auth-complete");
   if (completeRoot) {
+    var completeLang = detectDocLang(completeRoot);
+    var completeDict = CLIENT_STRINGS[completeLang] || CLIENT_STRINGS.en;
     try {
       if (window.history && window.history.replaceState) {
         window.history.replaceState(null, "", "/ext-auth");
@@ -280,7 +481,7 @@ export const EXT_AUTH_POPUP_JS = `(function () {
       btnCopy.addEventListener("click", function () {
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(rawToken).then(function () {
-            btnCopy.textContent = "✅ Đã sao chép mã! Quay lại tab bàn cờ.";
+            btnCopy.textContent = completeDict.copiedComplete;
           });
         }
       });
@@ -294,6 +495,8 @@ export const EXT_AUTH_POPUP_JS = `(function () {
   var root = document.getElementById("dc-auth-root");
   if (!root) return;
 
+  var uiLang = detectDocLang(root);
+  var dict = CLIENT_STRINGS[uiLang] || CLIENT_STRINGS.en;
   var rawHandoffAttr = (root.getAttribute("data-handoff") || "").trim().toLowerCase();
   var rawHandoffId = /^[0-9a-f]{64}$/.test(rawHandoffAttr) ? rawHandoffAttr : "";
   var openerOrigin = root.getAttribute("data-origin") || "";
@@ -315,6 +518,7 @@ export const EXT_AUTH_POPUP_JS = `(function () {
     var q = [];
     if (handoffId) q.push("handoff=" + encodeURIComponent(handoffId));
     if (openerOrigin) q.push("origin=" + encodeURIComponent(openerOrigin));
+    q.push("lang=" + encodeURIComponent(uiLang));
     googleLink.setAttribute(
       "href",
       "/api/ext/auth/google/start" + (q.length > 0 ? "?" + q.join("&") : "")
@@ -347,7 +551,7 @@ export const EXT_AUTH_POPUP_JS = `(function () {
 
   function showError(msg) {
     if (!errBox) return;
-    errBox.textContent = msg || "Đã xảy ra lỗi, vui lòng thử lại.";
+    errBox.textContent = msg || dict.genericErr;
     errBox.classList.remove("hidden");
   }
 
@@ -358,7 +562,7 @@ export const EXT_AUTH_POPUP_JS = `(function () {
     tabRegister.setAttribute("data-active", isReg ? "true" : "false");
     fieldDisplayName.classList.toggle("hidden", !isReg);
     fieldConsent.classList.toggle("hidden", !isReg);
-    btnSubmit.textContent = isReg ? "Tạo tài khoản & Nhận 5 ván Free" : "Đăng nhập & Quay lại bàn cờ";
+    btnSubmit.textContent = isReg ? dict.submitRegister : dict.submitLogin;
     if (errBox) errBox.classList.add("hidden");
   }
 
@@ -382,7 +586,7 @@ export const EXT_AUTH_POPUP_JS = `(function () {
     var consent = document.getElementById("inp-consent").checked;
 
     if (mode === "register" && !consent) {
-      showError("Vui lòng đồng ý với Điều khoản sử dụng để tạo tài khoản.");
+      showError(dict.consentErr);
       return;
     }
 
@@ -404,18 +608,19 @@ export const EXT_AUTH_POPUP_JS = `(function () {
       .then(function (data) {
         btnSubmit.disabled = false;
         if (!data || !data.ok) {
-          showError((data && data.error) || "Đăng nhập không thành công.");
+          showError((data && data.error) || dict.loginFailErr);
           return;
         }
         finishAndNotify(
           { type: "DUCKCHESS_EXT_AUTH", token: data.token, user: data.user, quota: data.quota || null },
           openerOrigin,
-          data.token
+          data.token,
+          dict
         );
       })
       .catch(function () {
         btnSubmit.disabled = false;
-        showError("Không thể kết nối máy chủ DuckChess. Vui lòng thử lại.");
+        showError(dict.networkErr);
       });
   });
 
@@ -441,17 +646,18 @@ export const EXT_AUTH_POPUP_JS = `(function () {
               .then(function (r) { return r.json(); })
               .then(function (data) {
                 if (!data || !data.ok) {
-                  showError((data && data.error) || "Xác thực Google thất bại.");
+                  showError((data && data.error) || dict.googleFailErr);
                   return;
                 }
                 finishAndNotify(
                   { type: "DUCKCHESS_EXT_AUTH", token: data.token, user: data.user, quota: data.quota || null },
                   openerOrigin,
-                  data.token
+                  data.token,
+                  dict
                 );
               })
               .catch(function () {
-                showError("Lỗi kết nối khi xác thực Google.");
+                showError(dict.googleNetErr);
               });
           }
         });
@@ -462,7 +668,7 @@ export const EXT_AUTH_POPUP_JS = `(function () {
             size: "large",
             width: 340,
             text: "continue_with",
-            locale: "vi"
+            locale: uiLang === "vi" ? "vi" : "en"
           });
         }
       }

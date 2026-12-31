@@ -8,7 +8,7 @@
 import { PUZZLE_SOLUTIONS_CATALOG } from './puzzleSolutionsCatalog.mjs';
 import { getVietnamDateYmd } from './sepayHelper.mjs';
 
-export const VALID_PUZZLE_LB_PERIODS = new Set(['day', 'month', 'total']);
+export const VALID_PUZZLE_LB_PERIODS = new Set(['month']);
 export const VALID_PUZZLE_LB_METRICS = new Set(['blitz_3m', 'survival_3']);
 export const VALID_PUZZLE_RUN_MODES = new Set(['blitz_3m', 'survival_3', 'themed']);
 
@@ -72,32 +72,16 @@ export function getPuzzleVoiceChoiceMeta(voiceId) {
 }
 
 /**
- * Returns the canonical reward rule for a given leaderboard period & 1-based rank:
- * - Daily ('day'):
- *   - Top 1, 2, 3 -> +1 Gem each
+ * Returns the canonical reward rule for the Monthly leaderboard & 1-based rank:
  * - Monthly ('month'):
  *   - Active starting from `MONTHLY_REWARD_START_KEY` ('2027-01'; '2026-12' is warm-up)
  *   - Top 1 -> Choose 1 Voice of choice (`voice_choice`)
  *   - Top 2, 3 -> +10 Gems each
  *   - Top 4..10 -> +5 Gems each
- * - All-Time ('total'):
- *   - Hall of Fame prestige (`null`)
  */
 export function getPuzzleRankRewardSpec(periodType, periodKey, rank) {
   const r = Number(rank);
   if (!Number.isInteger(r) || r < 1) return null;
-
-  if (periodType === 'day') {
-    if (r >= 1 && r <= 3) {
-      return {
-        rewardKind: 'gems',
-        gemAmount: 1,
-        labelVi: '+1 Gem',
-        activeForPeriod: true,
-      };
-    }
-    return null;
-  }
 
   if (periodType === 'month') {
     const activeForPeriod = String(periodKey || '') >= MONTHLY_REWARD_START_KEY;
@@ -217,17 +201,15 @@ export function getVietnamLeaderboardPeriods(nowMs = Date.now()) {
   };
 }
 
-export function resolvePeriodKeyForType(periodType, nowMs = Date.now()) {
+export function resolvePeriodKeyForType(_periodType, nowMs = Date.now()) {
   const periods = getVietnamLeaderboardPeriods(nowMs);
-  if (periodType === 'day') return periods.dayKey;
-  if (periodType === 'month') return periods.monthKey;
-  return periods.totalKey;
+  return periods.monthKey;
 }
 
 export function normalizeLeaderboardQuery(raw = {}) {
-  const rawPeriod = String(raw?.period || 'day').trim().toLowerCase();
+  const rawPeriod = String(raw?.period || 'month').trim().toLowerCase();
   const rawMetric = String(raw?.metric || 'blitz_3m').trim().toLowerCase();
-  const period = VALID_PUZZLE_LB_PERIODS.has(rawPeriod) ? rawPeriod : 'day';
+  const period = VALID_PUZZLE_LB_PERIODS.has(rawPeriod) ? rawPeriod : 'month';
   const metric = VALID_PUZZLE_LB_METRICS.has(rawMetric) ? rawMetric : 'blitz_3m';
   const rawLimit = Number(raw?.limit);
   const limit = Number.isFinite(rawLimit)

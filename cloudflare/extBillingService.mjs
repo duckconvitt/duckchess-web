@@ -14,6 +14,8 @@ import {
   EXT_AUTH_POPUP_JS,
   renderExtAuthPopupHtml,
   renderExtAuthSuccessHtml,
+  renderExtPolarReturnHtml,
+  resolveExtAuthLang,
   sanitizeOpenerOrigin,
 } from './extAuthHtml.mjs';
 import {
@@ -34,6 +36,8 @@ export const GAME_HASH_IDLE_TTL_MS = 45 * 60_000; // 45 minutes idle timeout sin
 export const GAME_HASH_TTL_MS = GAME_HASH_IDLE_TTL_MS;
 export const GAME_HASH_MAX_LIFETIME_MS = 3 * 3600_000; // 3 hours absolute ceiling per gameHash
 export const DEFAULT_VIP_PRICE_VND = 20_000;
+export const POLAR_VIP_PRICE_CENTS = 399;
+export const POLAR_VIP_PRICE_DISPLAY = '$3.99';
 export const VIP_DAYS_PER_MONTH = 30;
 const VN_OFFSET_MS = 7 * 3600_000;
 const DAY_MS = 86_400_000;
@@ -281,6 +285,22 @@ export async function ensureExtensionTables(d1) {
        )`,
     ),
     d1.prepare(
+      `CREATE TABLE IF NOT EXISTS polar_transactions (
+         polar_order_id TEXT PRIMARY KEY,
+         polar_subscription_id TEXT,
+         polar_checkout_id TEXT,
+         user_id TEXT,
+         amount_cents INTEGER NOT NULL,
+         currency TEXT NOT NULL DEFAULT 'usd',
+         days_granted INTEGER NOT NULL DEFAULT 0,
+         status TEXT NOT NULL,
+         created_at_ms INTEGER NOT NULL
+       )`,
+    ),
+    d1.prepare(
+      `CREATE INDEX IF NOT EXISTS idx_polar_tx_user ON polar_transactions(user_id, created_at_ms)`,
+    ),
+    d1.prepare(
       `CREATE INDEX IF NOT EXISTS idx_ext_daily_games_user_date ON ext_daily_games(user_id, date_vn)`,
     ),
     d1.prepare(
@@ -397,7 +417,7 @@ function extJsonResponse(request, payload, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(payload), { status, headers });
 }
 
-function extHtmlResponse(html, status = 200, setCookies = []) {
+function extHtmlResponse(html, status = 200, setCookies = [], options = {}) {
   const headers = new Headers();
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
     headers.set(k, v);
@@ -408,7 +428,9 @@ function extHtmlResponse(html, status = 200, setCookies = []) {
   headers.set('Cross-Origin-Opener-Policy', 'unsafe-none');
   headers.set(
     'Content-Security-Policy',
-    "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self' https://accounts.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; form-action 'self' https://accounts.google.com",
+    options?.strictSelfOnlyCsp
+      ? "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; form-action 'self'"
+      : "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self' https://accounts.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; form-action 'self' https://accounts.google.com",
   );
   headers.set('Content-Type', 'text/html; charset=utf-8');
   headers.set('Cache-Control', 'no-store');
@@ -506,6 +528,50 @@ export function buildVietQrInfo(user, env) {
   };
 }
 
+export function buildPolarPaymentInfo(env) {
+  const productId = String(env?.POLAR_PRODUCT_ID || '').trim();
+  const accessToken = String(env?.POLAR_ACCESS_TOKEN || '').trim();
+  const rawFallbackUrl = String(
+    env?.POLAR_FALLBACK_CHECKOUT_URL || env?.POLAR_CHECKOUT_URL || '',
+  ).trim();
+  const fallbackCheckoutUrl = /^https:\/\/[^\s]+$/i.test(rawFallbackUrl) ? rawFallbackUrl : '';
+
+  return {
+    configured: Boolean(productId && (accessToken || fallbackCheckoutUrl)),
+    provider: 'polar',
+    productId: productId || null,
+    priceCents: POLAR_VIP_PRICE_CENTS,
+    priceDisplay: POLAR_VIP_PRICE_DISPLAY,
+    currency: 'USD',
+    interval: 'month',
+    durationDays: VIP_DAYS_PER_MONTH,
+    checkoutPath: '/api/ext/billing/polar/checkout',
+    verifyPath: '/api/ext/billing/polar/verify',
+    fallbackCheckoutUrl: fallbackCheckoutUrl || null,
+  };
+}
+
+export function extractRequestGeoHint(request) {
+  return {
+    country: String(request?.cf?.country || request?.headers?.get?.('cf-ipcountry') || '')
+      .trim()
+      .toUpperCase(),
+    acceptLang: String(request?.headers?.get?.('accept-language') || ''),
+  };
+}
+
+export function resolveRecommendedPaymentProvider(intlPayment, geoHint = null) {
+  const country = String(geoHint?.country || '').trim().toUpperCase();
+  const acceptLang = String(geoHint?.acceptLang || '').trim().toLowerCase();
+  if (country === 'VN' || (!country && acceptLang.startsWith('vi'))) {
+    return 'vietqr';
+  }
+  if (intlPayment?.configured) {
+    return 'polar';
+  }
+  return 'vietqr';
+}
+
 async function resolveQuotaIpHash(clientIp) {
   const raw = String(clientIp || '').trim();
   if (!raw || raw === '0.0.0.0') return '';
@@ -518,6 +584,7 @@ export async function getQuotaStatusForUser(
   env,
   nowMs = Date.now(),
   clientIp = '',
+  geoHint = null,
 ) {
   assertVerifiedExtensionUser(user);
   await ensureExtensionTables(d1);
@@ -564,6 +631,9 @@ export async function getQuotaStatusForUser(
     : Math.min(FREE_DAILY_GAME_LIMIT, Math.max(userGamesUsedToday, ipGamesUsedToday));
   const gamesLeftToday = isVip ? 9999 : Math.max(0, FREE_DAILY_GAME_LIMIT - gamesUsedToday);
 
+  const intlPayment = buildPolarPaymentInfo(env);
+  const recommendedPaymentProvider = resolveRecommendedPaymentProvider(intlPayment, geoHint);
+
   return {
     user: {
       id: user.id,
@@ -583,6 +653,8 @@ export async function getQuotaStatusForUser(
     dateVn,
     nextResetAtMs,
     payment: buildVietQrInfo(user, env),
+    intlPayment,
+    recommendedPaymentProvider,
   };
 }
 
@@ -593,6 +665,7 @@ export async function consumeDailyGameForUser(
   env,
   nowMs = Date.now(),
   clientIp = '',
+  geoHint = null,
 ) {
   assertVerifiedExtensionUser(user);
   await ensureExtensionTables(d1);
@@ -606,7 +679,7 @@ export async function consumeDailyGameForUser(
   const ply = Math.max(0, Math.min(600, Math.floor(Number(payload?.ply ?? 0) || 0)));
   const ipHash = await resolveQuotaIpHash(clientIp);
 
-  const preStatus = await getQuotaStatusForUser(d1, user, env, nowMs, clientIp);
+  const preStatus = await getQuotaStatusForUser(d1, user, env, nowMs, clientIp, geoHint);
   if (preStatus.isVip) {
     return {
       ok: true,
@@ -753,7 +826,7 @@ export async function consumeDailyGameForUser(
     .bind(user.id, dateVn, gameHash)
     .first();
 
-  const postStatus = await getQuotaStatusForUser(d1, user, env, nowMs, clientIp);
+  const postStatus = await getQuotaStatusForUser(d1, user, env, nowMs, clientIp, geoHint);
   if (!inserted) {
     return {
       ok: true,
@@ -1138,6 +1211,529 @@ export async function handleSepayWebhookRequest(request, d1, env, nowMs = Date.n
   });
 }
 
+function readHeaderValueCaseInsensitive(headers, targetName) {
+  if (!headers) return '';
+  if (typeof headers.get === 'function') {
+    return String(headers.get(targetName) ?? '');
+  }
+  if (typeof headers === 'object') {
+    const lowerTarget = String(targetName || '').toLowerCase();
+    for (const [k, v] of Object.entries(headers)) {
+      if (String(k).toLowerCase() === lowerTarget) {
+        return String(v ?? '');
+      }
+    }
+  }
+  return '';
+}
+
+/**
+ * Verifies RFC Standard Webhooks HMAC-SHA256 signature (`webhook-id`, `webhook-timestamp`, `webhook-signature`).
+ * - Fails closed `503` if `secret` is missing (`< 12` chars).
+ * - Fails `401` if any required header is missing, timestamp is non-integer or outside `+-300s`,
+ *   or no `v1,<base64>` signature matches in constant time.
+ */
+export async function verifyPolarStandardWebhook(
+  rawBodyText,
+  headers,
+  secret,
+  nowMs = Date.now(),
+) {
+  const cleanSecret = String(secret || '').trim();
+  if (!cleanSecret || cleanSecret.length < 12) {
+    return {
+      ok: false,
+      statusCode: 503,
+      error: 'Polar webhook secret has not been configured on server.',
+    };
+  }
+
+  const webhookId = readHeaderValueCaseInsensitive(headers, 'webhook-id').trim();
+  const webhookTimestamp = readHeaderValueCaseInsensitive(headers, 'webhook-timestamp').trim();
+  const webhookSignature = readHeaderValueCaseInsensitive(headers, 'webhook-signature').trim();
+  if (!webhookId || !webhookTimestamp || !webhookSignature) {
+    return {
+      ok: false,
+      statusCode: 401,
+      error: 'Missing Standard Webhooks signature headers.',
+    };
+  }
+
+  if (!/^-?\d+$/.test(webhookTimestamp)) {
+    return {
+      ok: false,
+      statusCode: 401,
+      error: 'Invalid webhook-timestamp header.',
+    };
+  }
+  const tsSec = Number(webhookTimestamp);
+  if (!Number.isInteger(tsSec) || Math.abs(Math.floor(nowMs / 1000) - tsSec) > 300) {
+    return {
+      ok: false,
+      statusCode: 401,
+      error: 'Webhook timestamp outside 5-minute replay window.',
+    };
+  }
+
+  let keyBytes;
+  if (cleanSecret.startsWith('whsec_') || cleanSecret.startsWith('polar_whs_')) {
+    const rawB64 = cleanSecret.startsWith('whsec_')
+      ? cleanSecret.slice('whsec_'.length)
+      : cleanSecret.slice('polar_whs_'.length);
+    if (!rawB64 || /[^A-Za-z0-9+/=_-]/.test(rawB64)) {
+      return {
+        ok: false,
+        statusCode: 401,
+        error: 'Malformed base64 webhook secret.',
+      };
+    }
+    const stdB64 = rawB64.replace(/-/g, '+').replace(/_/g, '/');
+    const paddedB64 = stdB64 + '='.repeat((4 - (stdB64.length % 4)) % 4);
+    try {
+      const binary = atob(paddedB64);
+      keyBytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) {
+        keyBytes[i] = binary.charCodeAt(i);
+      }
+    } catch {
+      return {
+        ok: false,
+        statusCode: 401,
+        error: 'Malformed base64 webhook secret.',
+      };
+    }
+  } else {
+    keyBytes = new TextEncoder().encode(cleanSecret);
+  }
+
+  if (!keyBytes || keyBytes.length === 0) {
+    return {
+      ok: false,
+      statusCode: 503,
+      error: 'Empty webhook signing key.',
+    };
+  }
+
+  const hmacKey = await crypto.subtle.importKey(
+    'raw',
+    keyBytes,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const signedMessage = `${webhookId}.${webhookTimestamp}.${String(rawBodyText ?? '')}`;
+  const sigBuf = await crypto.subtle.sign(
+    'HMAC',
+    hmacKey,
+    new TextEncoder().encode(signedMessage),
+  );
+  const sigBytes = new Uint8Array(sigBuf);
+  let binStr = '';
+  for (let i = 0; i < sigBytes.length; i += 1) {
+    binStr += String.fromCharCode(sigBytes[i]);
+  }
+  const expectedB64 = btoa(binStr);
+
+  const entries = webhookSignature.split(/\s+/).filter(Boolean).slice(0, 16);
+  let matched = false;
+  for (const entry of entries) {
+    const commaIdx = entry.indexOf(',');
+    if (commaIdx <= 0) continue;
+    const version = entry.slice(0, commaIdx).trim();
+    const candidateB64 = entry.slice(commaIdx + 1).trim();
+    if (version !== 'v1' || !candidateB64) continue;
+    if (await constantTimeSecretEquals(candidateB64, expectedB64)) {
+      matched = true;
+    }
+  }
+
+  if (!matched) {
+    return {
+      ok: false,
+      statusCode: 401,
+      error: 'Unauthorized Standard Webhooks signature.',
+    };
+  }
+
+  return {
+    ok: true,
+    statusCode: 200,
+    webhookId,
+    timestampSec: tsSec,
+  };
+}
+
+export async function resolvePolarOrderTargetUser(d1, orderData) {
+  const data = orderData && typeof orderData === 'object' ? orderData : {};
+  const metaUserId = String(data?.metadata?.dc_user_id || '').trim();
+  if (metaUserId) {
+    const row = await d1
+      .prepare('SELECT id, username, public_code FROM users WHERE id = ? LIMIT 1')
+      .bind(metaUserId)
+      .first();
+    if (row) return row;
+  }
+
+  const extCustomerId = String(
+    data?.customer?.external_id || data?.customer_external_id || '',
+  ).trim();
+  if (extCustomerId) {
+    const row = await d1
+      .prepare('SELECT id, username, public_code FROM users WHERE id = ? LIMIT 1')
+      .bind(extCustomerId)
+      .first();
+    if (row) return row;
+  }
+
+  const metaPublicCode = String(data?.metadata?.dc_public_code || '').trim();
+  if (metaPublicCode) {
+    const row = await d1
+      .prepare(
+        'SELECT id, username, public_code FROM users WHERE UPPER(public_code) = UPPER(?) LIMIT 1',
+      )
+      .bind(metaPublicCode)
+      .first();
+    if (row) return row;
+  }
+
+  const customerEmail = String(data?.customer?.email || data?.customer_email || '').trim();
+  if (customerEmail) {
+    const row = await d1
+      .prepare(
+        `SELECT u.id, u.username, u.public_code
+         FROM google_identities gi
+         JOIN users u ON u.id = gi.user_id
+         WHERE LOWER(gi.email) = LOWER(?)
+         LIMIT 1`,
+      )
+      .bind(customerEmail)
+      .first();
+    if (row) return row;
+  }
+
+  return null;
+}
+
+/**
+ * Atomically credits 30 days of VIP for a Polar order with 100% idempotency across
+ * webhook deliveries and manual `/api/ext/billing/polar/verify` checks.
+ */
+export async function creditPolarOrderAtomically(
+  d1,
+  {
+    orderId,
+    subscriptionId = null,
+    checkoutId = null,
+    userId,
+    amountCents = POLAR_VIP_PRICE_CENTS,
+    currency = 'usd',
+    periodEndIso = null,
+    nowMs = Date.now(),
+  } = {},
+) {
+  const cleanOrderId = String(orderId || '').trim().slice(0, 128);
+  const cleanUserId = String(userId || '').trim();
+  if (!cleanOrderId || !cleanUserId) {
+    const err = new Error('Missing Polar orderId or userId.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  await ensureExtensionTables(d1);
+  void periodEndIso;
+
+  const lockKey = `polar:${cleanOrderId}`;
+  const crossLock = await d1
+    .prepare('SELECT channel FROM sepay_processed_tx WHERE sepay_tx_id = ? LIMIT 1')
+    .bind(lockKey)
+    .first();
+  if (crossLock) {
+    const [existingTx, existingVip] = await Promise.all([
+      d1
+        .prepare('SELECT status, user_id, days_granted FROM polar_transactions WHERE polar_order_id = ? LIMIT 1')
+        .bind(cleanOrderId)
+        .first(),
+      d1
+        .prepare('SELECT vip_until_ms FROM vip_subscriptions WHERE user_id = ? LIMIT 1')
+        .bind(cleanUserId)
+        .first(),
+    ]);
+    return {
+      ok: true,
+      duplicate: true,
+      granted: false,
+      status: existingTx?.status || 'credited',
+      orderId: cleanOrderId,
+      userId: existingTx?.user_id || cleanUserId,
+      daysGranted: Number(existingTx?.days_granted || VIP_DAYS_PER_MONTH),
+      vipUntilMs: Number(existingVip?.vip_until_ms || 0),
+    };
+  }
+
+  const existingTx = await d1
+    .prepare('SELECT status, user_id, days_granted FROM polar_transactions WHERE polar_order_id = ? LIMIT 1')
+    .bind(cleanOrderId)
+    .first();
+  if (existingTx && existingTx.status !== 'unmatched_user') {
+    const existingVip = await d1
+      .prepare('SELECT vip_until_ms FROM vip_subscriptions WHERE user_id = ? LIMIT 1')
+      .bind(existingTx.user_id || cleanUserId)
+      .first();
+    return {
+      ok: true,
+      duplicate: true,
+      granted: false,
+      status: existingTx.status,
+      orderId: cleanOrderId,
+      userId: existingTx.user_id || cleanUserId,
+      daysGranted: Number(existingTx.days_granted || 0),
+      vipUntilMs: Number(existingVip?.vip_until_ms || 0),
+    };
+  }
+
+  const daysGranted = VIP_DAYS_PER_MONTH;
+  const addedMs = daysGranted * DAY_MS;
+  const nowIso = new Date(nowMs).toISOString();
+  const cleanSubId = subscriptionId ? String(subscriptionId).trim().slice(0, 128) : null;
+  const cleanCheckoutId = checkoutId ? String(checkoutId).trim().slice(0, 128) : null;
+  const cleanCurrency = String(currency || 'usd').trim().toLowerCase().slice(0, 12) || 'usd';
+  const safeAmountCents = Math.max(0, Math.floor(Number(amountCents) || 0));
+
+  const txStmt = d1
+    .prepare(
+      `INSERT INTO polar_transactions (
+         polar_order_id, polar_subscription_id, polar_checkout_id, user_id,
+         amount_cents, currency, days_granted, status, created_at_ms
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'credited', ?)
+       ON CONFLICT(polar_order_id) DO UPDATE SET
+         polar_subscription_id = COALESCE(excluded.polar_subscription_id, polar_transactions.polar_subscription_id),
+         polar_checkout_id = COALESCE(excluded.polar_checkout_id, polar_transactions.polar_checkout_id),
+         user_id = excluded.user_id,
+         amount_cents = excluded.amount_cents,
+         currency = excluded.currency,
+         days_granted = excluded.days_granted,
+         status = 'credited',
+         created_at_ms = excluded.created_at_ms
+       WHERE polar_transactions.status = 'unmatched_user'`,
+    )
+    .bind(
+      cleanOrderId,
+      cleanSubId,
+      cleanCheckoutId,
+      cleanUserId,
+      safeAmountCents,
+      cleanCurrency,
+      daysGranted,
+      nowMs,
+    );
+
+  const vipStmt = d1
+    .prepare(
+      `INSERT INTO vip_subscriptions (user_id, vip_until_ms, plan_code, total_paid_vnd, updated_at)
+       SELECT ?, ?, 'polar_monthly_399', 0, ?
+       WHERE changes() > 0
+       ON CONFLICT(user_id) DO UPDATE SET
+         vip_until_ms = MAX(vip_subscriptions.vip_until_ms, ?) + ?,
+         plan_code = 'polar_monthly_399',
+         updated_at = ?`,
+    )
+    .bind(cleanUserId, nowMs + addedMs, nowIso, nowMs, addedMs, nowIso);
+
+  const lockStmt = d1
+    .prepare(
+      `INSERT INTO sepay_processed_tx (sepay_tx_id, channel, created_at_ms)
+       VALUES (?, 'ext_vip_polar', ?)`,
+    )
+    .bind(lockKey, nowMs);
+
+  let batchRes;
+  try {
+    batchRes = await d1.batch([txStmt, vipStmt, lockStmt]);
+  } catch (batchErr) {
+    if (String(batchErr?.message || batchErr).toUpperCase().includes('UNIQUE')) {
+      return {
+        ok: true,
+        duplicate: true,
+        granted: false,
+        orderId: cleanOrderId,
+        userId: cleanUserId,
+        daysGranted,
+      };
+    }
+    throw batchErr;
+  }
+
+  const txChanges = Number(batchRes?.[0]?.meta?.changes ?? 0);
+  if (txChanges === 0) {
+    return {
+      ok: true,
+      duplicate: true,
+      granted: false,
+      orderId: cleanOrderId,
+      userId: cleanUserId,
+      daysGranted,
+    };
+  }
+
+  const updatedVip = await d1
+    .prepare('SELECT vip_until_ms FROM vip_subscriptions WHERE user_id = ? LIMIT 1')
+    .bind(cleanUserId)
+    .first();
+
+  return {
+    ok: true,
+    duplicate: false,
+    granted: true,
+    orderId: cleanOrderId,
+    userId: cleanUserId,
+    daysGranted,
+    vipUntilMs: Number(updatedVip?.vip_until_ms || nowMs + addedMs),
+  };
+}
+
+const POLAR_ACKNOWLEDGED_SUBSCRIPTION_EVENTS = new Set([
+  'subscription.created',
+  'subscription.active',
+  'subscription.updated',
+  'subscription.canceled',
+  'subscription.uncanceled',
+  'subscription.revoked',
+]);
+
+export async function handlePolarWebhookRequest(request, d1, env, nowMs = Date.now()) {
+  const secret = String(env?.POLAR_WEBHOOK_SECRET || '').trim();
+  if (!secret || secret.length < 12) {
+    return extJsonResponse(
+      request,
+      { ok: false, error: 'Polar webhook secret has not been configured on server.' },
+      503,
+    );
+  }
+
+  const rawBodyText = await request.text();
+  if (rawBodyText.length > 65_536) {
+    return extJsonResponse(request, { ok: false, error: 'Webhook payload too large.' }, 413);
+  }
+
+  const verified = await verifyPolarStandardWebhook(rawBodyText, request.headers, secret, nowMs);
+  if (!verified.ok) {
+    return extJsonResponse(request, { ok: false, error: verified.error }, verified.statusCode);
+  }
+
+  let event = null;
+  try {
+    event = rawBodyText ? JSON.parse(rawBodyText) : null;
+  } catch {
+    event = null;
+  }
+  if (!event || typeof event !== 'object' || Array.isArray(event)) {
+    return extJsonResponse(request, { ok: false, error: 'Invalid webhook JSON payload.' }, 400);
+  }
+
+  const type = String(event.type || '').trim();
+  if (POLAR_ACKNOWLEDGED_SUBSCRIPTION_EVENTS.has(type)) {
+    return extJsonResponse(request, { ok: true, acknowledged: true, type });
+  }
+  if (type !== 'order.paid') {
+    return extJsonResponse(request, { ok: true, ignored: true, type });
+  }
+
+  await ensureExtensionTables(d1);
+  const data = event.data && typeof event.data === 'object' ? event.data : {};
+  const orderId = String(data.id || '').trim().slice(0, 128);
+  if (!orderId) {
+    return extJsonResponse(request, { ok: false, error: 'Missing Polar order id.' }, 400);
+  }
+
+  if (data.paid === false) {
+    return extJsonResponse(request, { ok: true, granted: false, reason: 'order_not_paid' });
+  }
+
+  const amountCents = Math.floor(
+    Number(data.total_amount ?? data.subtotal_amount ?? data.amount ?? 0) || 0,
+  );
+  const allowZeroOrder = String(env?.POLAR_ALLOW_ZERO_ORDER || '').trim().toLowerCase() === 'true';
+  const minRequiredCents = allowZeroOrder ? 0 : 100;
+  if (amountCents < minRequiredCents) {
+    return extJsonResponse(request, {
+      ok: true,
+      granted: false,
+      reason: 'underpaid',
+      amountCents,
+    });
+  }
+
+  const expectedProductId = String(env?.POLAR_PRODUCT_ID || '').trim();
+  const orderProductId = String(
+    data.product_id || data.product?.id || data.items?.[0]?.product_id || '',
+  ).trim();
+  if (expectedProductId && orderProductId !== expectedProductId) {
+    return extJsonResponse(request, {
+      ok: true,
+      granted: false,
+      reason: 'product_mismatch',
+    });
+  }
+
+  const subscriptionId = data.subscription_id
+    ? String(data.subscription_id).trim().slice(0, 128)
+    : data.subscription?.id
+      ? String(data.subscription.id).trim().slice(0, 128)
+      : null;
+  const checkoutId = data.checkout_id ? String(data.checkout_id).trim().slice(0, 128) : null;
+  const currency = String(data.currency || 'usd').trim().toLowerCase().slice(0, 12) || 'usd';
+
+  const targetUser = await resolvePolarOrderTargetUser(d1, data);
+  if (!targetUser) {
+    await d1
+      .prepare(
+        `INSERT INTO polar_transactions (
+           polar_order_id, polar_subscription_id, polar_checkout_id, user_id,
+           amount_cents, currency, days_granted, status, created_at_ms
+         )
+         VALUES (?, ?, ?, NULL, ?, ?, 0, 'unmatched_user', ?)
+         ON CONFLICT(polar_order_id) DO UPDATE SET
+           polar_subscription_id = COALESCE(excluded.polar_subscription_id, polar_transactions.polar_subscription_id),
+           polar_checkout_id = COALESCE(excluded.polar_checkout_id, polar_transactions.polar_checkout_id),
+           amount_cents = excluded.amount_cents,
+           currency = excluded.currency,
+           created_at_ms = excluded.created_at_ms
+         WHERE polar_transactions.status = 'unmatched_user'`,
+      )
+      .bind(orderId, subscriptionId, checkoutId, amountCents, currency, nowMs)
+      .run();
+    return extJsonResponse(request, {
+      ok: true,
+      granted: false,
+      reason: 'unmatched_user',
+      orderId,
+    });
+  }
+
+  const creditResult = await creditPolarOrderAtomically(d1, {
+    orderId,
+    subscriptionId,
+    checkoutId,
+    userId: targetUser.id,
+    amountCents,
+    currency,
+    periodEndIso: data.subscription?.current_period_end || null,
+    nowMs,
+  });
+
+  return extJsonResponse(request, {
+    ...creditResult,
+    publicCode: targetUser.public_code,
+  });
+}
+
+function resolvePolarApiBase(env) {
+  return String(env?.POLAR_API_BASE || 'https://api.polar.sh')
+    .trim()
+    .replace(/\/+$/, '');
+}
+
 function resolveGoogleAuthMode(env) {
   const clientId = String(env?.GOOGLE_CLIENT_ID || '').trim();
   const clientSecret = String(env?.GOOGLE_CLIENT_SECRET || '').trim();
@@ -1166,6 +1762,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
   const pathname = url.pathname.replace(/\/+$/, '') || '/';
   const method = request.method.toUpperCase();
   const isSecure = isHttpsRequest(request.url, (h) => request.headers.get(h));
+  const geoHint = extractRequestGeoHint(request);
 
   try {
     // 1. Static external JS for Auth Popup (strict CSP, zero inline JS)
@@ -1187,6 +1784,10 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
         request,
       );
       const openerOrigin = sanitizeOpenerOrigin(url.searchParams.get('origin') || '');
+      const lang = resolveExtAuthLang(
+        url.searchParams.get('lang') || '',
+        request.headers.get('accept-language') || '',
+      );
       const { mode, clientId } = resolveGoogleAuthMode(env);
       const setCookies = handoffId
         ? [
@@ -1199,6 +1800,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
           openerOrigin,
           googleMode: mode,
           googleClientId: clientId,
+          lang,
         }),
         200,
         setCookies,
@@ -1214,6 +1816,10 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
         request,
       );
       const openerOrigin = sanitizeOpenerOrigin(url.searchParams.get('origin') || '');
+      const lang = resolveExtAuthLang(
+        url.searchParams.get('lang') || '',
+        request.headers.get('accept-language') || '',
+      );
 
       // Enforce ALL 3 anti-phishing checks before binding `handoffId` into Google OAuth `state.h`:
       // (a) Sec-Fetch-Site === 'same-origin'
@@ -1256,8 +1862,11 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
             openerOrigin,
             googleMode: mode,
             googleClientId: clientId,
+            lang,
             errorText:
-              'Máy chủ chưa gắn GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET. Vui lòng đăng nhập bằng tài khoản DuckChess bên dưới.',
+              lang === 'en'
+                ? 'Google Sign-In is not configured on this server. Please sign in with your DuckChess account below.'
+                : 'Máy chủ chưa gắn GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET. Vui lòng đăng nhập bằng tài khoản DuckChess bên dưới.',
           }),
           400,
           [clearHinitCookie],
@@ -1270,6 +1879,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
           n: nonce,
           h: handoffId,
           o: openerOrigin,
+          l: lang,
           t: Date.now(),
         }),
       );
@@ -1306,6 +1916,10 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
     if (method === 'GET' && pathname === '/api/ext/auth/google/callback') {
       enforceMemoryRateLimit(`ext_gcb:${clientIp}`, 15, 60_000);
       const { mode, clientId, clientSecret } = resolveGoogleAuthMode(env);
+      const fallbackLang = resolveExtAuthLang(
+        url.searchParams.get('lang') || '',
+        request.headers.get('accept-language') || '',
+      );
       const cookieAttr = isSecure ? '; Secure' : '';
       const clearNonceCookie = `${OAUTH_NONCE_COOKIE}=; Path=/api/ext/auth/google; HttpOnly; SameSite=Lax; Max-Age=0${cookieAttr}`;
       const clearHinitCookie = `${HANDOFF_INIT_COOKIE}=; Path=/api/ext/auth; HttpOnly; SameSite=Lax; Max-Age=0${cookieAttr}`;
@@ -1319,7 +1933,11 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
           renderExtAuthPopupHtml({
             googleMode: mode,
             googleClientId: clientId,
-            errorText: 'Phiên đăng nhập Google đã bị hủy hoặc không hợp lệ.',
+            lang: fallbackLang,
+            errorText:
+              fallbackLang === 'en'
+                ? 'Google Sign-In was cancelled or invalid.'
+                : 'Phiên đăng nhập Google đã bị hủy hoặc không hợp lệ.',
           }),
           400,
           clearCookies,
@@ -1332,7 +1950,11 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
           renderExtAuthPopupHtml({
             googleMode: mode,
             googleClientId: clientId,
-            errorText: 'Chữ ký bảo mật OAuth State không khớp.',
+            lang: fallbackLang,
+            errorText:
+              fallbackLang === 'en'
+                ? 'OAuth State security signature mismatch.'
+                : 'Chữ ký bảo mật OAuth State không khớp.',
           }),
           403,
           clearCookies,
@@ -1346,6 +1968,8 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
         parsedState = null;
       }
 
+      const stateLang =
+        parsedState?.l === 'en' || parsedState?.l === 'vi' ? parsedState.l : fallbackLang;
       const stateHandoff = HANDOFF_CHALLENGE_RE.test(String(parsedState?.h || ''))
         ? String(parsedState.h).toLowerCase()
         : '';
@@ -1364,7 +1988,11 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
             openerOrigin: sanitizeOpenerOrigin(parsedState?.o || ''),
             googleMode: mode,
             googleClientId: clientId,
-            errorText: 'Phiên xác thực Google đã hết hạn (quá 10 phút). Vui lòng bấm thử lại.',
+            lang: stateLang,
+            errorText:
+              stateLang === 'en'
+                ? 'Google Sign-In session expired (over 10 minutes). Please try again.'
+                : 'Phiên xác thực Google đã hết hạn (quá 10 phút). Vui lòng bấm thử lại.',
           }),
           403,
           clearCookies,
@@ -1390,7 +2018,11 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
             openerOrigin: sanitizeOpenerOrigin(parsedState.o || ''),
             googleMode: mode,
             googleClientId: clientId,
-            errorText: 'Không thể đổi mã xác thực với Google. Vui lòng thử lại.',
+            lang: stateLang,
+            errorText:
+              stateLang === 'en'
+                ? 'Could not exchange authorization code with Google. Please try again.'
+                : 'Không thể đổi mã xác thực với Google. Vui lòng thử lại.',
           }),
           502,
           clearCookies,
@@ -1418,13 +2050,14 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       if (stateHandoff) {
         await storeAuthHandoff(d1, stateHandoff, token, user.id, clientIp);
       }
-      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp);
+      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp, geoHint);
       return extHtmlResponse(
         renderExtAuthSuccessHtml({
           token,
           user: quota.user,
           quota,
           openerOrigin: sanitizeOpenerOrigin(parsedState.o || ''),
+          lang: stateLang,
         }),
         200,
         clearCookies,
@@ -1474,7 +2107,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       if (body.handoffId) {
         await storeAuthHandoff(d1, body.handoffId, token, user.id, clientIp);
       }
-      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp);
+      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp, geoHint);
       return extJsonResponse(request, { ok: true, token, user: quota.user, quota });
     }
 
@@ -1504,7 +2137,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       if (body.handoffId) {
         await storeAuthHandoff(d1, body.handoffId, token, user.id, clientIp);
       }
-      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp);
+      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp, geoHint);
       return extJsonResponse(request, { ok: true, token, user: quota.user, quota });
     }
 
@@ -1522,7 +2155,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       if (body.handoffId) {
         await storeAuthHandoff(d1, body.handoffId, token, user.id, clientIp);
       }
-      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp);
+      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp, geoHint);
       return extJsonResponse(request, { ok: true, token, user: quota.user, quota });
     }
 
@@ -1550,7 +2183,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       if (!user || (user.provider !== 'google' && user.provider !== 'password')) {
         return extJsonResponse(request, { ok: true, ready: false });
       }
-      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp);
+      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp, geoHint);
       return extJsonResponse(request, {
         ok: true,
         ready: true,
@@ -1576,7 +2209,7 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
     if (method === 'GET' && pathname === '/api/ext/quota/status') {
       enforceMemoryRateLimit(`ext_qstat:${clientIp}`, 80, 60_000);
       const { user } = await requireBearerExtUser(request, db);
-      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp);
+      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp, geoHint);
       return extJsonResponse(request, { ok: true, ...quota });
     }
 
@@ -1585,7 +2218,15 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
       enforceMemoryRateLimit(`ext_quse:${clientIp}`, 60, 60_000);
       const { user } = await requireBearerExtUser(request, db);
       const body = await readExtJson(request, 4096);
-      const result = await consumeDailyGameForUser(d1, user, body, env, Date.now(), clientIp);
+      const result = await consumeDailyGameForUser(
+        d1,
+        user,
+        body,
+        env,
+        Date.now(),
+        clientIp,
+        geoHint,
+      );
       if (result && typeof result.httpStatus === 'number') {
         const { httpStatus, ...payload } = result;
         return extJsonResponse(request, payload, httpStatus);
@@ -1597,13 +2238,15 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
     if (method === 'GET' && pathname === '/api/ext/billing/qr') {
       enforceMemoryRateLimit(`ext_qr:${clientIp}`, 30, 60_000);
       const { user } = await requireBearerExtUser(request, db);
-      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp);
+      const quota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp, geoHint);
       return extJsonResponse(request, {
         ok: true,
         isVip: quota.isVip,
         vipUntilMs: quota.vipUntilMs,
         vipDaysLeft: quota.vipDaysLeft,
         payment: quota.payment,
+        intlPayment: quota.intlPayment,
+        recommendedPaymentProvider: quota.recommendedPaymentProvider,
       });
     }
 
@@ -1611,6 +2254,209 @@ export async function handleExtensionApiRequest(request, env, url, clientIp) {
     if (method === 'POST' && pathname === '/api/ext/webhook/sepay') {
       enforceMemoryRateLimit(`ext_sepay:${clientIp}`, 60, 60_000);
       return await handleSepayWebhookRequest(request, d1, env);
+    }
+
+    // 14. Polar International Checkout Session (`POST /api/ext/billing/polar/checkout`)
+    if (method === 'POST' && pathname === '/api/ext/billing/polar/checkout') {
+      enforceMemoryRateLimit(`ext_polar_co:${clientIp}`, 20, 60_000);
+      if (!request.headers.get('x-duckchess-client')) {
+        return extJsonResponse(
+          request,
+          { ok: false, error: 'Missing client security header.' },
+          403,
+        );
+      }
+      const { user } = await requireBearerExtUser(request, db);
+      const body = await readExtJson(request, 4096);
+      const lang = body?.lang === 'vi' ? 'vi' : 'en';
+
+      const productId = String(env?.POLAR_PRODUCT_ID || '').trim();
+      const accessToken = String(env?.POLAR_ACCESS_TOKEN || '').trim();
+      if (!productId || !accessToken) {
+        return extJsonResponse(
+          request,
+          { ok: false, error: 'Polar international checkout is not configured on server.' },
+          503,
+        );
+      }
+
+      await ensureExtensionTables(d1);
+      let userEmail = String(user.email || '').trim();
+      if (!userEmail) {
+        const gRow = await d1
+          .prepare('SELECT email FROM google_identities WHERE user_id = ? LIMIT 1')
+          .bind(user.id)
+          .first();
+        userEmail = String(gRow?.email || '').trim();
+      }
+      if (userEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userEmail)) {
+        userEmail = '';
+      }
+
+      const polarApiBase = resolvePolarApiBase(env);
+      const checkoutRes = await fetch(`${polarApiBase}/v1/checkouts/`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          products: [productId],
+          success_url: `${url.origin}/api/ext/billing/polar/return?checkout_id={CHECKOUT_ID}&lang=${lang}`,
+          external_customer_id: user.id,
+          ...(userEmail ? { customer_email: userEmail } : {}),
+          metadata: {
+            dc_user_id: user.id,
+            dc_public_code: String(user.publicCode || ''),
+            dc_username: String(user.username || ''),
+            dc_channel: 'ext_vip',
+          },
+        }),
+      });
+
+      let checkoutJson = null;
+      try {
+        checkoutJson = await checkoutRes.json();
+      } catch {
+        checkoutJson = null;
+      }
+
+      const checkoutId = String(checkoutJson?.id || '').trim();
+      const checkoutUrl = String(checkoutJson?.url || '').trim();
+      if (
+        (checkoutRes.status !== 200 && checkoutRes.status !== 201) ||
+        !checkoutId ||
+        !/^https:\/\/[^\s]+$/i.test(checkoutUrl)
+      ) {
+        return extJsonResponse(
+          request,
+          { ok: false, error: 'Unable to create Polar checkout session.' },
+          502,
+        );
+      }
+
+      return extJsonResponse(request, {
+        ok: true,
+        checkoutId,
+        checkoutUrl,
+        priceDisplay: POLAR_VIP_PRICE_DISPLAY,
+        interval: 'month',
+      });
+    }
+
+    // 15. Polar Manual Order Verify Fallback (`POST /api/ext/billing/polar/verify`)
+    if (method === 'POST' && pathname === '/api/ext/billing/polar/verify') {
+      enforceMemoryRateLimit(`ext_polar_vf:${clientIp}`, 20, 60_000);
+      const { user } = await requireBearerExtUser(request, db);
+      const body = await readExtJson(request, 4096);
+      const rawCheckoutId = String(body?.checkoutId || '').trim();
+      if (rawCheckoutId && !/^[a-zA-Z0-9_-]{3,128}$/.test(rawCheckoutId)) {
+        return extJsonResponse(request, { ok: false, error: 'Invalid checkoutId.' }, 400);
+      }
+
+      const accessToken = String(env?.POLAR_ACCESS_TOKEN || '').trim();
+      const expectedProductId = String(env?.POLAR_PRODUCT_ID || '').trim();
+      if (!accessToken) {
+        return extJsonResponse(
+          request,
+          { ok: false, error: 'Polar order verification is not configured on server.' },
+          503,
+        );
+      }
+
+      const polarApiBase = resolvePolarApiBase(env);
+      const ordersQueryUrl = rawCheckoutId
+        ? `${polarApiBase}/v1/orders/?checkout_id=${encodeURIComponent(rawCheckoutId)}`
+        : `${polarApiBase}/v1/orders/?external_customer_id=${encodeURIComponent(user.id)}&limit=5`;
+
+      const ordersRes = await fetch(ordersQueryUrl, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          Accept: 'application/json',
+        },
+      });
+      if (!ordersRes.ok) {
+        return extJsonResponse(
+          request,
+          { ok: false, error: 'Unable to query Polar orders.' },
+          502,
+        );
+      }
+
+      let ordersJson = null;
+      try {
+        ordersJson = await ordersRes.json();
+      } catch {
+        ordersJson = null;
+      }
+
+      const items = Array.isArray(ordersJson?.items)
+        ? ordersJson.items
+        : Array.isArray(ordersJson?.result?.items)
+          ? ordersJson.result.items
+          : [];
+      const allowZeroOrder =
+        String(env?.POLAR_ALLOW_ZERO_ORDER || '').trim().toLowerCase() === 'true';
+      const minRequiredCents = allowZeroOrder ? 0 : 100;
+
+      for (const ord of items) {
+        if (!ord || typeof ord !== 'object') continue;
+        const ordId = String(ord.id || '').trim();
+        if (!ordId) continue;
+        const isPaid =
+          ord.paid !== false &&
+          (!ord.status || String(ord.status).trim().toLowerCase() === 'paid');
+        if (!isPaid) continue;
+
+        const amountCents = Math.floor(
+          Number(ord.total_amount ?? ord.subtotal_amount ?? ord.amount ?? 0) || 0,
+        );
+        if (amountCents < minRequiredCents) continue;
+
+        const ordProductId = String(
+          ord.product_id || ord.product?.id || ord.items?.[0]?.product_id || '',
+        ).trim();
+        if (expectedProductId && ordProductId !== expectedProductId) continue;
+
+        const belongsToCaller =
+          String(ord.metadata?.dc_user_id || '').trim() === user.id ||
+          String(ord.customer?.external_id || ord.customer_external_id || '').trim() === user.id;
+        if (!belongsToCaller) continue;
+
+        await creditPolarOrderAtomically(d1, {
+          orderId: ordId,
+          subscriptionId: ord.subscription_id || ord.subscription?.id || null,
+          checkoutId: ord.checkout_id || rawCheckoutId || null,
+          userId: user.id,
+          amountCents,
+          currency: String(ord.currency || 'usd').toLowerCase(),
+          periodEndIso: ord.subscription?.current_period_end || null,
+          nowMs: Date.now(),
+        });
+      }
+
+      const latestQuota = await getQuotaStatusForUser(d1, user, env, Date.now(), clientIp, geoHint);
+      return extJsonResponse(request, { ok: true, ...latestQuota });
+    }
+
+    // 16. Polar Checkout Return Page (`GET /api/ext/billing/polar/return`)
+    if (method === 'GET' && pathname === '/api/ext/billing/polar/return') {
+      const returnLang = url.searchParams.get('lang') === 'vi' ? 'vi' : 'en';
+      const checkoutId = String(url.searchParams.get('checkout_id') || '').trim();
+      return extHtmlResponse(
+        renderExtPolarReturnHtml({ checkoutId, lang: returnLang }),
+        200,
+        [],
+        { strictSelfOnlyCsp: true },
+      );
+    }
+
+    // 17. Polar Standard Webhooks Receiver (`POST /api/ext/webhook/polar`)
+    if (method === 'POST' && pathname === '/api/ext/webhook/polar') {
+      enforceMemoryRateLimit(`ext_polar_wh:${clientIp}`, 60, 60_000);
+      return await handlePolarWebhookRequest(request, d1, env);
     }
 
     return extJsonResponse(request, { ok: false, error: 'Endpoint không tồn tại.' }, 404);
